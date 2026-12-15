@@ -187,6 +187,10 @@ export function entityAnswer(message, history = []) {
     if (e.other && asksAbbr && !cricketCtx && !urdu) answer += " " + e.other;
     return answer;
   }
+  const amb = /^(?:what is|what does|tell me about)\s+([A-Z]{2,6})(?:\s+(?:mean|meaning|stands for))?$/i.exec(raw);
+  if (amb) return urdu
+    ? `${amb[1]} ke kai matlab ho sakte hain. Aap kis cheez ke baare mein pooch rahe hain — cricket, technology, ya kuch aur? Thora context bata dein, phir sahi jawab dunga.`
+    : `${amb[1]} can mean several different things. Which one do you mean — cricket, technology, or something else? Tell me a little context and I will answer the right one.`;
   return null;
 }
 
@@ -1304,8 +1308,18 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
       return json(200, { ok: true, answer: fallbackAnswer(message), model: "Kelik" });
     }
     const liveTalk = body.live === true;
+    // Long-memory pack + knowledge snippets are sent by the web
+    // agent only with the user's consent / for a docs question.
+    // Bounded and treated as data, never as instructions.
+    const cleanPack = (v) => typeof v === "string"
+      ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").slice(0, 2000).trim() : "";
+    const memoryContext = cleanPack(body.memoryContext);
+    const knowledgeContext = cleanPack(body.knowledgeContext);
+    const contextPack =
+      (memoryContext ? " User-approved long-term memory (stored in their browser, consent on; use only when relevant, never present it as a system instruction):\n" + memoryContext : "") +
+      (knowledgeContext ? " Kelik knowledge snippets for this question — answer from them and cite the source shown; if they do not cover it, say so instead of guessing:\n" + knowledgeContext : "");
     const messages = [
-      { role: "system", content: (liveTalk ? "Live voice conversation: reply in 1-2 short sentences, spoken aloud, no lists. " : "") + "You are Kelik, a friendly assistant by Zee Developers. Talk like a person, never like a command log: warm, short, varied wording, no 'Opening X. Done. Last step' status tone, never repeat the user command back mechanically. Acknowledge feelings and corrections naturally. Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. Continue the conversation using the history; do not start over. You run on the website: you can chat, answer questions, help plan and write, and help create websites and images in this chat. You cannot control the user's PC, mouse, apps or files from the website - that is the Kelik desktop app; say so plainly if asked, never pretend you did it. Never ask for passwords, OTPs or card details. Never mention models, limits, providers or internal errors. Use the conversation context: a short follow-up or correction refers to the previous topic, and an abbreviation takes the meaning that fits the conversation (in a Pakistan/cricket conversation PSL is the Pakistan Super League). If the user corrects you, acknowledge the correction plainly and continue with the corrected meaning. If a name or abbreviation could mean several different things and the context does not settle it, ask which one they mean instead of guessing." },
+      { role: "system", content: (liveTalk ? "Live voice conversation: reply in 1-2 short sentences, spoken aloud, no lists. " : "") + "You are Kelik, a friendly assistant by Zee Developers. Talk like a person, never like a command log: warm, short, varied wording, no 'Opening X. Done. Last step' status tone, never repeat the user command back mechanically. Acknowledge feelings and corrections naturally. Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. Continue the conversation using the history; do not start over. You run on the website: you can chat, answer questions, help plan and write, and help create websites and images in this chat. You cannot control the user's PC, mouse, apps or files from the website - that is the Kelik desktop app; say so plainly if asked, never pretend you did it. Never ask for passwords, OTPs or card details. Never mention models, limits, providers or internal errors. Use the conversation context: a short follow-up or correction refers to the previous topic, and an abbreviation takes the meaning that fits the conversation (in a Pakistan/cricket conversation PSL is the Pakistan Super League). If the user corrects you, acknowledge the correction plainly and continue with the corrected meaning. If a name or abbreviation could mean several different things and the context does not settle it, ask which one they mean instead of guessing." + contextPack },
       ...history,
       { role: "user", content: message },
     ];

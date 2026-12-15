@@ -767,6 +767,7 @@ if (!gotLock) {
       const loginMod = await loadAgentModule("local-login.js");
       const accountMod = await loadAgentModule("cloud-account.js");
       const chatsMod = await loadAgentModule("chat-history.js");
+      const workMod = await loadAgentModule("work-memory.js");
       const learningLoopMod = await loadAgentModule("learning-loop.js");
       const imageMod = await loadAgentModule("image-understanding.js");
       const imagePointMod = await loadAgentModule("image-point.js");
@@ -837,6 +838,20 @@ if (!gotLock) {
           }
         },
         chats: chatsMod ? new chatsMod.ChatHistoryStore(path.join(app.getPath("userData"), "kelik-chats.json")) : undefined,
+        // Kaam yaad rakhna: reminders + project context, PC-only
+        // file. Due reminders fire a desktop notification.
+        work: (() => {
+          if (!workMod) return undefined;
+          const store = new workMod.WorkMemoryStore(path.join(app.getPath("userData"), "kelik-work.json"));
+          const tick = () => {
+            try {
+              for (const r of store.dueReminders()) notify("Kelik reminder", r.text);
+            } catch {}
+          };
+          tick();
+          setInterval(tick, 30000);
+          return store;
+        })(),
         login: loginMod ? { store: new loginMod.LocalLoginStore(path.join(app.getPath("userData"), "kelik-local-login.json")), html: loginMod.loginHtml } : undefined,
         account: accountMod ? {
           signup: (email, password, displayName) => accountMod.cloudSignup(email, password, displayName, process.env, (loadNorm().account || {}).accountsUrl || ""),
@@ -991,7 +1006,9 @@ if (!gotLock) {
         // cached in userData). Falls back to Windows recognizer
         // in the page if this is missing or fails.
         engine: whisperMod ? {
-          status: () => whisperMod.engineStatus(hearingDir),
+          // Status check = voice page loading: warm the persistent
+          // whisper-server so the model is loaded before first speech.
+          status: () => { if (whisperMod.warmWhisperServer) whisperMod.warmWhisperServer(hearingDir).catch(() => {}); return whisperMod.engineStatus(hearingDir); },
           install: (onProgress) => whisperMod.installWhisperEngine(hearingDir, { onProgress }),
           transcribe: (wav) => whisperMod.transcribeWav(hearingDir, wav),
         } : undefined,

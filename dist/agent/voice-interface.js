@@ -793,6 +793,14 @@ export function voiceInterfaceHtml(version = "") {
   form{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(11,18,32,.97);border-top:1px solid #2b3d5f} form input{min-width:0}
   input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
   form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
+  /* Mobile message bar: compact 44px icon buttons, input keeps room */
+  #typeForm{gap:6px;padding:10px}
+  #typeForm button{flex:0 0 auto;min-height:44px;padding:10px 12px}
+  #mic,#attachBtn,#cameraBtn{width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center}
+  #mic svg,#attachBtn svg,#cameraBtn svg{width:22px;height:22px;flex:0 0 auto}
+  #micLabel{display:none}
+  #typeBox{flex:1 1 auto;min-width:72px}
+  @media(max-width:480px){#typeForm{gap:5px;padding:8px}#typeForm button[type=submit]{padding:10px 12px}}
   .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
   .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}

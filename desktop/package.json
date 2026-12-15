@@ -55,6 +55,7 @@
           "image-generation.js",
           "cloud-account.js",
           "chat-history.js",
+          "work-memory.js",
           "local-login.js",
           "conversation.js",
           "connectors.js",
@@ -136,5 +137,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.48"
+  "version": "3.20.49"
 }

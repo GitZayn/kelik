@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.20.49] — Knowledge + memory, faster hearing, reminders, sidebar (2026-12-15)
+
+- Knowledge system: Kelik answers Kelik/documentation questions
+  from its own docs with source + section + version citations,
+  official spec first, honest no-guess when not found.
+  169-question evaluation gate: retrieval 99.3%, source
+  correctness 95.9%, hallucination resistance 100%.
+- Long-term memory: off by default, consent + approval to save,
+  view/edit/delete/retention in Settings, PC-only. Knowledge
+  and memory stored separately.
+- Faster hearing: persistent whisper-server keeps the model
+  loaded (~43% faster transcription measured in sandbox);
+  automatic fallback to the previous path.
+- Work memory: reminders (English + Roman Urdu, daily repeat,
+  desktop notification), file/PDF summary, project resume.
+- Chat history sidebar: hamburger opens all chats, New chat,
+  Delete, current chat highlighted — desktop and web.
+- Web Agent buttons fixed (a startup error had killed every
+  button); call/mic button and Connect buttons restored.
+  Install over the old version; settings and chats stay.
+
 ## [3.20.48] — Mini v6.6, extension, unique design, verify (2026-12-15)
 
 - Kelik Mini v6.6: 34,747 examples, external 83.18%, search

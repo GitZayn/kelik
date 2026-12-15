@@ -12,6 +12,26 @@ publish, or they rot.
 
 - [ ] `npm test` — all tests pass
 - [ ] `npm run typecheck` — clean
+- [ ] Knowledge corpus fresh: `npm run knowledge:check` — fails when
+      docs changed since `src/agent/knowledge-corpus.ts` was generated;
+      regenerate with `npm run knowledge:build` and re-run the check
+- [ ] Knowledge release gate green — **no green report = no release**:
+      build first (`npm run build`), then `node scripts/knowledge-eval.mjs`
+      on the full fixed set (`model/knowledge-eval.jsonl`). Every run
+      writes `model/knowledge-test-report.md` + `.json` (Kelik version,
+      KB/corpus version, total/pass/fail, retrieval accuracy, source
+      verification %, old-vs-new doc conflict result, PASS/BLOCKED).
+      Release only on a **PASS** report for the version being shipped;
+      BLOCKED exits non-zero and means fix corpus/routing and re-run —
+      never lower gate thresholds, edit questions, or use
+      `--no-gate`/`--limit`/`--category` runs (they always report
+      BLOCKED) to go green. The 4 gate checks: (1) retrieval accuracy
+      @5 ≥ 90%, (2) source correctness (citation doc+section+version,
+      incl. version-pinned retrieval — old docs never mix with new)
+      ≥ 80%, (3) hallucination resistance (unknown questions refused,
+      zero fabricated citations) ≥ 90%, (4) regression — old Zain
+      questions (PAGE vs HEAD, KL3002, IMAGE SOURCE, who is Zain, PSL,
+      2+2) 100%
 - [ ] Version bumped in `package.json`, `src/grammar.ts`
       (`SPEC_VERSION` / `COMPILER_VERSION`), `src/index.ts` (`VERSION`)
 - [ ] `grammar.json` regenerated: `npm run gen-grammar`
