@@ -34,7 +34,7 @@ const FIXTURE = `<!doctype html><html><head><title>Watch</title><style>
     </yt-button-shape>
   </yt-subscribe-button-view-model>
   <button style="display:none" onclick="window.__clicked='hidden'">Subscribe</button>
-  <ytd-compact-video-renderer><a id="thumbnail" href="/watch?v=next123" onclick="window.__clicked='video';return false">
+  <ytd-compact-video-renderer><a id="thumbnail" style="display:block;width:168px;height:94px" href="/watch?v=next123" onclick="window.__clicked='video';return false">
     <img alt="" width="168" height="94"></a>
     <a id="video-title" href="/watch?v=next123" onclick="window.__clicked='video-title';return false">Next video</a>
   </ytd-compact-video-renderer>
