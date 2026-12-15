@@ -335,7 +335,20 @@ export function fallbackAnswer(message) {
 // costs no neurons, so it also works when the free pool or
 // the daily cap is used up.
 const CURRENT_RE = /\b(trending|viral|latest|today|aaj|news|khabar|khabren|price|qeemat|rate|weather|mausam|score|won|jeeta|jeeti|now|abhi|current|currently|recent|release date|kab aayega|kab ayega)\b/i;
+export function isTimeQuestion(message){const t=String(message||"").trim().toLowerCase().replace(/[\u2019']/g,"").replace(/[?.!,]+/g," ").replace(/\s+/g," ").trim();return /^(?:(?:please )?(?:whats|what is|tell me|give me|current|the)? ?(?:the )?(?:current )?time(?: now| right now)?|what time is it(?: now| right now)?|(?:abhi )?(?:time|waqt) kya (?:hai|hua hai|ho raha hai)|(?:abhi )?kya (?:time|waqt) (?:hai|hua hai)|kitne baje (?:hain|hai)|kitna baja hai|(?:abhi ka )?(?:time|waqt) batao|وقت کیا ہے|ابھی کیا وقت ہے|ابھی وقت کیا ہے)$/.test(t);}
+export function localTimeAnswer(message, timeZone){
+  if(!isTimeQuestion(message))return null;
+  const tz=/^[A-Za-z_]+\/[A-Za-z_]+$/.test(String(timeZone||""))?timeZone:"Asia/Karachi";
+  const now=new Date();
+  try{return `It is ${new Intl.DateTimeFormat("en-GB",{timeZone:tz,hour:"numeric",minute:"2-digit",hour12:true}).format(now)} on ${new Intl.DateTimeFormat("en-GB",{timeZone:tz,weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(now)} (${tz}).`;}
+  catch{return `It is ${now.toUTCString()}.`;}
+}
+export function cleanSourceAnswer(text){return String(text||"")
+  .replace(/\s*\(Source:([^)]*?)\s*[—-]\s*https?:\/\/[^)]*\)/g," (Source:$1)")
+  .replace(/https?:\/\/\S+/g,"").replace(/\b[A-Za-z0-9_-]{40,}\b/g,"")
+  .replace(/[ \t]{2,}/g," ").trim();}
 export function needsWebSearch(message) {
+  if (isTimeQuestion(message)) return false;
   const t = String(message || "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
   if (!t || t.length < 3) return false;
   if (/^\s*(hi|hello|hey|salam|assalam|aoa|bye|allah hafiz|goodbye|shukriya|thank)/.test(t)) return false;
@@ -1467,6 +1480,8 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
     // (with conversation context) answer instantly and
     // locally — never swallowed by the previous topic, never
     // a random same-letters search result, never "Got it".
+    const timeAnswer = localTimeAnswer(message, body.timezone);
+    if (timeAnswer) return json(200, { ok: true, answer: timeAnswer, model: "Kelik" });
     const mathAnswer = solveMathAnswer(message);
     if (mathAnswer) return json(200, { ok: true, answer: mathAnswer, model: "Kelik" });
     // "Who is Zain?" — many Zains: ask which one before any
@@ -1501,7 +1516,7 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
     const tryWeb = async () => {
       try {
         const web = await webAnswer(webMessage);
-        if (web.ok) return json(200, { ok: true, answer: correctionAck + web.answer, model: "Kelik", sources: web.sources });
+        if (web.ok) return json(200, { ok: true, answer: cleanSourceAnswer(correctionAck + web.answer), model: "Kelik", sources: web.sources });
         if (web.diag) await logError(env, "cloud", "web_search_empty",
           `google=${web.diag.google || 0} brave=${web.diag.brave || 0} bingnews=${web.diag.bingnews || 0}`, "/chat");
       } catch (e) { await logError(env, "cloud", "web_search_failed", e, "/chat"); }

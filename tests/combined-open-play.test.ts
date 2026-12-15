@@ -289,3 +289,36 @@ describe("google sign-in rejection + captcha honesty", () => {
     expect(r.message).toContain("Google sign-in happens in your own Chrome");
   }, 20000);
 });
+
+describe("destination phrases never enter the search query (Zain 2026-12-16)", () => {
+  const { cleanDestinationQuery, cleanCombinedQuery } =
+    require("../desktop/extension-bridge.cjs");
+  const { cleanSongQuery, songSteps } = require("../desktop/step-browser.cjs");
+  it.each([
+    "play pasoori in kelik browser",
+    "play pasoori in the kelik browser",
+    "play pasoori inside kelik browser",
+    "play pasoori in chrome",
+    "play pasoori in my chrome",
+    "play pasoori on youtube",
+    "pasoori chalao kelik browser mein",
+    "kelik browser mein pasoori chalao",
+    "chrome mein pasoori chalao",
+    "youtube par pasoori chalao",
+    "search pasoori in kelik browser",
+  ])("%s -> pasoori everywhere", (cmd) => {
+    expect(cleanSearchQuery(cmd).toLowerCase()).toBe("pasoori");
+    expect(cleanQuery(cmd).toLowerCase()).toBe("pasoori");
+    expect(cleanCombinedQuery(cmd).toLowerCase()).toBe("pasoori");
+    expect(cleanSongQuery(cmd).toLowerCase()).toBe("pasoori");
+    expect(cleanDestinationQuery(cmd).toLowerCase())
+      .not.toMatch(/kelik browser|chrome|youtube/);
+    const p = parseVoiceIntent(cmd);
+    expect(p.target?.toLowerCase()).toBe("pasoori");
+  });
+  it("step plan types only the song", () => {
+    const steps = songSteps("pasoori in kelik browser");
+    expect(steps.find((s: any) => s.action === "type")?.text)
+      .toBe("pasoori song");
+  });
+});

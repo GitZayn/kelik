@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 // @ts-expect-error plain JS worker
-import { handle, needsWebSearch, searchFirstQuestion, topicQuery, parseNewsRss, expandTopicQueries, ambiguousPerson, rankNewsClusters, parseBraveResults, resolveFollowUp, parseProxyItems, parseGdeltItems, ownerQuestion, extractOwner, composeOwnerAnswer } from "../cloud/accounts/src/index.js";
-import { answerFromWeb, ownerQuestion as desktopOwnerQuestion, extractOwner as desktopExtractOwner, personName } from "../src/agent/web-answer.js";
+import { handle, needsWebSearch, searchFirstQuestion, topicQuery, parseNewsRss, expandTopicQueries, ambiguousPerson, rankNewsClusters, parseBraveResults, resolveFollowUp, parseProxyItems, parseGdeltItems, ownerQuestion, extractOwner, composeOwnerAnswer, isTimeQuestion, localTimeAnswer as workerLocalTimeAnswer } from "../cloud/accounts/src/index.js";
+import { answerFromWeb, localTimeAnswer, ownerQuestion as desktopOwnerQuestion, extractOwner as desktopExtractOwner, personName } from "../src/agent/web-answer.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -301,7 +301,14 @@ describe("owner questions: direct answer, never a headline", () => {
         ? { extract: "Pakistan is a country in South Asia. Islamabad is the nation's capital, while Karachi is its largest city.", content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Pakistan" } } }
         : {},
     });
-    expect((await answerFromWeb("what is time now", { fetchImpl: fetchImpl as any })).answer).toMatch(/It is \d/);
+    for (const q of ["what is time now", "What's time now", "whats the time", "What's the time?", "what is the time", "what time is it", "tell me the time", "current time", "time kya hai", "abhi time kya hai", "abhi kya time hai", "waqt kya hai", "kitne baje hain", "time batao"]) {
+      expect(isTimeQuestion(q), q).toBe(true);
+      expect(workerLocalTimeAnswer(q, "Asia/Karachi"), q).toMatch(/It is \d/);
+      expect(localTimeAnswer(q), q).toMatch(/It is \d/);
+      expect((await answerFromWeb(q, { fetchImpl: fetchImpl as any })).answer, q).toMatch(/It is \d/);
+    }
+    for (const q of ["what is time complexity", "what's the time limit", "what time does it open", "time is money"])
+      expect(isTimeQuestion(q), q).toBe(false);
     expect((await answerFromWeb("What is the capital of Pakistan?", { fetchImpl: fetchImpl as any })).answer).toContain("Islamabad is the nation's capital");
     expect((await answerFromWeb("Suraj mashriq se kyun nikalta hai?", { fetchImpl: fetchImpl as any })).answer).toContain("Zameen apne mehwar");
     const trend = await answerFromWeb("Why is 232cr trending?", { fetchImpl: fetchImpl as any });

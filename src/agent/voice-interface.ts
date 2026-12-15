@@ -292,7 +292,8 @@ export function cleanSearchQuery(text: string): string {
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
   // Destination first, wherever it sits.
   q = q
-    .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
+    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")

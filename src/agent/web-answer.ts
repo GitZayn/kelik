@@ -208,8 +208,8 @@ export function parseNewsRss(xml: string): { title: string; snippet: string; url
   return out;
 }
 export function localTimeAnswer(raw: string, now = new Date()): string | null {
-  const t = String(raw ?? "").trim().toLowerCase().replace(/[?.!]+$/, "");
-  if (!/^(what is )?(the )?time( now)?$|^what time is it( now)?$|^time kya hai$|^abhi time kya hai$|^waqt kya hai$/.test(t)) return null;
+  const t = String(raw ?? "").trim().toLowerCase().replace(/[\u2019']/g, "").replace(/[?.!,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!/^(?:(?:please )?(?:whats|what is|tell me|give me|current|the)? ?(?:the )?(?:current )?time(?: now| right now)?|what time is it(?: now| right now)?|(?:abhi )?(?:time|waqt) kya (?:hai|hua hai|ho raha hai)|(?:abhi )?kya (?:time|waqt) (?:hai|hua hai)|kitne baje (?:hain|hai)|kitna baja hai|(?:abhi ka )?(?:time|waqt) batao|وقت کیا ہے|ابھی کیا وقت ہے|ابھی وقت کیا ہے)$/.test(t)) return null;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
   const time = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit", hour12: true }).format(now);
   const date = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);

@@ -77,8 +77,29 @@ async function runInTab(command) {
     } else {
       await chrome.tabs.create({ url: command.url, active: true });
     }
-    await new Promise((r) => setTimeout(r, 1200));
-    return { ok: true };
+    // Wait for load, make sure the content script is in the
+    // tab (tabs opened before install/reload have none), then
+    // SHOW the mouse — Zain: cursor Chrome mein nahi aata tha.
+    const opened = await activeTab();
+    if (opened && opened.id != null && /^https?:/.test(opened.url || command.url || "")) {
+      for (let i = 0; i < 20; i += 1) {
+        const t = await chrome.tabs.get(opened.id).catch(() => null);
+        if (!t || t.status === "complete") break;
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      try {
+        await chrome.tabs.sendMessage(opened.id,
+          { kelikCommand: true, command: { type: "show-cursor", label: "here" } });
+      } catch {
+        try {
+          await chrome.scripting.executeScript(
+            { target: { tabId: opened.id, allFrames: true }, files: ["content.js"] });
+          await chrome.tabs.sendMessage(opened.id,
+            { kelikCommand: true, command: { type: "show-cursor", label: "here" } });
+        } catch { /* page still loading / restricted; next command retries */ }
+      }
+    }
+    return { ok: true, cursorShown: true };
   }
   const tab = await activeTab();
   if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab is open. Open a website first, then ask Kelik again." };

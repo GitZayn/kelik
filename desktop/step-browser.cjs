@@ -65,8 +65,23 @@ function namedSiteUrl(input) {
   return `${u.protocol}//${u.hostname}/`;
 }
 
+
+/** Last gate: destination phrases never reach the search box
+ * ("pasoori in kelik browser" -> "pasoori"). */
+function cleanSongQuery(song) {
+  return String(song || "")
+    .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
+    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+    .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)\s+/i, "")
+    .replace(/\s+(chalao|lagao|sunao)\s*$/i, "")
+    .replace(/\s+/g, " ").trim() || "Pakistani song";
+}
+
 /** Pure step plans (narration + order), for tests and prompts. */
 function songSteps(song) {
+  song = cleanSongQuery(song);
   const q = /\bsong\b/i.test(song) ? song : `${song} song`;
   return [
     { action: "open", url: "https://www.youtube.com/", narration: "Opening YouTube." },
@@ -527,6 +542,7 @@ function unexpectedScreenDecision(snap, ctx) {
 
 /** Song via decision loop: read screen, decide, act, verify. */
 async function playSongStepByStep(adapter, song) {
+  song = cleanSongQuery(song);
   const run = makeRunner(adapter);
   const query = /\bsong\b/i.test(song) ? song : `${song} song`;
   const opened = await run.open("https://www.youtube.com/", "Opening YouTube.");
@@ -1000,7 +1016,7 @@ async function googleSignInStepByStep(adapter, opts = {}) {
 
 module.exports = {
   isShortcutUrl, namedSiteUrl,
-  songSteps, searchSteps, gmailSteps, subscribeSteps, registrationSteps,
+  songSteps, searchSteps, cleanSongQuery, gmailSteps, subscribeSteps, registrationSteps,
   googleSignInSteps,
   findElement, bestVideoElement, titleScore, looksLikeLogin,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep,

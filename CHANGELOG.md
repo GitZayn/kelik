@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.20.55] — release build (2026-12-16)
+
+- Destination phrases never enter the search box: "play
+  pasoori in kelik browser" now searches only "pasoori
+  song" step by step (open YouTube, cursor to search bar,
+  type, Search, best match, verify playing). Same for
+  in chrome / on youtube / kelik browser mein / chrome
+  mein / youtube par, on every route — voice, Mini, brain,
+  executor, Chrome extension bridge and the step browser
+  last gate.
+- Kelik mouse cursor visible in Chrome: shadow-DOM host
+  page CSS/CSP cannot hide, !important position/z-index,
+  timer-driven glide (rAF pauses behind the Kelik app),
+  shown on every command, watchdog re-attaches if the page
+  removes it. Extension 1.2.0.
+
 ## [3.20.54] — TEST pre-release for Zain PC proof (2026-12-16)
 
 - Realtime cursor painting, anything you ask: "paint a cat"

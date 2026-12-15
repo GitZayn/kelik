@@ -34,6 +34,24 @@ const hash = (s) => createHash("sha256").update(String(s)).digest("hex");
 /** Combined open+play/search ("Open YouTube and play Odnogo
  * song") must run the full play flow in Chrome too — never
  * open-only + false done. Mirrors execute.cjs combinedPlayQuery. */
+
+/** Destination phrases are never part of the query (Zain
+ * 2026-12-16: "play pasoori in kelik browser" searched
+ * "pasoori in kelik browser" in Chrome — this bridge used the
+ * raw target). Strip in/on kelik browser, in chrome, on
+ * youtube, kelik browser mein, chrome mein, youtube par. */
+function cleanDestinationQuery(text) {
+  return String(text || "")
+    .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
+    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
+    .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
+    .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
 function combinedPlayQuery(request) {
   const t = String(request || "").trim();
   if (!/\b(youtube|you tube|spotify)\b/i.test(t)) return null;
@@ -43,7 +61,7 @@ function combinedPlayQuery(request) {
     && /\b(song|music|gaana|gana)\b/i.test(t);
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
-  const q = t
+  const q = cleanDestinationQuery(t)
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
     .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
@@ -76,7 +94,7 @@ function namedSiteFromRequest(request) {
   return null;
 }
 function cleanCombinedQuery(t) {
-  return String(t || "")
+  return cleanDestinationQuery(String(t || ""))
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
     .replace(/^(search|google|find|look up|play|watch|chalao|lagao)(\s+(song|music|gaana))?(\s+for|\s+karo|\s+kar do)?\s+/i, "")
@@ -456,7 +474,13 @@ function createExtensionBridge(options = {}) {
       // Step-by-step in the user's Chrome: YouTube home,
       // search-bar click, type, Search click, title-matched
       // result click, verify playing. No results/watch URL.
-      const song = target && !/^(a|some|the)?\s*(song|music)?$/i.test(target) ? target : "Pakistani song";
+      const cleanedSong = cleanDestinationQuery(target)
+        .replace(/^(play|put on|listen to|watch|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
+        .replace(/\s+(chalao|lagao|sunao)\s*$/i, "").trim()
+        || cleanDestinationQuery(request)
+          .replace(/^(play|put on|listen to|watch|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
+          .replace(/\s+(chalao|lagao|sunao)\s*$/i, "").trim();
+      const song = cleanedSong && !/^(a|some|the)?\s*(song|music)?$/i.test(cleanedSong) ? cleanedSong : "Pakistani song";
       return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song));
     }
     if (plan.kind === "google-sign-in"
@@ -486,7 +510,7 @@ function createExtensionBridge(options = {}) {
       }));
     }
     if (plan.kind === "search-web") {
-      const q = target || request;
+      const q = cleanCombinedQuery(target || request) || cleanDestinationQuery(target || request);
       const typeInPage = /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(request)
         || /^search\s+(box|bar)\s+(mein|main|me)\b/i.test(request);
       const onYouTube = /\byoutube\b/i.test(request) && !typeInPage;
@@ -640,4 +664,4 @@ function createExtensionBridge(options = {}) {
   return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword, setPaused: (p) => { paused = Boolean(p); } };
 }
 
-module.exports = { createExtensionBridge, EXTENSION_PORT };
+module.exports = { createExtensionBridge, EXTENSION_PORT, cleanDestinationQuery, cleanCombinedQuery, combinedPlayQuery };

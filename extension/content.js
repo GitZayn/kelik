@@ -444,56 +444,81 @@
   }
 
   // Visible cursor overlay: 34px, labelled, glides like a hand.
+  // Zain 2026-12-16: mouse Chrome mein nahi aa raha tha. Fixes:
+  // shadow-DOM host (page CSS/CSP cannot hide it), !important
+  // position/z-index, timer-driven glide (rAF pauses in an
+  // unfocused Chrome window), shown on EVERY command incl.
+  // open/read/scroll, watchdog re-attaches if the page removes it.
+  let cursorHost = null;
   let cursorEl = null;
+  let cursorTag = null;
   let cursorPos = { x: 60, y: Math.max(60, window.innerHeight - 80) };
   function ensureCursor() {
-    if (cursorEl && document.documentElement.contains(cursorEl)) return cursorEl;
+    if (cursorHost && document.documentElement.contains(cursorHost)) return cursorEl;
+    cursorHost = document.createElement("div");
+    cursorHost.id = "kelik-cursor-host";
+    cursorHost.setAttribute("aria-hidden", "true");
+    const imp = (k, v) => cursorHost.style.setProperty(k, v, "important");
+    imp("position", "fixed"); imp("left", "0"); imp("top", "0");
+    imp("width", "34px"); imp("height", "34px");
+    imp("z-index", "2147483647"); imp("pointer-events", "none");
+    imp("display", "block"); imp("visibility", "visible"); imp("opacity", "1");
+    imp("margin", "0"); imp("padding", "0"); imp("background", "transparent");
+    imp("transform", `translate(${cursorPos.x}px,${cursorPos.y}px)`);
+    const root = cursorHost.attachShadow ? cursorHost.attachShadow({ mode: "closed" }) : cursorHost;
     cursorEl = document.createElement("div");
     cursorEl.id = "kelik-cursor";
-    cursorEl.setAttribute("aria-hidden", "true");
-    cursorEl.style.cssText = [
-      "position:fixed", "z-index:2147483647", "pointer-events:none",
-      "width:34px", "height:34px", "left:0", "top:0",
-      "transition:none", "will-change:transform",
-      `transform:translate(${cursorPos.x}px,${cursorPos.y}px)`,
-    ].join(";");
-    // Trusted Types sites (YouTube/Google) block innerHTML;
-    // build with DOM APIs so the cursor never kills the click.
+    cursorEl.style.cssText = "position:relative;width:34px;height:34px;pointer-events:none";
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", "34"); svg.setAttribute("height", "34");
     svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("fill", "#22c55e"); svg.setAttribute("stroke", "#052e16");
+    svg.setAttribute("fill", "#ff7a59"); svg.setAttribute("stroke", "#17352b");
     svg.setAttribute("stroke-width", "1.4");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", "M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z");
     svg.appendChild(path); cursorEl.appendChild(svg);
-    const tag = document.createElement("span");
-    tag.id = "kelik-cursor-label";
-    tag.style.cssText = "position:absolute;left:30px;top:22px;background:#052e16;color:#fff;"
+    cursorTag = document.createElement("span");
+    cursorTag.id = "kelik-cursor-label";
+    cursorTag.style.cssText = "position:absolute;left:30px;top:22px;background:#17352b;color:#fff;"
       + "font:600 12px system-ui,sans-serif;padding:3px 8px;border-radius:999px;white-space:nowrap";
-    cursorEl.appendChild(tag);
-    document.documentElement.appendChild(cursorEl);
+    cursorEl.appendChild(cursorTag);
+    root.appendChild(cursorEl);
+    (document.body || document.documentElement).appendChild(cursorHost);
     return cursorEl;
   }
+  // Watchdog: SPA frameworks wipe unknown nodes; put it back.
+  setInterval(() => {
+    if (cursorHost && !document.documentElement.contains(cursorHost)) {
+      try { (document.body || document.documentElement).appendChild(cursorHost); } catch {}
+    }
+  }, 1000);
 
   function glideTo(x, y, label) {
     return new Promise((resolve) => {
-      const el = ensureCursor();
-      const tag = el.querySelector("#kelik-cursor-label");
-      if (tag) tag.textContent = label ? `Kelik: ${label}` : "Kelik";
+      ensureCursor();
+      if (cursorTag) cursorTag.textContent = label ? `Kelik: ${label}` : "Kelik";
       const from = { ...cursorPos };
-      const start = performance.now();
+      const start = Date.now();
       const duration = 1100;
-      const step = (now) => {
-        const t = Math.min(1, (now - start) / duration);
+      // Timer, not rAF: Chrome pauses rAF when its window is
+      // behind the Kelik app, which froze the mouse mid-glide.
+      const step = () => {
+        const t = Math.min(1, (Date.now() - start) / duration);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
         cursorPos = { x: from.x + (x - from.x) * ease, y: from.y + (y - from.y) * ease };
-        el.style.transform = `translate(${cursorPos.x}px,${cursorPos.y}px)`;
-        if (t < 1) requestAnimationFrame(step);
-        else setTimeout(resolve, 250); // brief pause on target, then click
+        if (cursorHost) cursorHost.style.setProperty(
+          "transform", `translate(${cursorPos.x}px,${cursorPos.y}px)`, "important");
+        if (t < 1) setTimeout(step, 16);
+        else setTimeout(resolve, 250);
       };
-      requestAnimationFrame(step);
+      step();
     });
+  }
+  function showCursor(label) {
+    ensureCursor();
+    if (cursorTag) cursorTag.textContent = label ? `Kelik: ${label}` : "Kelik";
+    return { ok: true, cursor: { ...cursorPos,
+      visible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) } };
   }
 
   // Every name a control answers to (YouTube: aria-label
@@ -691,15 +716,15 @@
       if (el.value === value) filled.push(pretty[f.kind]);
       else missing.push(pretty[f.kind]);
     }
-    const cursor = document.getElementById("kelik-cursor");
     return { ok: true, filled, verified: filled.slice(), missing, sensitive,
       fieldsFound: fields.length, visited,
-      cursorVisible: Boolean(cursor && document.documentElement.contains(cursor)) };
+      cursorVisible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) };
   }
 
   async function handle(cmd) {
     switch (cmd.type) {
       case "read-page":
+        showCursor("reading page");
         return { ok: true, layer: "structure", page: await readPage(cmd.snapshotOpts) };
       case "click": {
         // Consent guard: never silently accept marketing/tracking.
@@ -870,7 +895,10 @@
           "iframe[src*='recaptcha'][title*='challenge'], .rc-imageselect, [class*='imageselect']"));
         return { ok: solved, attempted: true, solved, puzzle };
       }
+      case "show-cursor":
+        return showCursor(cmd.label || "here");
       case "scroll": {
+        showCursor("scroll");
         const before = window.scrollY;
         window.scrollBy({ top: (cmd.direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8), behavior: "smooth" });
         await new Promise((r) => setTimeout(r, 650));

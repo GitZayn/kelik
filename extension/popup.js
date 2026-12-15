@@ -35,7 +35,16 @@ async function refresh() {
   el("resumeBtn").classList.toggle("hidden", !s.paused);
 }
 
+async function ensureHostAccess() {
+  // Injection into tabs opened before install needs host
+  // access; ask once from this user click (pair/reconnect).
+  try {
+    const has = await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] });
+    if (!has) await chrome.permissions.request({ origins: ["http://*/*", "https://*/*"] });
+  } catch { /* declared content script still works on new tabs */ }
+}
 el("pairBtn").addEventListener("click", async () => {
+  await ensureHostAccess();
   el("pairError").textContent = "Pairing…";
   const r = await send({ type: "kelik-pair", code: el("code").value }).catch(() => null);
   if (r && r.ok) { el("pairError").textContent = ""; refresh(); }
@@ -45,6 +54,7 @@ el("code").addEventListener("keydown", (e) => { if (e.key === "Enter") el("pairB
 el("stopBtn").addEventListener("click", async () => { await send({ type: "kelik-pause", paused: true }); refresh(); });
 el("resumeBtn").addEventListener("click", async () => { await send({ type: "kelik-pause", paused: false }); refresh(); });
 el("reconnectBtn").addEventListener("click", async () => {
+  await ensureHostAccess();
   el("reconnectResult").textContent = "Reconnecting…";
   const r = await send({ type: "kelik-reconnect" }).catch(() => null);
   el("reconnectResult").textContent = r && r.ok
