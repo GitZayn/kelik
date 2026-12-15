@@ -84,3 +84,26 @@ with a machine-readable task record; nothing runs from the web
 page itself. The visitor's own Kelik agent runs the task under
 exactly the declared tools and step cap
 (`runKelikAgentTask` in the library API).
+
+## Image understanding (attach in chat)
+
+The chat composer has an attach button (paperclip): image or
+text file, preview chip with remove, paste and drag-drop too.
+Images are downscaled in the page (max 1280px) and read once:
+
+1. Configured brain vision first (Gemini, Claude, OpenAI,
+   OpenRouter vision models, Ollama vision models) with the
+   user's own key. Text-only brains (e.g. Groq gpt-oss) are
+   skipped honestly.
+2. Kelik Accounts vision on Zee Developers Cloudflare
+   (Workers AI free tier, `POST /vision/describe`, login
+   required, image never stored).
+3. Neither: Kelik says plainly it cannot read the image. The
+   small offline Mini cannot see pictures; offline reading
+   needs a local Ollama vision model in Settings.
+
+The reply describes the image and transcribes all visible
+text (OCR). People are never identified by name. Only a small
+preview stays in the PC chat history; the full image is not
+stored. Text files (.txt/.md/.csv/.json/.log) are sent as
+chat context; other file types are refused honestly.

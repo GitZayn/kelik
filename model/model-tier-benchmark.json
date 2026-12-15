@@ -1,0 +1,48 @@
+{
+  "datasetExamples": 21760,
+  "trainExamples": 18480,
+  "mixedHeldoutExamples": 3280,
+  "externalRealHeldoutExamples": 707,
+  "note": "Same Mini v6 data/split for every completed tier. External rows are real held-out data (HWU64 test + held-out OASST1/RUEmoCorp/Mind2Web samples), never trained on. Synthetic rows are training-only. Max tier training exceeded the 900s benchmark budget on this CPU and is reported as not completed, not estimated as accuracy.",
+  "tiers": [
+    {
+      "tier": "mini-bundled",
+      "embedDim": 64,
+      "hiddenDim": 128,
+      "vocabulary": 9148,
+      "parameters": 598307,
+      "fp16MB": 1.2,
+      "int8MB": 0.6,
+      "epochs": 60,
+      "trainSeconds": 135.9,
+      "mixedHeldoutAccuracy": 0.9674,
+      "externalRealHeldoutAccuracy": 0.802,
+      "batchInferenceMsPerRequest": 0.0476,
+      "singleRequestNodeMs": 0.147
+    },
+    {
+      "tier": "plus-optional",
+      "embedDim": 128,
+      "hiddenDim": 256,
+      "vocabulary": 15633,
+      "parameters": 2043043,
+      "fp16MB": 4.09,
+      "int8MB": 2.04,
+      "epochs": 60,
+      "trainSeconds": 338.4,
+      "mixedHeldoutAccuracy": 0.9701,
+      "externalRealHeldoutAccuracy": 0.8006,
+      "batchInferenceMsPerRequest": 0.1069
+    },
+    {
+      "tier": "max-optional",
+      "embedDim": 256,
+      "hiddenDim": 512,
+      "vocabularyCap": 60000,
+      "status": "not completed within 900s total benchmark budget on this CPU",
+      "projectedFp16MB": 32,
+      "accuracy": null
+    }
+  ],
+  "conclusion": "Plus is 3.4x the parameters and 2.2x slower per request, mixed held-out +0.27 points, but real external held-out -0.14 points. Bigger intent model did not earn a download on current data. A ~1GB tier only makes sense as a future generative brain with far more licence-clear training data and compute."
+}

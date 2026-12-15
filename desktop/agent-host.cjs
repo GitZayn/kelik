@@ -271,9 +271,25 @@ async function executeAgentAction(action, deps = {}) {
 
 /** Host object for runKelikAgent (brain.ts). */
 function createAgentHost(deps = {}) {
+  const control = deps.browserControl;
+  const gated = async (fn) => {
+    // User has browser control: the agent pauses (no screenshot,
+    // click, type or navigation) and resumes from the same page
+    // when control is given back. Past the wait limit it stops
+    // honestly instead of acting later without warning.
+    if (control && typeof control.waitForKelik === "function"
+        && !(await control.waitForKelik())) {
+      return { ok: false, message: "You have control of the browser, so Kelik paused and did nothing. Press \"Give control to Kelik\" and ask me to continue from the same page." };
+    }
+    return fn();
+  };
   return {
-    screenshot: () => captureScreenImage(deps),
-    act: (action) => executeAgentAction(action, deps),
+    screenshot: async () => {
+      if (control && typeof control.waitForKelik === "function"
+          && !(await control.waitForKelik())) return null;
+      return captureScreenImage(deps);
+    },
+    act: (action) => gated(() => executeAgentAction(action, deps)),
     confirmRisky: deps.confirmRisky,
     onStep: deps.onStep,
   };

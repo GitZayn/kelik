@@ -1,0 +1,24 @@
+name = "kelik-accounts"
+main = "src/index.js"
+compatibility_date = "2026-12-14"
+workers_dev = true
+
+# Free tier: Workers 100k requests/day, D1 5 GB / 5M reads/day.
+# Startup credits cover growth beyond that.
+[[d1_databases]]
+binding = "DB"
+database_name = "kelik-accounts"
+database_id = "REPLACE_AFTER_WRANGLER_D1_CREATE"
+migrations_dir = "migrations"
+
+# Online Mini artifacts (central learning loop). Create once:
+#   npx wrangler r2 bucket create kelik-models
+[[r2_buckets]]
+binding = "MODELS"
+bucket_name = "kelik-models"
+
+# Image understanding: Workers AI free tier (10k neurons/day).
+# One-time: agree to Meta's license for the vision model on
+# this account, or the LLaVA fallback answers instead.
+[ai]
+binding = "AI"

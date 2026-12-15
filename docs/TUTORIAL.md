@@ -642,3 +642,20 @@ it). Speak while Kelik talks to interrupt it. "What is 2+2" is
 answered instantly, "open Geo News in YouTube" and "open TikTok"
 open in Kelik Browser, and "what have you learned" is answered from
 your local learned list. Full method: docs/KELIK-WORKFLOW.md.
+
+
+## 25. New in 3.20.46: call, camera, images, account
+
+Tap the green call button and just speak — no wake word. The UI is
+English; Kelik replies in Urdu only when you speak Urdu. Chats are
+saved on your PC (Chats panel, New chat, delete). Attach an image or
+text file with the paperclip; ask Kelik to make an image and use the
+Download button. Turn the camera on for live talk: a video-call
+overlay sits over the chat, which keeps running behind it; video is
+never recorded. In Kelik Browser, Take control pauses Kelik and Give
+control to Kelik resumes from the same page. Create a Kelik account
+or log in from the chat screen. Settings → Connectors lists Gmail,
+Calendar, Drive, YouTube and Facebook (browser fallback until one-tap
+connect registration is configured). Ask a knowledge question and
+Kelik answers from the internet with the source. Say PC/computer for
+Windows 10/11 app search and mouse work.

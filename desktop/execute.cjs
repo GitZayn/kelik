@@ -102,6 +102,33 @@ const CLOSE_NAMES = {
   },
 };
 
+
+/**
+ * Zain's rule: search ONLY what he said to search, never his
+ * whole prompt. Strip instruction + destination words here too
+ * (executor is the last gate, whatever route produced target).
+ */
+function cleanQuery(text) {
+  let q = String(text || "").trim().replace(/[.?!]+$/, "");
+  q = q
+    .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
+    .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
+    .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|mein|main|me)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
+    .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
+    .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ");
+  for (let i = 0; i < 4; i++) {
+    const before = q;
+    q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?\s+/i, "")
+      .replace(/^(for|about)\s+/i, "").trim();
+    if (q === before) break;
+  }
+  return q.replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
+    .replace(/\s+(song|music|gaana)\s*$/i, "").replace(/\s+/g, " ").trim();
+}
+
 function cleanTarget(plan) {
   return String(plan.target || plan.request || "").trim();
 }
@@ -219,6 +246,18 @@ async function executePlan(plan, deps = {}) {
   const done = (message) => ({ ok: true, message });
   const fail = (message) => ({ ok: false, message });
 
+  // Browser control handover: while the user owns the browser,
+  // Kelik opens/navigates nothing in it. Named in-page clicks go
+  // through browserPage, which pauses and resumes on give-back;
+  // a fresh open/search command stops honestly instead of
+  // replaying a stale navigation over the user's page.
+  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish"];
+  if (browserKinds.includes(plan.kind) && deps.browserControl
+      && typeof deps.browserControl.userHasControl === "function"
+      && deps.browserControl.userHasControl()) {
+    return fail("You have control of the browser, so Kelik is paused and opened nothing. Press \"Give control to Kelik\" in the browser bar, then ask again — Kelik continues from the same page.");
+  }
+
   try {
   switch (plan.kind) {
     case "play-song": {
@@ -226,7 +265,7 @@ async function executePlan(plan, deps = {}) {
       // first YouTube video for the request and open it with
       // autoplay. Only if that lookup fails do we open search,
       // and then we say so plainly.
-      const song = target.replace(/^(play|put on|listen to)\s+/i, "").replace(/\s+(song|music)\s*$/i, "").trim() || "Pakistani song";
+      const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pakistani song";
       const direct = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(song);
       let videoId = direct ? direct[1] : null;
       if (!videoId) {
@@ -263,14 +302,35 @@ async function executePlan(plan, deps = {}) {
       return opened.ok ? done(`Opening ${url} in your browser.`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
-      const cleaned = target.replace(/^search( for)?\s+/i, "")
-        .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
-        .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
-        .replace(/\s+/g, " ").trim();
-      if (!cleaned) return fail("What should I search for? Say: search, then the words.");
+      // Target is the query already ("best hotel near me");
+      // cleanQuery still strips a whole-prompt target.
+      const cleaned = cleanQuery(target) || cleanQuery(plan.request);
+      if (!cleaned) return fail(/\b(karo|kya|batao|dhundo)\b/i.test(plan.request||"") ? "Kya search karun? Bas naam bata do." : "What should I search for? Just tell me the name.");
       const q = encodeURIComponent(cleaned);
       const opened = await openUrl(openExternal, `https://www.google.com/search?q=${q}`);
       return opened.ok ? done(`Searching for ${cleaned} in Kelik Browser.`) : fail(`I could not open your browser (${opened.error}).`);
+    }
+    case "windows-search": {
+      // "search windows in search bar" = Windows taskbar search,
+      // never Google in the browser. Win+S opens it, then type
+      // only the query (no Enter — Zain picks the result).
+      if (platform !== "win32") return fail(/\b(mein|karo|dhundo)\b/i.test(plan.request||"") ? "Windows search sirf Windows PC par hota hai. Browser mein search karun?" : "Windows search only works on a Windows PC. Shall I search in the browser instead?");
+      const query = cleanQuery(target) || cleanQuery(plan.request);
+      if (!query) return fail(/\b(mein|dhundo|batao)\b/i.test(plan.request||"") ? "Windows search mein kya dhundun? Naam bata do." : "What should I look for in Windows search? Tell me the name.");
+      if (/\b(password|card number|cvv|otp|pin code)\b/i.test(query)) return fail(/\b(karo|nahi|dhundo)\b/i.test(plan.request||"") ? "Kelik passwords ya codes search nahi karta." : "Kelik does not search for passwords or codes.");
+      const esc = query.replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
+      const script = [
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra); }'",
+        // Win (0x5B) + S (0x53): open Windows taskbar search.
+        "[KelikKeys]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); [KelikKeys]::keybd_event(0x53, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [KelikKeys]::keybd_event(0x53, 0, 2, [IntPtr]::Zero); [KelikKeys]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero)",
+        "Start-Sleep -Milliseconds 700",
+        "Add-Type -AssemblyName System.Windows.Forms",
+        `[System.Windows.Forms.SendKeys]::SendWait('${esc}')`,
+      ].join("; ");
+      const r = await runPowerShell(execFile, script, 15000);
+      return r.ok
+        ? done(`Searching for ${query} in Windows search.`)
+        : fail((/\b(mein|karo|dhundo)\b/i.test(plan.request||"") ? "Windows search nahi khul saka." : "Windows search could not open.") + psDetail(r));
     }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
@@ -292,9 +352,16 @@ async function executePlan(plan, deps = {}) {
       }
       if (platform === "win32") {
         if (/[&|<>^%"\r\n]/.test(target)) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
+        // Windows 10 + 11: search installed Start-menu apps first
+        // (Get-StartApps exists on both), launch by AppID so Store
+        // apps open too; only then fall back to shell start.
+        const escName = target.replace(/'/g, "''");
+        const findScript = `$n='${escName}'; $a=Get-StartApps | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if(-not $a){ $a=Get-StartApps | Where-Object { $_.Name -like ('*'+$n+'*') } | Select-Object -First 1 }; if($a){ Start-Process ('shell:AppsFolder\'+$a.AppID); Write-Output $a.Name } else { exit 3 }`;
+        const found = await runPowerShell(execFile, findScript, 20000);
+        if (found.ok && found.stdout.trim()) return done(`Opening ${found.stdout.trim().split(/\r?\n/)[0]}.`);
         const r = await run(execFile, "cmd.exe", ["/c", "start", "", target], 15000);
         const bad = /cannot find|not recognized|no such|unable/i.test(r.stderr || "");
-        return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this PC.`);
+        return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I searched this PC but could not find an app called ${target}. Check the exact name in Windows search.`);
       }
       if (platform === "darwin") {
         const r = await run(execFile, "open", ["-a", target], 15000);
@@ -430,7 +497,9 @@ async function executePlan(plan, deps = {}) {
       if (typeof deps.listNetworkDevices === "function") { await deps.listNetworkDevices(); return done("Listing the devices on your network."); }
       return fail("Network device listing is not available here.");
     case "mouse": {
-      if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
+      // Named side-browser clicks work on every platform (Kelik's
+      // own cursor inside Kelik Browser); only physical mouse
+      // control below is Windows-only.
       // Agent-style mouse: the pointer glides smoothly (eased, step by
       // step, like a person moving it) instead of teleporting, pauses
       // briefly, then clicks. "click", "double click", "right click",
@@ -440,21 +509,58 @@ async function executePlan(plan, deps = {}) {
       // Named target ("click any video", "click the login button"):
       // find the real element in Kelik Browser and glide Kelik's
       // cursor to it. Never claim a pointer-position click.
-      const named = /\bclick\b.*\b(video|thumbnail|link|button|result|song)\b/.exec(want)
-        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+)$/.exec(want);
+      // Label first: "click sign in button" -> "sign in" (the old
+      // regex captured the word "button" itself, so Google's real
+      // Sign in link was never searched for).
+      const namedMatch = /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(String(plan.request || target).toLowerCase())
+        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(want);
+      const named = namedMatch && namedMatch[1].trim() && !/^(button|link)$/.test(namedMatch[1].trim()) ? namedMatch : null;
       const bareClick = /^\s*(use (the )?mouse and )?((double |right )?click\s*)+$/.test(want.trim())
         || /\bclick (here|there)\b/.test(want);
       if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
-        const label = named[1].trim().replace(/\s+button$/, "").replace(/^button\s+/, "");
+        const label = named[1].trim().replace(/\s+(button|link)$/, "").replace(/^(button|link)\s+/, "");
         if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
-          const clicked = label === "video" || label === "thumbnail"
-            ? await deps.browserPage.clickVideo().catch(() => false)
-            : await deps.browserPage.clickText(label).catch(() => false);
+          // Never dead-end: open the side browser if closed; reopen
+          // the last site if known; otherwise ask which website.
+          let state = null;
+          if (typeof deps.browserPage.ensureOpen === "function") {
+            state = await deps.browserPage.ensureOpen().catch((e) => {
+              if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+              return null;
+            });
+            if (state && state.asked) {
+              return done(`I opened Kelik Browser on the side. Which website's ${label} should I click? Say "open YouTube" or the site name, and I will click ${label} there.`);
+            }
+          }
+          const variants = /^(sign[ -]?in|log[ -]?in)$/.test(label)
+            ? ["sign in", "sign-in", "login", "log in", "log-in"]
+            : [label];
+          let clicked = false;
+          // "click first hotel result" / "click the first result":
+          // ordinal result, not a link literally named that.
+          const ordinal = /^(first|second|third|1st|2nd|3rd)\b.*\b(result|hotel|link|one)\b/.exec(label)
+            || /^(first|second|third|1st|2nd|3rd)\s+(result|hotel|link|one)$/.exec(label);
+          if (ordinal && typeof deps.browserPage.clickFirstResult === "function") {
+            const nth = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2 }[ordinal[1]] || 0;
+            clicked = await deps.browserPage.clickFirstResult(nth).catch(() => false);
+            if (clicked) return done(`Kelik's cursor glided to the ${ordinal[1]} result in Kelik Browser and clicked it.`);
+            return fail(`I looked in Kelik Browser but could not find a ${ordinal[1]} result to click. Nothing was clicked.`);
+          }
+          if (label === "video" || label === "thumbnail") {
+            clicked = await deps.browserPage.clickVideo().catch(() => false);
+          } else {
+            for (const v of variants) {
+              clicked = await deps.browserPage.clickText(v).catch(() => false);
+              if (clicked) break;
+            }
+          }
           if (clicked) return done(`Kelik's cursor glided to the ${label} in Kelik Browser and clicked it.`);
-          return fail(`I could not find a ${label} to click in Kelik Browser. Open the page in Kelik Browser first, then say click the ${label}. Nothing was clicked.`);
+          const where = state && state.url ? ` on ${state.url}` : "";
+          return fail(`I looked${where} but could not find a visible "${label}" link or button there. Tell me the website name and I will open it and click ${label}. Nothing was clicked.`);
         }
-        return fail(`I need Kelik Browser open to find the ${label} and click it. Say "open browser" first. Nothing was clicked.`);
+        return fail(`Kelik Browser is not available here, so I cannot click the ${label}. Nothing was clicked.`);
       }
+      if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
       const lines = [
         "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
         // Smooth agent-style glide: ease-out steps from wherever the
@@ -556,8 +662,9 @@ async function executePlan(plan, deps = {}) {
       return fail("Kelik does not know how to run that yet. Nothing was done.");
   }
   } catch (error) {
+    if (error && error.code === "KELIK_BROWSER_PAUSED") return fail(error.message);
     return fail(`That did not work (${String((error && error.message) || error)}). Nothing was faked as done.`);
   }
 }
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery };

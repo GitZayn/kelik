@@ -1,5 +1,310 @@
 # Changelog
 
+## [3.20.46] — Call-button listening, camera live talk, images, accounts, Mini v6.3 (2026-12-15)
+
+- **Integration fixes (2026-12-15)**: "test mouse" routes to the
+  test-mouse intent again (Windows PC guard had shadowed it);
+  hearing alternate picking now prefers the alternate that
+  addresses Kelik by name over a mis-hearing that only looks
+  like a command after correction ("clothes chrome"); chat
+  state resets to Ready/Listening after a turn instead of
+  staying on "Thinking / working"; Settings section list
+  matches the Settings page (Browser, Connectors, Learning,
+  Learn from my screen, About). Stale tests updated to the
+  intended English-UI / clean-chat behaviour.
+
+- **Windows 10/11 PC control**: "notepad khol kar hello likh do"
+  now opens Notepad and types (was keyboard-only), network-device
+  questions route to the PC instead of web answers, "pc mein X
+  search karo" uses Windows/taskbar search (Win+S, both Windows
+  10 and 11), mouse commands route deterministically, and unknown
+  apps are searched in installed Start-menu apps (Get-StartApps,
+  Windows 10 + 11) and launched by AppID before shell fallback.
+  Synthetic Windows-PC training examples added.
+
+- **No repeated replies**: one bubble and one spoken reply per
+  turn. Identical bubbles/speech within 5s are dropped,
+  consecutive duplicate sentences collapse, speech is
+  serialised (two voices never overlap), the browser-TTS
+  fallback can no longer speak a reply a second time, the
+  spoken "Ji, kar raha hun" ack on every voice turn is gone,
+  the reply is no longer repeated in the status line/step log,
+  and Kelik recognises its own voice echoing into the
+  microphone and ignores it instead of answering itself.
+  Same-turn double sends are blocked on desktop and website.
+
+- **Installer anti-copy hardening**: the agent build
+  (voice interface, brain, Kelik Mini weights, …) no longer
+  ships as plain readable JS in `resources/kelik/dist/agent/`
+  where anyone could copy the install folder. It now ships
+  inside `app.asar` (`kelik/dist/agent/`, plus
+  `kelik/dist/editor/auth.js` which `local-login.js` imports —
+  previously missing from the installer), no sourcemaps are
+  packaged, and DevTools is disabled in the packaged app.
+  Honest limit: this stops casual copying; a determined expert
+  can still extract an asar. The real lock stays server-side —
+  Kelik Accounts login, the online model and the learning
+  dataset never ship in the installer.
+
+- **English UI everywhere**: desktop app, camera/live-talk panel,
+  Settings hints, step log ("Understood: conversation/question/
+  song/image"), image replies and the website agent are all in
+  English. Kelik still understands Urdu and replies in Urdu only
+  when the user speaks Urdu (Roman Urdu or Urdu script); English
+  users always get English.
+
+- **No wake word**: listening starts only from the call button;
+  during the call Kelik hears everything with no "Kelik, …"
+  prefix needed (a leading "Kelik," is still accepted). The
+  Always-listening / Wake word settings are removed.
+
+- **Connectors framework**: Settings → Connectors lists Gmail,
+  Google Calendar, Google Drive, YouTube and Facebook with what
+  Kelik can do in each, Connect / Disconnect and "Open in
+  browser". OAuth is honest: one-tap connect only works once
+  Kelik's Google/Facebook app registration is configured
+  (`KELIK_GOOGLE_CLIENT_ID` / `KELIK_FACEBOOK_CLIENT_ID`); until
+  then Connect says so plainly and offers the Kelik Browser
+  fallback (user logs in themselves, Kelik never sees the
+  password). Tokens stay on this PC only, redacted from the
+  settings API and never in backups.
+
+- **Live camera talk**: "Live talk" (button or voice) on desktop
+  and the website agent — camera on, continuous listening with no
+  wake word, a fresh snapshot (frame refreshed every 4 seconds in
+  memory only, and at speech start) sent with each utterance, and a
+  short natural spoken reply that mentions what it sees only when
+  relevant. "Stop live talk" / camera off / ending the call stops
+  camera and microphone together. Video is never recorded or saved.
+
+- **Conversation + internet answers**: feelings/thanks/bye/joke/
+  opinion now get their own natural reply in the user's Roman
+  Urdu/English mix (not one canned line, never "unknown").
+  Knowledge questions ("dollar kitne ka hai", "lahore mein
+  weather kaisa hai", "biryani kaise banate hain") route to an
+  internet answer with the source shown; explicit "search karo"
+  still opens Kelik Browser. Roman Urdu queries are made
+  search-friendly ("pakistan ka capital kya hai" -> "pakistan
+  capital"); DuckDuckGo Instant Answer + Wikipedia search
+  (Urdu Wikipedia for Urdu script) added behind DuckDuckGo Lite.
+  Kelik Mini retrained to v6.3 on MASSIVE en-US (wider mapping)
+  + MASSIVE ur-PK Urdu + labelled synthetic conversation/search
+  gaps; before/after numbers in `model/kelik-mini-metrics.json`.
+
+- **Camera mode (desktop + website)**: camera button in the
+  chat bar (or say/type "camera kholo" / "kya dikh raha
+  hai?"). Permission is asked only when the user turns it
+  on; live preview with a clear "Camera on" indicator;
+  Kelik sends one snapshot to vision only when the user
+  taps "Dekho" or asks what it sees, then talks about what
+  is in front of the camera (spoken reply when asked by
+  voice). Video is never recorded or saved; "Camera band
+  karo" stops the tracks immediately. Electron grants
+  media permission only to the local Kelik page — websites
+  in Kelik Browser get none. Desktop snapshot uses the
+  existing brain/Cloudflare vision route; website uses the
+  login-gated `/vision/describe`.
+
+- **Kelik Agent on the website** (`agent.html`, nav "Agent"):
+  same Kelik where the web allows — login/create account,
+  conversation with context and chat history in the browser,
+  image attach + reading, image generation with a Download
+  button, and website creation with preview + download.
+  New accounts-worker `POST /chat` (Workers AI, login-gated,
+  last-12-turn context) plus CORS for the website. PC-only
+  work (mouse, apps, files, offline hearing) stays desktop
+  and the web agent says so plainly.
+
+- **Browser control handover**: clear "Take control" / "Give
+  control to Kelik" button in the Kelik Browser bar with a paused
+  banner. While the user has control Kelik does nothing in the
+  browser (no read/click/type/navigate, agent pauses too);
+  giving control back resumes the waiting action from the same
+  page/state with no reload. Keeping control past the wait stops
+  honestly instead of acting later.
+
+- **Image generation in chat**: "tasveer banao ..." (English or
+  Roman Urdu) makes a real image, shows it in the chat bubble
+  and saves the file on this PC (`generated-images`), ready to
+  use in a website. Routes: the user's own API key when that
+  provider can draw (OpenAI gpt-image, Gemini image model,
+  OpenRouter image models), else Kelik Accounts on Cloudflare
+  Workers AI FLUX.2 [dev] realistic model (multipart, 25 steps;
+  FLUX.1 Schnell fallback; photo prompts get photorealistic
+  detail added, logos/drawings untouched; OpenAI route uses
+  quality high; reply shows no file address;
+  `POST /image/generate`, login required, prompt not stored).
+  No route = honest limit message; the offline Mini cannot
+  draw and no fake/stock picture is ever sent. Deploy still
+  needed: redeploy the accounts worker so `/image/generate`
+  is live (AI binding already in wrangler.toml).
+
+- **Image understanding + chat attachments**: paperclip attach
+  button in chat (image/file, preview chip, remove, paste,
+  drag-drop). Attached images are described and OCR-read:
+  configured brain vision first (Gemini/Claude/OpenAI/
+  OpenRouter/Ollama vision, user's own key), then Kelik
+  Accounts vision on Cloudflare Workers AI free tier
+  (`POST /vision/describe`, login required, image never
+  stored, LLaVA fallback until the one-time Meta license is
+  agreed). Text-only brains are skipped honestly; with no
+  route Kelik says plainly the small offline model cannot
+  read pictures (offline needs Ollama vision in Settings).
+  Only a small preview stays in the PC chat history. Text
+  files attach as chat context.
+
+- **Central learning loop**: the training dataset lives on Zee
+  Developers Cloudflare (D1), not on user PCs. With explicit
+  consent (Settings, off by default, login required) only
+  correction/outcome signals are shared — never private chat,
+  replies, screen notes or sensitive text; withdrawing consent
+  deletes shared signals. Weekly retrain
+  (`model/retrain_central.py`) trains a candidate Mini from the
+  central dataset, evaluates it against the shipped model on
+  held-out signals, and publishes it online (R2 +
+  `/model/latest`) only if better; the app downloads, verifies
+  (SHA-256) and swaps it in, bundled Mini as fallback. Deploy
+  steps still needed: D1 migration 0002, R2 bucket, admin-token
+  secret in Cloudflare + GitHub.
+
+- **Clean chat UI**: removed song/example prompts and credits from
+  the chat screen; credits stay in Settings, About.
+
+- **Chat bubbles**: Kelik messages on the left, user messages on
+  the right, professional rounded bubbles in the voice/chat log
+  (also when reopening a saved chat).
+
+- **Kelik mascot final (Option C)**: headphones mascot in the
+  desktop voice app (animated listening/thinking/speaking) and
+  on the Kelik website hero. Zain picked C on 2026-12-15.
+
+- **Mini v6.2 trained properly + honest labels**: conversation
+  turns now read "Understood: baat-cheet (conversation)" and
+  knowledge questions "sawal (question)" — never "unknown" for
+  something Kelik understood. 217 synthetic examples (feelings/
+  follow-ups, hotel/place search, knowledge questions) added;
+  a training cap that silently dropped new conversation rows
+  was fixed. External held-out 76.8% -> 78.0%, conversation
+  66.9% -> 69.1%, search 64.2% -> 65.6%, play-music 87.7% ->
+  93.2%. Place queries cleaned ("hotel in karachi", flights
+  get no stray "near me").
+
+- **Kelik mascot**: cute professional robot on the voice screen,
+  animated idle (blink/bob), listening (pulse rings), thinking
+  (dots, amber antenna) and speaking (mouth bars). Three design
+  options prepared for Zain's pick; Option A (Kelik Orb) is live
+  in the app until he chooses.
+
+- **"Click first hotel result" clicks the first result**: ordinal
+  result clicks find the first organic result link in Kelik
+  Browser, glide Kelik's cursor to it and click; named
+  side-browser clicks now work on every platform (only physical
+  mouse control stays Windows-only).
+
+- Clear filled phone/call icon; listening now starts only when the call button is pressed, never automatically on opening Kelik Voice. Tap again to end the call.
+
+- **"Find best hotel" is a web search, never a song**: bare
+  "find" matched no search rule, so Mini guessed play_music
+  and asked "did you mean play a song?" (Zain PC, 3.20.45).
+  Place/service requests (hotel, restaurant, clinic, plumber…)
+  now route deterministically to web search before the song
+  rules and Mini, query only ("best hotel near me"), asking
+  which city when no location was given. Mini play_music
+  misreads of place requests are corrected too, and 26
+  synthetic place-search examples join the training data.
+
+- **Conversation continues + Mini v6.1 conversation training**:
+  Kelik now carries the last turns of the same chat into the brain
+  goal and follow-up web searches, so "usko band kar do" / "phir
+  kya hua" continue the conversation instead of resetting every
+  message. Mini v6.1 retrained with licence-checked conversation
+  data (RomanUrdu chat corpus Apache-2.0, UltraChat MIT, OASST2
+  Apache-2.0, Urdu-script jokes CC-BY-4.0); tokenizer reads Urdu
+  script too. 22,018 examples, 621,859 parameters.
+
+- **Chat history on your PC**: every conversation is saved as a
+  chat in the app's userData folder (kelik-chats.json) — nothing
+  is sent to Kelik servers. The voice screen gains a Chats panel:
+  list of chats, New chat, open an old chat and continue it, and
+  delete a chat.
+
+- **App connected to Kelik Accounts**: the desktop app ships
+  wired to the accounts endpoint
+  (accounts.kelik.zee-developers.co.uk; KELIK_ACCOUNTS_URL /
+  Settings account.accountsUrl override). The login page gains
+  Log in / Create account tabs (name field only when creating,
+  hidden-field CSS bug fixed) and register/login run through
+  the local server with the session token in an HttpOnly cookie.
+  Deploying the Worker + custom domain remains Zain's tap;
+  until then login fails honestly instead of faking success.
+
+- **Windows installer upgrades in place**: the NSIS installer is now
+  one-click with a stable guid, so a new version installs over the
+  old one automatically — no manual uninstall first. A running Kelik
+  is closed before files are replaced, and settings, local login,
+  hearing-engine cache and learning in %APPDATA%\Kelik are kept
+  (deleteAppDataOnUninstall is off).
+
+- **Kelik Accounts (central, Cloudflare) + local login**: deploy-ready Workers + D1 accounts service in cloud/accounts (signup/login/session/password, PBKDF2 hashed, free tier) with app client; deploy needs Zain's Cloudflare tap. Plus local login: the desktop app gains an
+  optional local profile login. The account lives only on the
+  user's PC (0600 file in userData, scrypt hashes only); Kelik
+  and Zee Developers keep no account database and cannot reset
+  passwords — recovery is a one-time code shown once at setup.
+  Website Studio logins remain in each website's own database
+  (owner's MySQL/Postgres). See docs/LOGIN-PRIVACY.md.
+
+- **Natural voice, not robotic**: Kelik now picks the most natural
+  installed Windows voice (Natural/neural and Aria/Jenny/Sonia-class
+  voices before the old flat David/Zira defaults), speaks with SSML
+  prosody (slightly slower, gentle pitch, breaths between sentences
+  and pauses at commas), and Settings gains a voice picker with
+  Preview voice so the user hears a voice before saving. Optional
+  Azure neural TTS (en-GB-SoniaNeural, ur-PK-UzmaNeural, …) with the
+  user's own Azure Speech key + region, typed into a secure card,
+  stored only on their PC, shown back masked, never in a backup;
+  if Azure fails Kelik falls back to the Windows voice instead of
+  staying silent.
+
+- **Build in the programming language the user asks for**: brief
+  `stack` (or the user's own words in `brief.request`, e.g. "React
+  mein website banao") exports a runnable project in HTML/CSS/JS,
+  PHP, Python (Flask), React (Vite), Next.js, Vue (Vite) or
+  WordPress (theme) inside the generate ZIP under `export-<stack>/`,
+  same design and content as the Kelik site. MCP `kelik_generate`
+  gains a `stack` argument; the result `export` field says how to run it.
+
+- **Kelik Mini v6 dataset training**: HWU64, SNIPS, OpenAssistant,
+  RUEmoCorp and Mind2Web action patterns (licence-checked, see
+  docs/DATASETS.md) plus clearly-labelled synthetic Roman Urdu
+  conversation / browser-click / Windows-search / design examples.
+  New `conversation_chat` intent so Kelik talks beyond commands.
+  Quality reported on held-out real external rows, not synthetic data:
+  Mini v6 96.83% mixed held-out, 79.49% on 707 real external held-out
+  rows; mouse/keyboard external rows 100%.
+- **Model tiers designed (up to ~1 GB optional)**: Mini bundled,
+  Plus/Max optional first-run downloads with checksum manifest rules,
+  Brain as a future ~1 GB generative tier. Benchmarked honestly:
+  Plus (2.04M params) did not beat Mini on real external data, so no
+  bigger download is shipped on size alone. See docs/KELIK-MODEL-TIERS.md.
+
+- **Windows search bar means Windows search**: "search windows in
+  search bar" now opens the Windows taskbar search (Win+S) and
+  types only the query — never Google in the browser.
+- **Search only what was said**: instruction and destination words
+  ("search… in your browser", "open Geo News in YouTube") are
+  stripped in every route; Kelik never searches the whole prompt.
+- **Talks like a person**: warm, short replies in the user's own
+  Roman Urdu/English mix with a natural follow-up — no robotic
+  "Done." / "I could not do that." templates.
+
+- **"Click sign in button" fixed**: the label parser captured the
+  word "button" itself, so Google's Sign in link was never searched
+  for. Named clicks now extract the real label, try Sign in/Login
+  variants, and search visible text, aria-labels and titles across
+  links/buttons/roles, shadow DOM and iframes, scrolling to the
+  element. If the browser is closed it opens on the side, reopens
+  the last site when known, or asks which website — never a dead end.
+
 ## [3.20.45] — Voice actually dispatches, side-panel browser, Mini v5 (2026-12-14)
 
 - **Design-thinking generation**: `kelik_generate` now analyses the

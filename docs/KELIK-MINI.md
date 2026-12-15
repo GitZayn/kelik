@@ -1,6 +1,6 @@
 # Kelik Mini — Kelik's own small model
 
-New in Kelik 3.20.32; **v4 trained** (16,681 examples, 34 intents incl. open_browser, licence-checked external data — see [DATASETS.md](DATASETS.md)); v2 in 3.20.42 — 8,538 examples, 24 intents, slot extraction (app/song/query/website type/text to type), confidence + clarification, and it is now the default brain for everyday voice commands (no API key needed).
+New in Kelik 3.20.32; **v6 trained for the next version after 3.20.45** (21,760 examples, 35 intents incl. open_browser + conversation_chat, licence-checked external data plus clearly-labelled synthetic gap data — see [DATASETS.md](DATASETS.md) and [KELIK-MODEL-TIERS.md](KELIK-MODEL-TIERS.md)); v2 in 3.20.42 — 8,538 examples, 24 intents, slot extraction (app/song/query/website type/text to type), confidence + clarification, and it is now the default brain for everyday voice commands (no API key needed).
 
 Kelik Mini is a small neural network **trained from scratch by Kelik** —
 free, on a normal computer CPU, with no GPU, no paid API and no
@@ -74,3 +74,33 @@ is. A big model you choose yourself (Settings → Model, some free, some
 paid) still does the heavy reasoning; Kelik Mini is the free, private,
 offline first step that understands the request before anything leaves
 your computer.
+
+## Central learning loop (dataset on Cloudflare, model online)
+
+The learning dataset does **not** live on user PCs. With explicit
+consent (Settings -> Learning -> "Share learning signals", off by
+default, login required) Kelik sends only small correction/outcome
+signals — command words + intended intent — to the central dataset
+on Zee Developers Cloudflare (D1, `cloud/accounts`). Private chat,
+conversation, replies, results, screen notes and sensitive text
+(passwords, emails, phone numbers, URLs) are never sent, client- and
+server-side. Withdrawing consent deletes that user's signals.
+
+Weekly (`model/retrain_central.py`, GitHub workflow
+`retrain-mini.yml`) a candidate Mini trains from the central
+dataset, is evaluated against the shipped model on held-out central
+signals (never trained on) plus external held-out when available,
+and is published online (R2 artifact + `/model/latest` manifest)
+**only if it beats the shipped model with no regression** — the
+server enforces the same gate and records every training run. The
+desktop app checks the manifest at startup, downloads the artifact,
+verifies its SHA-256, caches it in userData and swaps it in at
+runtime; any failure keeps the bundled Mini.
+
+Honest limits: retraining runs in the weekly workflow (Workers
+cannot run NumPy training), needs the `LEARNING_ADMIN_TOKEN` secret
+in both Cloudflare and GitHub, the D1 migration
+`0002_learning.sql` applied and the R2 bucket `kelik-models`
+created. Until those deploy steps are done, sharing fails honestly
+and the bundled Mini keeps working. Fewer than 50 central signals
+means no retrain yet.

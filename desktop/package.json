@@ -6,13 +6,22 @@
       "artifactName": "Kelik-${version}-${arch}.${ext}"
     },
     "artifactName": "Kelik-${version}-${os}-${arch}.${ext}",
+    "asar": true,
     "directories": {
       "output": "release"
     },
     "dmg": {
       "artifactName": "Kelik-${version}-${arch}.${ext}"
     },
-    "extraResources": [
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "server.cjs",
+      "package.json",
+      "assets/icon.png",
+      "execute.cjs",
+      "agent-host.cjs",
+      "browser-control.cjs",
       {
         "filter": [
           "voice-interface.js",
@@ -29,34 +38,37 @@
           "whisper.js",
           "browser-page.js",
           "web-answer.js",
-          "learning.js"
+          "learning.js",
+          "learning-loop.js",
+          "image-understanding.js",
+          "image-generation.js",
+          "cloud-account.js",
+          "chat-history.js",
+          "local-login.js",
+          "conversation.js",
+          "connectors.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
       },
       {
-        "from": "esm/package.json",
-        "to": "kelik/package.json"
-      }
-    ],
-    "files": [
-      "main.cjs",
-      "preload.cjs",
-      "server.cjs",
-      "package.json",
-      "assets/icon.png",
-      "execute.cjs",
-      "agent-host.cjs"
+        "filter": [
+          "auth.js"
+        ],
+        "from": "../dist/editor",
+        "to": "kelik/dist/editor"
+      },
+      "!**/*.map"
     ],
     "linux": {
       "category": "Utility",
       "description": "Tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
+      "executableName": "Kelik",
       "icon": "assets/icon.png",
       "synopsis": "Kelik Voice desktop app",
       "target": [
         "AppImage"
-      ],
-      "executableName": "Kelik"
+      ]
     },
     "mac": {
       "category": "public.app-category.productivity",
@@ -69,21 +81,24 @@
       ]
     },
     "nsis": {
-      "allowToChangeInstallationDirectory": true,
       "artifactName": "Kelik-Setup-${version}.${ext}",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "oneClick": false,
+      "deleteAppDataOnUninstall": false,
+      "guid": "uk.co.zee-developers.kelik",
+      "include": "build/installer.nsh",
+      "oneClick": true,
       "perMachine": false,
+      "runAfterFinish": true,
       "shortcutName": "Kelik"
     },
     "productName": "Kelik",
     "win": {
+      "executableName": "Kelik",
       "icon": "assets/icon.png",
       "target": [
         "nsis"
-      ],
-      "executableName": "Kelik"
+      ]
     }
   },
   "description": "Kelik desktop app \u2014 tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
@@ -101,10 +116,11 @@
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage",
     "dist:mac": "node make-icon.cjs && electron-builder --mac dmg",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis",
-    "pack": "node make-icon.cjs && electron-builder --dir",
-    "start": "electron .",
     "icon": "node make-icon.cjs",
-    "prestart": "node make-icon.cjs"
+    "pack": "node make-icon.cjs && electron-builder --dir",
+    "prestart": "node make-icon.cjs",
+    "start": "electron ."
   },
-  "version": "3.20.45"
+  "type": "module",
+  "version": "3.20.46"
 }

@@ -69,3 +69,100 @@ third-party data above keeps its own licence.
   (login + accept conditions); not used until access is granted.
 - **obaydata/design-repo-web-design-benchmark** — CC-BY-NC-4.0
   (non-commercial); not used in Kelik.
+
+## Mini v6 additions (next version after 3.20.45)
+
+- **HWU64 / NLU-Evaluation-Data** — Liu et al. Licence: CC-BY-4.0.
+  https://huggingface.co/datasets/DeepPavlov/hwu64 (mirror; upstream
+  https://github.com/xliuhw/NLU-Evaluation-Data). Assistant utterances
+  mapped to Kelik intents; train split trains, test split is held out
+  for external evaluation only.
+- **SNIPS built-in intents** — Sonos/Snips. Licence: CC0-1.0.
+  https://huggingface.co/datasets/sonos-nlu-benchmark/snips_built_in_intents
+  Weather/places/directions/booking utterances mapped to Kelik intents.
+- **OpenAssistant Conversations (OASST1)** — LAION/OpenAssistant.
+  Licence: Apache-2.0. https://huggingface.co/datasets/OpenAssistant/oasst1
+  Short reviewed English prompter messages as `conversation_chat`
+  examples; every 5th sampled row held out for evaluation. No assistant
+  replies are shipped or memorised.
+- **RUEmoCorp** — Khubaib01. Licence: CC-BY-4.0 (dataset card; paper
+  also states CC-BY-4.0). https://huggingface.co/datasets/Khubaib01/RUEmoCorp
+  Roman Urdu conversational/social messages with Roman Urdu markers as
+  `conversation_chat`; every 5th sampled row held out. Emotion labels
+  are not used as Kelik intents.
+- **Mind2Web** — OSU NLP Group. Licence: CC-BY-4.0 for annotations.
+  https://huggingface.co/datasets/osunlp/Mind2Web — sampled through the
+  compact `tasksource/mind2web-dom` repack. Only action labels/element
+  names are distilled into click/type/select command examples; raw HTML,
+  screenshots and benchmark test data are not used. Note: the upstream
+  card also says "released solely for research purposes", so Kelik uses
+  only aggregate action-pattern examples with attribution and does not
+  redistribute Mind2Web data.
+- **Synthetic gap data** — Kelik's own generated examples, labelled
+  `source: "synthetic"` in `model/synthetic-examples.jsonl` and
+  `model/synthetic-design-briefs.jsonl`: Roman Urdu directed
+  conversation, named browser button/link clicks, browser typing,
+  Windows-search phrasing, web-service opening, design language and
+  speech mis-hearings. Synthetic data fills gaps where no licence-clear
+  corpus was found; it is never presented as real user data, and model
+  quality is reported on held-out real external rows (HWU64 test +
+  held-out OASST1/RUEmoCorp/Mind2Web samples).
+
+## Reviewed for v6 and not used
+
+- **DailyDialog** — CC-BY-NC-SA-4.0 (non-commercial): not used.
+- **EmpatheticDialogues** — CC-BY-NC-4.0 (non-commercial): not used.
+- **WebLINX** — CC-BY-NC-SA-4.0 (non-commercial): not used.
+- **SODA** — CC-BY-4.0 dialogue, but the full train parquet is ~689 MB
+  and the rows API rejects it; not downloaded for this cycle. Candidate
+  for a future conversation sample.
+- **Taskmaster-1/3** — CC-BY-4.0 task dialogue; not needed once OASST1
+  + RUEmoCorp + synthetic Roman Urdu covered conversation routing.
+- **FigmaTrace** — CC-BY-4.0 expert Figma trajectories (PatronusAI).
+  Image/trajectory data; Kelik Mini is text-only and the design engine
+  already uses WebSight priors, so it is a future design-agent
+  candidate, not Mini training data.
+- **FLEURS Urdu / Common Voice Urdu** — CC-BY-4.0 / CC0 speech, but
+  transcripts are Urdu script while Mini tokenises Latin/Roman Urdu;
+  useful for future ASR evaluation, not Mini intent training.
+- **GUIOdyssey / ScreenSpot** — GUI grounding, image-based and
+  research/evaluation oriented; not Mini training data.
+
+## Conversation data (Mini v6.1)
+
+- **RomanUrdu-NLP-Sentiment-Corpus** — Inferencelab. Licence: Apache-2.0.
+  https://huggingface.co/datasets/Inferencelab/RomanUrdu-NLP-Sentiment-Corpus
+  134k Roman Urdu chat/social messages; a 1,200-row spread sample was
+  taken, directed conversational rows train `conversation_chat`,
+  every 5th row held out.
+- **UltraChat 200k** — Hugging Face H4. Licence: MIT.
+  https://huggingface.co/datasets/HuggingFaceH4/ultrachat_200k
+  Short first user turns as conversation/question examples.
+- **OASST2** — OpenAssistant. Licence: Apache-2.0.
+  https://huggingface.co/datasets/OpenAssistant/oasst2
+  English/Urdu prompter turns, short rows only.
+- **Multi-Persona Urdu Jokes** — nassimjp. Licence: CC-BY-4.0.
+  https://huggingface.co/datasets/nassimjp/Multi-Persona-Urdu-Jokes
+  Urdu-script user turns as conversation examples; Mini tokenizer now
+  reads Urdu script as well as Roman Urdu/English.
+
+## Mini v6.3 additions (conversation + search focus)
+
+- **MASSIVE 1.1 ur-PK (Urdu)** — Amazon Science. Licence: CC-BY-4.0.
+  Same dataset as en-US above; the Urdu locale was not used before
+  v6.3. Train partition trains (mapped intents, capped); the test
+  partition is a separate held-out reported as `urduHeldout` in
+  `model/kelik-mini-metrics.json`, never trained on. File:
+  `model/external-data/massive-ur-PK.jsonl` (not committed).
+- **MASSIVE en-US, wider mapping** — alarm/calendar/IoT/email/
+  transport/takeaway/recommendation intents now map to Kelik
+  settings/booking/write/search; joke/quirky/music-likeness map to
+  `conversation_chat` (previously greeting). Caps raised for the
+  weak intents (search, conversation, booking, write).
+- **Synthetic v63 gap data** — labelled `category: *-v63` in
+  `model/synthetic-examples.jsonl`: feelings/thanks/bye/joke/
+  opinion conversation vs knowledge-question search (Roman Urdu,
+  English, Urdu script). Synthetic, never presented as real data.
+- Reviewed and not used this cycle: BANKING77 (CC-BY-4.0, banking
+  domain — would pollute general search routing), ATIS (GPL),
+  Roman Urdu sentiment embeddings (CC-BY-NC, no raw text).

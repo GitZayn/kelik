@@ -104,3 +104,14 @@ never used in website/user-facing copy.
   memory, importers, templates marketplace, privacy-friendly
   analytics, Autopilot first step (goal-driven + self-healing),
   4.0 = Kelik Cloud + Autopilot (reserved).
+
+## Zain feature list 2026-12-14
+- Own language -> export any programming language user asks
+- Every user design different unless reference given
+- Verify before Done, side browser own cursor, PC learning local
+- Conversation + work, continue conversation, chat history on user PC
+- Model learns from chats in database (no private chat content), online model on Cloudflare
+- Camera: face greeting, gestures, object/document reading, presence, robot eye; only with permission
+- Login central on Zee Developers Cloudflare, professional page, no location wording
+- Installer upgrades in place, data kept
+- Natural voice, train everything small to big, datasets or synthetic data, proof before/after

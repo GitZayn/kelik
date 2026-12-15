@@ -22,12 +22,14 @@
  */
 const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
 const { executePlan } = require("./execute.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
+const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -47,10 +49,13 @@ function voiceModuleCandidates() {
   if (process.env.KELIK_HOME) {
     candidates.push(path.join(process.env.KELIK_HOME, "dist", "agent", "voice-interface.js"));
   }
-  // Packaged app: electron-builder copies dist/agent next to the app.
-  if (process.resourcesPath) {
-    candidates.push(path.join(process.resourcesPath, "kelik", "dist", "agent", "voice-interface.js"));
-  }
+  // Packaged app: the agent build ships INSIDE app.asar (see
+  // "files" in desktop/package.json), never as plain readable
+  // files in resources/ — casual copying of the install folder
+  // must not hand over the whole agent. __dirname is
+  // .../resources/app.asar when packaged; in dev this path does
+  // not exist and the repo candidates below win.
+  candidates.push(path.join(__dirname, "kelik", "dist", "agent", "voice-interface.js"));
   // Running from the Kelik repo / npm package: desktop/ sits beside dist/.
   candidates.push(path.join(__dirname, "..", "dist", "agent", "voice-interface.js"));
   candidates.push(path.join(__dirname, "dist", "agent", "voice-interface.js"));
@@ -99,17 +104,20 @@ function isLocalUrl(url) {
 }
 
 /**
- * Microphone: only the local Kelik page may ask, and only for
- * audio. Everything else (camera, location, notifications,
- * clipboard, ...) is denied without a prompt.
+ * Microphone + camera: only the local Kelik page may ask, and
+ * only for audio (call) or video (camera mode, user taps the
+ * camera button first — never auto-started). Everything else
+ * (location, notifications, clipboard, ...) is denied, and
+ * any website in Kelik Browser gets no media permission.
  */
 function guardPermissions() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const url = (details && details.requestingUrl) || webContents.getURL();
-    const audioOnly =
-      !details || !Array.isArray(details.mediaTypes) || details.mediaTypes.every((t) => t === "audio");
-    callback(permission === "media" && audioOnly && isLocalUrl(url));
+    const mediaOnly =
+      !details || !Array.isArray(details.mediaTypes) ||
+      details.mediaTypes.every((t) => t === "audio" || t === "video");
+    callback(permission === "media" && mediaOnly && isLocalUrl(url));
   });
   ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     return permission === "media" && isLocalUrl(requestingOrigin || "");
@@ -118,6 +126,13 @@ function guardPermissions() {
 
 function iconPath() {
   return path.join(__dirname, "assets", "icon.png");
+}
+
+/** Packaged build: no DevTools (casual-inspection hardening;
+ * dev runs keep them). The menu has no DevTools item either. */
+function guardDevTools(webContents) {
+  if (!app.isPackaged || !webContents) return;
+  webContents.on("devtools-opened", () => webContents.closeDevTools());
 }
 
 
@@ -188,6 +203,48 @@ function listNetworkDevices() {
 
 /** Kelik Browser: Kelik's own browser window (one window;
  * tabs next). Login stays the user's; no passwords stored. */
+/** Browser control handover: while the user owns Kelik Browser,
+ * Kelik does nothing in it (no read/click/type/navigate); giving
+ * control back resumes waiting actions on the same page/state,
+ * with no reload. See browser-control.cjs. */
+const browserControl = createBrowserControl();
+async function browserSnapshot() {
+  if (!browserGuest) return null;
+  let url = "", title = "";
+  try { url = browserGuest.getURL(); } catch {}
+  try { title = browserGuest.getTitle(); } catch {}
+  let scroll = {};
+  try {
+    scroll = await browserGuest.executeJavaScript(
+      "({scrollX: Math.round(window.scrollX||0), scrollY: Math.round(window.scrollY||0)})");
+  } catch {}
+  return { url: url || lastBrowserUrl, title, ...scroll };
+}
+function pushBrowserControlState() {
+  if (!browserPanel) return;
+  const state = JSON.stringify(browserControl.state());
+  browserPanel.webContents.executeJavaScript(
+    `window.__kelikBrowserControl && window.__kelikBrowserControl(${state})`).catch(() => {});
+}
+async function setBrowserOwner(owner) {
+  const snapshot = await browserSnapshot();
+  const state = owner === "user"
+    ? browserControl.takeControl(snapshot)
+    : browserControl.giveControl(snapshot);
+  if (browserGuest) {
+    const flag = owner === "user"
+      ? "window.__kelikUserControl=true;window.__kelikStop=true;var c=document.getElementById('kelik-cursor');if(c)c.remove();"
+      : "window.__kelikUserControl=false;window.__kelikStop=false;";
+    browserGuest.executeJavaScript(flag).catch(() => {});
+    try { browserGuest.focus(); } catch {}
+  }
+  pushBrowserControlState();
+  notify("Kelik Browser", owner === "user"
+    ? "You have control. Kelik is paused in the browser."
+    : "Kelik has control again — continuing from the same page.");
+  return state;
+}
+
 /** Voice/chat content reflows into the space left of the panel:
  * no overlap, no cut text. Padding-right = panel width shifts
  * the centred column into the remaining left space. */
@@ -211,10 +268,21 @@ function closeKelikBrowserPanel() {
     try { browserPanel.webContents.close(); } catch {}
   }
   browserPanel = null; browserGuest = null;
+  browserControl.giveControl(null);
   reflowMainContent(0);
 }
+let lastBrowserUrl = "";
+function rememberBrowserUrl(u) {
+  if (!/^https?:\/\//i.test(String(u || ""))) return;
+  lastBrowserUrl = String(u);
+  try { const s = loadSettings(); s.lastBrowserUrl = lastBrowserUrl; saveSettings(s); } catch {}
+}
 function openKelikBrowser(url) {
+  // User has control: Kelik must not navigate/reload the page
+  // out from under them. The command layer reports the pause.
+  if (browserControl.userHasControl()) return false;
   const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
+  rememberBrowserUrl(target);
   showWindow();
   if (!mainWindow) return false;
   const [w] = mainWindow.getSize();
@@ -227,13 +295,18 @@ function openKelikBrowser(url) {
         webviewTag: true,
       },
     });
+    guardDevTools(browserPanel.webContents);
     browserPanel.webContents.on("did-attach-webview", (_event, guest) => {
       browserGuest = guest;
+      guardDevTools(guest);
+      guest.on("did-navigate", (_e, u) => rememberBrowserUrl(u));
+      guest.on("did-navigate-in-page", (_e, u) => rememberBrowserUrl(u));
       guest.setWindowOpenHandler(({ url: popup }) => {
         if (/^https?:\/\//.test(popup)) openKelikBrowser(popup);
         return { action: "deny" };
       });
     });
+    browserPanel.webContents.on("did-finish-load", pushBrowserControlState);
     mainWindow.contentView.addChildView(browserPanel);
     layoutBrowserPanel();
     if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
@@ -248,6 +321,9 @@ function openKelikBrowser(url) {
 ipcMain.on("kelik:browser-panel", (_event, msg) => {
   if (!msg) return;
   if (msg.action === "close") closeKelikBrowserPanel();
+  if (msg.action === "take-control") setBrowserOwner("user").catch(() => {});
+  if (msg.action === "give-control") setBrowserOwner("kelik").catch(() => {});
+  if (msg.action === "control-state") pushBrowserControlState();
   if (msg.action === "resize" && typeof msg.deltaX === "number" && mainWindow) {
     const [w] = mainWindow.getContentSize();
     browserPanelWidth = Math.max(0.3, Math.min(0.75, browserPanelWidth - msg.deltaX / Math.max(1, w)));
@@ -257,24 +333,69 @@ ipcMain.on("kelik:browser-panel", (_event, msg) => {
 
 /** Agent page access inside Kelik Browser (title/text/click/type). */
 const browserPage = {
+  control: browserControl,
   async text() {
+    return browserControl.run(async () => {
     if (!browserGuest) throw new Error("Kelik Browser is not open.");
     const out = await browserGuest.executeJavaScript(
       "({title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 6000)})");
     return `Page: ${out.title} (${out.url})\n${out.text}`;
+    });
+  },
+  async ensureOpen() {
+    // Paused while the user has control; resumes on same page.
+    if (!(await browserControl.waitForKelik())) {
+      const err = new Error(PAUSED_MESSAGE); err.code = "KELIK_BROWSER_PAUSED"; throw err;
+    }
+    // Never dead-end a click: already open -> use it; closed with a
+    // last site -> reopen it; closed, no last site -> open the side
+    // browser and let the caller ask which website.
+    if (browserGuest && browserPanel) {
+      let url = "";
+      try { url = browserGuest.getURL(); } catch {}
+      return { open: true, url: url || lastBrowserUrl, lastUrl: lastBrowserUrl };
+    }
+    const last = lastBrowserUrl || (() => { try { return String(loadSettings().lastBrowserUrl || ""); } catch { return ""; } })();
+    if (last) {
+      openKelikBrowser(last);
+      await new Promise((r) => setTimeout(r, 2500));
+      return { open: true, url: last, lastUrl: last, reopened: true };
+    }
+    openKelikBrowser("https://www.google.com");
+    return { open: true, url: "", lastUrl: "", asked: true };
   },
   async clickText(want) {
+    return browserControl.run(() => this._clickText(want));
+  },
+  async _clickText(want) {
     if (!browserGuest || !want) return false;
-    // Kelik's own cursor inside the page: glide to the element,
-    // show what is about to be clicked, pause so the user can
-    // press Stop Kelik, then click. The real Windows mouse is
-    // never moved for Kelik Browser work.
+    // Find by visible text, aria-label, title or value across
+    // links/buttons/roles, shadow DOM and iframes; scroll to it;
+    // glide Kelik's cursor; click. Google's "Sign in" is a plain
+    // <a> — text matching must catch it.
     const script = "(async function(w){"
-      + "var els=[].slice.call(document.querySelectorAll('a,button,[role=button],input[type=submit]'));"
-      + "var el=els.find(function(e){return ((e.innerText||e.value||'').trim().toLowerCase())===w.toLowerCase()})"
-      + "||els.find(function(e){return ((e.innerText||e.value||'').toLowerCase()).indexOf(w.toLowerCase())!==-1});"
+      + "var norm=function(s){return String(s||'').toLowerCase().replace(/[-_]+/g,' ').replace(/\\s+/g,' ').trim()};"
+      + "var W=norm(w);"
+      + "var collect=function(root,out){try{var els=root.querySelectorAll('a,button,[role=button],[role=link],input[type=submit],input[type=button],[onclick]');"
+      + "for(var i=0;i<els.length;i++)out.push(els[i]);"
+      + "var all=root.querySelectorAll('*');for(var j=0;j<all.length;j++){if(all[j].shadowRoot)collect(all[j].shadowRoot,out);}}catch(e){}return out;};"
+      + "var nameOf=function(e){return norm(e.innerText||e.textContent||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||'');};"
+      + "var ariaOf=function(e){return norm(e.getAttribute('aria-label')||e.title||'');};"
+      + "var visible=function(e){try{var r=e.getBoundingClientRect();var st=getComputedStyle(e);"
+      + "return r.width>0&&r.height>0&&st.display!=='none'&&st.visibility!=='hidden'&&st.opacity!=='0';}catch(x){return false;}};"
+      + "var find=function(){var els=collect(document,[]);var best=null,bestScore=-1;"
+      + "for(var i=0;i<els.length;i++){var e=els[i];var n=nameOf(e),a=ariaOf(e);var score=-1;"
+      + "if(n===W||a===W)score=100;else if(n.indexOf(W)===0||a.indexOf(W)===0)score=80;"
+      + "else if(n.indexOf(W)!==-1||a.indexOf(W)!==-1)score=60;"
+      + "if(score<0)continue;if(visible(e))score+=10;"
+      + "if(score>bestScore){bestScore=score;best=e;}}return best;};"
+      + "var el=find();"
+      + "if(!el){window.scrollTo(0,0);await new Promise(function(r){setTimeout(r,350)});el=find();}"
+      + "if(!el){for(var k=0;k<3&&!el;k++){window.scrollBy(0,Math.round(innerHeight*0.8));"
+      + "await new Promise(function(r){setTimeout(r,350)});el=find();}}"
       + "if(!el)return false;"
       + "el.scrollIntoView({block:'center'});"
+      + "await new Promise(function(r){setTimeout(r,300)});"
       + "var r=el.getBoundingClientRect();"
       + "var c=document.getElementById('kelik-cursor');"
       + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
@@ -282,17 +403,31 @@ const browserPage = {
       + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
       + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
       + "document.body.appendChild(c);}"
-      + "c.querySelector('span').textContent='Kelik: click '+(el.innerText||el.value||w).trim().slice(0,40);"
+      + "c.querySelector('span').textContent='Kelik: click '+((el.innerText||el.value||w)+'').trim().slice(0,40);"
       + "c.style.display='block';"
       + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
       + "await new Promise(function(res){setTimeout(res,750)});"
-      + "if(window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
-      + "el.click();"
+      + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
+      + "el.focus&&el.focus();el.click();"
       + "setTimeout(function(){c.style.display='none'},600);"
       + "return true;})(" + JSON.stringify(String(want)) + ")";
-    return Boolean(await browserGuest.executeJavaScript(script));
+    try {
+      if (await browserGuest.executeJavaScript(script)) return true;
+    } catch {}
+    // Iframes: try every frame in the subtree.
+    try {
+      const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
+        ? browserGuest.mainFrame.framesInSubtree() : [];
+      for (const frame of frames) {
+        try { if (await frame.executeJavaScript(script)) return true; } catch {}
+      }
+    } catch {}
+    return false;
   },
   async clickVideo() {
+    return browserControl.run(() => this._clickVideo());
+  },
+  async _clickVideo() {
     if (!browserGuest) return false;
     const script = "(async function(){"
       + "var el=document.querySelector('a#thumbnail[href*=\\'/watch\\'],ytd-thumbnail a,a[href*=\\'/watch?v=\\'],a[href*=\\'/shorts/\\'],video');"
@@ -308,11 +443,51 @@ const browserPage = {
       + "c.querySelector('span').textContent='Kelik: click video';c.style.display='block';"
       + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
       + "await new Promise(function(res){setTimeout(res,750)});"
-      + "if(window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
+      + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
       + "el.click();setTimeout(function(){c.style.display='none'},600);return true;})()";
     return Boolean(await browserGuest.executeJavaScript(script));
   },
+  async clickFirstResult(nth = 0) {
+    return browserControl.run(() => this._clickFirstResult(nth));
+  },
+  async _clickFirstResult(nth = 0) {
+    if (!browserGuest) return false;
+    // First organic result: heading links first (Google/Bing),
+    // then visible external links; skip Google's own chrome.
+    const script = "(async function(n){"
+      + "var seen={},out=[];"
+      + "var push=function(a){if(!a||!a.href)return;var h=a.href;"
+      + "if(!/^https?:/.test(h))return;"
+      + "try{var u=new URL(h);if(/google\\.|gstatic|youtube\\.com\\/redirect/.test(u.hostname)&&!/\\/url\\?/.test(u.pathname))return;}catch(e){return;}"
+      + "var r=a.getBoundingClientRect();if(r.width<40||r.height<10)return;"
+      + "var key=h.split('#')[0];if(seen[key])return;seen[key]=1;out.push(a);};"
+      + "var hs=document.querySelectorAll('a h3, h3 a, #search a[href] h3, #rso a[href] h3');"
+      + "for(var i=0;i<hs.length;i++)push(hs[i].closest?hs[i].closest('a'):hs[i]);"
+      + "if(out.length<=n){var ls=document.querySelectorAll('#search a[href], #rso a[href], main a[href]');"
+      + "for(var j=0;j<ls.length;j++)push(ls[j]);}"
+      + "var el=out[n];if(!el)return false;"
+      + "el.scrollIntoView({block:'center'});"
+      + "await new Promise(function(r){setTimeout(r,350)});"
+      + "var r=el.getBoundingClientRect();"
+      + "var c=document.getElementById('kelik-cursor');"
+      + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
+      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
+      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
+      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
+      + "document.body.appendChild(c);}"
+      + "c.querySelector('span').textContent='Kelik: click result '+((el.innerText||'').trim().slice(0,40));"
+      + "c.style.display='block';c.style.left='40px';c.style.top='40px';"
+      + "requestAnimationFrame(function(){c.style.left=(r.left+Math.min(120,r.width/2))+'px';c.style.top=(r.top+r.height/2)+'px';});"
+      + "await new Promise(function(res){setTimeout(res,900)});"
+      + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
+      + "el.focus&&el.focus();el.click();"
+      + "setTimeout(function(){c.style.display='none'},600);return true;})(" + Number(nth || 0) + ")";
+    try { return Boolean(await browserGuest.executeJavaScript(script)); } catch { return false; }
+  },
   async typeInPage(text) {
+    return browserControl.run(() => this._typeInPage(text));
+  },
+  async _typeInPage(text) {
     if (!browserGuest || !text) return false;
     const script = "(function(t){var el=document.activeElement;"
       + "if(!el||!/INPUT|TEXTAREA/.test(el.tagName)||el.type==='password')return false;"
@@ -392,6 +567,7 @@ async function runApprovedPlan(plan) {
       captureScreen,
       listNetworkDevices,
       browserPage,
+      browserControl,
     });
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
     return result;
@@ -421,6 +597,7 @@ function createWindow() {
     },
   });
   mainWindow.on("resize", layoutBrowserPanel);
+  guardDevTools(mainWindow.webContents);
 
   // The window only ever shows the local Kelik page. Links that
   // point outside open in the system browser, never inside Kelik.
@@ -550,12 +727,78 @@ if (!gotLock) {
       const browserPageMod = await loadAgentModule("browser-page.js");
       const webAnswerMod = await loadAgentModule("web-answer.js");
       const learningMod = await loadAgentModule("learning.js");
+      const loginMod = await loadAgentModule("local-login.js");
+      const accountMod = await loadAgentModule("cloud-account.js");
+      const chatsMod = await loadAgentModule("chat-history.js");
+      const learningLoopMod = await loadAgentModule("learning-loop.js");
+      const imageMod = await loadAgentModule("image-understanding.js");
+      const imageGenMod = await loadAgentModule("image-generation.js");
+      const miniMod = await loadAgentModule("kelik-mini.js");
+      const connectorsMod = await loadAgentModule("connectors.js");
+      // Online Mini: load the newest verified cached artifact,
+      // then check Cloudflare for a newer shipped model. Any
+      // failure keeps the bundled Mini — never a fake update.
+      const modelsDir = path.join(app.getPath("userData"), "models");
+      const versionGt = (a, b) => {
+        const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
+        for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+        return false;
+      };
+      if (miniMod && miniMod.setKelikMiniWeights) {
+        try {
+          const cached = existsSync(modelsDir)
+            ? readdirSync(modelsDir).filter((f) => /^kelik-mini-[0-9.]+\.json$/.test(f)).sort() : [];
+          for (const file of cached.reverse()) {
+            const artifact = JSON.parse(readFileSync(path.join(modelsDir, file), "utf8"));
+            if (versionGt(artifact.version, miniMod.kelikMiniActiveVersion())
+                && miniMod.setKelikMiniWeights(artifact)) break;
+          }
+        } catch {}
+        if (learningLoopMod && learningLoopMod.fetchLatestModelManifest) {
+          learningLoopMod.fetchLatestModelManifest(process.env, (loadNorm().account || {}).accountsUrl || "")
+            .then(async (manifest) => {
+              if (!manifest || !versionGt(manifest.version, miniMod.kelikMiniActiveVersion())) return;
+              const res = await fetch(manifest.url);
+              if (!res.ok) return;
+              const bytes = Buffer.from(await res.arrayBuffer());
+              if (bytes.length !== manifest.bytes) return;
+              if (createHash("sha256").update(bytes).digest("hex") !== manifest.sha256.toLowerCase()) return;
+              const artifact = JSON.parse(bytes.toString("utf8"));
+              if (!miniMod.setKelikMiniWeights(artifact)) return;
+              mkdirSync(modelsDir, { recursive: true });
+              writeFileSync(path.join(modelsDir, `kelik-mini-${manifest.version}.json`), bytes);
+            }).catch(() => {});
+        }
+      }
+      const shareSignal = (signal, token) => {
+        // Central dataset, consent only: no token or no consent
+        // means nothing leaves this PC. Private chat is never
+        // built into a signal (see learning-loop.ts).
+        if (!signal || !token || !learningLoopMod) return;
+        learningLoopMod.submitLearningSignals([signal], token, process.env,
+          (loadNorm().account || {}).accountsUrl || "").catch(() => {});
+      };
       const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
       const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
       const loadNorm = () => normalize(loadSettings());
       startScreenLearning();
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
+        chats: chatsMod ? new chatsMod.ChatHistoryStore(path.join(app.getPath("userData"), "kelik-chats.json")) : undefined,
+        login: loginMod ? { store: new loginMod.LocalLoginStore(path.join(app.getPath("userData"), "kelik-local-login.json")), html: loginMod.loginHtml } : undefined,
+        account: accountMod ? {
+          signup: (email, password, displayName) => accountMod.cloudSignup(email, password, displayName, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          login: (email, password) => accountMod.cloudLogin(email, password, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          me: (token) => accountMod.cloudMe(token, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          logout: (token) => accountMod.cloudLogout(token, process.env, (loadNorm().account || {}).accountsUrl || ""),
+          email: () => (loadNorm().account || {}).email || "",
+          remember: (user) => { const s = loadNorm(); s.account = { ...s.account, name: user.displayName || s.account.name || "", email: user.email || "" }; saveSettings(s); },
+        } : undefined,
+        connectors: connectorsMod ? {
+          statuses: () => connectorsMod.connectorStatuses(loadNorm().connectors || {}, process.env),
+          connect: (id) => connectorsMod.startConnect(id, { env: process.env, redirectUri: "http://127.0.0.1/api/connectors/callback", state: require("node:crypto").randomBytes(16).toString("hex") }),
+          disconnect: (id) => { const s = loadNorm(); if (s.connectors) delete s.connectors[id]; saveSettings(s); return { ok: true }; },
+        } : undefined,
         settingsHtml: settingsPage ? settingsPage.settingsHtml : undefined,
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         settings: {
@@ -570,9 +813,29 @@ if (!gotLock) {
             return saved;
           },
         },
+        onSettingsSaved: learningLoopMod ? (saved, token) => {
+          if (!token) return;
+          learningLoopMod.setLearningConsent(Boolean(saved.learning && saved.learning.shareSignals),
+            token, process.env, (saved.account || {}).accountsUrl || "").catch(() => {});
+        } : undefined,
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
         webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text) : null : undefined,
+        // Attached image: configured brain vision first, then
+        // Kelik Accounts vision on Cloudflare (login token from
+        // the HttpOnly cookie). Honest offline limit inside.
+        describeImage: imageMod ? async (image, question, token) => {
+          const parsed = imageMod.parseAttachedImage(image);
+          return imageMod.describeImage(loadNorm(), parsed, question, { accountToken: token });
+        } : undefined,
+        // "Tasveer banao ...": user's own API key first, then
+        // Cloudflare Workers AI (login). Saved on this PC in
+        // generated-images, ready to use in a website.
+        generateImage: imageGenMod ? async (text, token) =>
+          imageGenMod.generateImageFromChat(loadNorm(), text, {
+            accountToken: token,
+            saveDir: path.join(app.getPath("userData"), "generated-images"),
+          }) : undefined,
         applyLearned: learningMod ? (text) => {
           const s = loadNorm();
           return s.learning && s.learning.enabled ? learningMod.applyLearned(text, s.learning.corrections || []) : text;
@@ -603,19 +866,35 @@ if (!gotLock) {
           }
           return { reply: `Doing what you did before. ${done.join("; ")}`, execution: { ok: true, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
         } : undefined,
-        noteCommand: learningMod ? (note) => {
+        noteCommand: learningMod ? (note, token) => {
           const s = loadNorm();
           if (!s.learning || !s.learning.enabled) return;
           s.learning.history = learningMod.addCommandNote(s.learning.history || [], note);
           saveSettings(s);
+          if (learningLoopMod) {
+            shareSignal(learningLoopMod.buildOutcomeSignal(
+              note.heard, note.understood, note.ok, Boolean(s.learning.shareSignals)), token);
+          }
         } : undefined,
-        learn: learningMod ? (correction) => {
+        learn: learningMod ? (correction, token) => {
           const s = loadNorm();
           if (!s.learning || !s.learning.enabled) return;
           s.learning.corrections = learningMod.learnCorrection(s.learning.corrections || [], correction.heard, correction.meant);
           saveSettings(s);
+          if (learningLoopMod) {
+            shareSignal(learningLoopMod.buildCorrectionSignal(
+              correction.heard, correction.meant, Boolean(s.learning.shareSignals)), token);
+          }
         } : undefined,
-        speak: speakMod ? (text) => speakMod.speakOnce(text) : undefined,
+        speak: speakMod ? (text, preview) => {
+          const v = { ...(loadNorm().voice || {}), ...(preview || {}) };
+          // Preview may carry a freshly typed Azure key; a blank
+          // one keeps the saved key. Keys never leave this PC
+          // except to Azure itself when the user chose Azure.
+          if (!v.azureKey || v.azureKey === "__REMOVE__") v.azureKey = (loadNorm().voice || {}).azureKey;
+          return speakMod.speakOnce(text, v);
+        } : undefined,
+        listVoices: speakMod && speakMod.listVoices ? () => speakMod.listVoices({ language: (loadNorm().voice || {}).language }) : undefined,
         stopSpeak: speakMod && speakMod.stopSpeaking ? () => speakMod.stopSpeaking() : undefined,
         // Offline Whisper hearing engine (first-run download,
         // cached in userData). Falls back to Windows recognizer
@@ -633,6 +912,7 @@ if (!gotLock) {
             captureScreen: captureScreenForAgent,
             openExternal: openUrlRouted,
             browserPage,
+            browserControl,
             trashItem: (file) => shell.trashItem(file),
             showMessage: (title, message, detail) =>
               dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
