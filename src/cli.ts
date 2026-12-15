@@ -147,7 +147,7 @@ import { answerFromWeb, isKnowledgeQuestion } from "./agent/web-answer.js";
 import { applyLearned, learnCorrection } from "./agent/learning.js";
 import { listenOnce } from "./agent/listen.js";
 import { speakOnce, listVoices } from "./agent/speak.js";
-import { engineStatus, installWhisperEngine, transcribeWav } from "./agent/whisper.js";
+import { engineStatus, installWhisperEngine, transcribeWav, warmWhisperServer } from "./agent/whisper.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { runKelikAgent, testModelApi, type AgentHost } from "./agent/brain.js";
 import { describeImage, parseAttachedImage } from "./agent/image-understanding.js";
@@ -2032,6 +2032,8 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       return;
     }
     if (req.method === "GET" && req.url === "/api/engine") {
+      // Voice page loading: warm persistent whisper-server early.
+      warmWhisperServer(hearingDir).catch(() => undefined);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ...engineStatus(hearingDir), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
       return;
