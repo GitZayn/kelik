@@ -11,21 +11,27 @@
  * The agent can read the page title/text and click/type by
  * visible text through the host (desktop/main.cjs).
  */
-/** Turn typed/spoken text into a URL: site, or a web search. */
+/**
+ * Turn typed/spoken text into a URL — step-by-step rule:
+ * direct navigation only opens the named website's home
+ * page. Search words open Google's home page, where the
+ * search is typed into the search bar visibly; never a
+ * direct search-results URL.
+ */
 export function normalizeBrowserUrl(input) {
     const text = String(input ?? "").trim();
     if (!text)
-        return "https://www.google.com";
-    if (/^https?:\/\//i.test(text))
-        return text;
-    if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(text) && !text.includes(" ")) {
-        return `https://${text}`;
+        return "https://www.google.com/";
+    if (/^https?:\/\//i.test(text) || (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(text) && !text.includes(" "))) {
+        try {
+            const u = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+            return `${u.protocol}//${u.hostname}/`;
+        }
+        catch {
+            return "https://www.google.com/";
+        }
     }
-    const q = text
-        .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
-        .replace(/^(search|google|look up)(\s+for)?\s+/i, "")
-        .replace(/\s+(search karo|karo)\s*$/i, "").replace(/\s+/g, " ").trim() || text;
-    return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+    return "https://www.google.com/";
 }
 export function kelikBrowserHtml(version = "", startUrl = "") {
     const start = normalizeBrowserUrl(startUrl || "google.com");
@@ -58,7 +64,7 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
   <button id="back" type="button" aria-label="Back">←</button>
   <button id="fwd" type="button" aria-label="Forward">→</button>
   <button id="reload" type="button">Reload</button>
-  <input id="addr" type="text" autocomplete="off" spellcheck="false" placeholder="Type a website or search, then Enter">
+  <input id="addr" type="text" autocomplete="off" spellcheck="false" placeholder="Type a website, then Enter">
   <button id="go" type="button">Go</button>
   <button id="controlToggle" type="button" aria-pressed="false" title="Pause Kelik in this browser and take control yourself">Take control</button>
   <button id="closePanel" type="button" aria-label="Close browser panel">✕ Close</button>
@@ -70,10 +76,9 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
 <div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
 <script>
 var page=document.getElementById("page"),addr=document.getElementById("addr"),title=document.getElementById("title");
-function norm(t){t=String(t||"").trim();if(!t)return "https://www.google.com";
-  if(/^https?:\\/\\//i.test(t))return t;
-  if(/^[\\w-]+(\\.[\\w-]+)+(\\/\\S*)?$/.test(t)&&t.indexOf(" ")===-1)return "https://"+t;
-  return "https://www.google.com/search?q="+encodeURIComponent(t);}
+function norm(t){t=String(t||"").trim();if(!t)return "https://www.google.com/";
+  if(/^[\\w-]+(\\.[\\w-]+)+(\\/\\S*)?$/.test(t)&&t.indexOf(" ")===-1){try{var u=new URL(/^https?:\\/\\//i.test(t)?t:"https://"+t);return u.protocol+"//"+u.hostname+"/";}catch(e){}}
+  return "https://www.google.com/";}
 function go(){page.src=norm(addr.value)}
 document.getElementById("go").addEventListener("click",go);
 addr.addEventListener("keydown",function(e){if(e.key==="Enter")go()});

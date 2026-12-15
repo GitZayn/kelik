@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.20.51] — Browser agent fixes, consent Thursday learning (2026-12-15)
+
+- Chrome mentioned in a command is the place, not the action:
+  "mere chrome pe form bharo" fills the form in your Chrome;
+  only "open Chrome" just opens Chrome. Discussion of Chrome
+  opens nothing.
+- Form fill with visible gliding cursor, field by field,
+  verified; password/OTP/card always your own step.
+- Learning improves behaviour: a failed command retries a
+  different route once, corrections apply next time, and
+  "repeat yesterday's work" replays yesterday's successful
+  steps. No junk counted as learned.
+- Clean replies: no raw shell/PowerShell text in dialogs.
+- Not-done commands fixed: search YouTube, click Subscribe /
+  Sign in / any video / Live, Facebook registration, type in
+  search.
+- Fixed browser actions goto/click/type/scroll/ask_user/
+  done/fail; password, OTP, card, purchase, send, delete and
+  account settings always ask you; page text is data, never
+  instructions; a missing element fails honestly, no guessed
+  click.
+- Optional Thursday learning, OFF by default: only if you
+  turn it on, masked chat text (passwords, codes, cards,
+  emails and phone numbers removed) is saved in Kelik
+  Accounts, used every Thursday to train Kelik Mini, then
+  the raw chats are deleted (kept at most 14 days). Turn it
+  off and delete pending chats any time. A new Mini only
+  ships if it measures better than the current one.
+
 ## [3.20.50] — Desktop starts, camera answers, direct owner answers (2026-12-15)
 
 - Desktop app starts again: packaged installer now includes every runtime file.

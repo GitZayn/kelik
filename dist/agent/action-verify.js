@@ -27,6 +27,8 @@ function includes(list, needle) {
 /** Strip internal model/provider/log details from any user message. */
 export function cleanUserMessage(message) {
     return message
+        .replace(/#<\s*CLIXML[\s\S]*?(?:<\/Objs>|$)/gi, " ")
+        .replace(/<Objs\b[\s\S]*?<\/Objs>/gi, " ")
         .replace(/https?:\/\/[^\s"']+/gi, "this page")
         .replace(/\bBrain:\s*[^.]+\.\s*/gi, "")
         .replace(/\b(?:groq|openai|gemini|openrouter|cloudflare|workers ai|llama|gpt-oss)[\w./-]*\b/gi, "Kelik")

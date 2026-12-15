@@ -50,6 +50,9 @@ function cleanUserError(raw) {
 /** Strip internal model/provider/log details from any user message (mirrors action-verify.ts). */
 function cleanUserMessage(message) {
   return String(message || "")
+    // PowerShell CLIXML plumbing is never user text.
+    .replace(/#<\s*CLIXML[\s\S]*?(?:<\/Objs>|$)/gi, " ")
+    .replace(/<Objs\b[\s\S]*?<\/Objs>/gi, " ")
     .replace(/\bBrain:\s*[^.]+\.\s*/gi, "")
     .replace(/\b(?:groq|openai|gemini|openrouter|cloudflare|workers ai|llama|gpt-oss)[\w./-]*\b/gi, "Kelik")
     .replace(/\bThe model did not give a usable action[^.]*\.\s*/gi, "")

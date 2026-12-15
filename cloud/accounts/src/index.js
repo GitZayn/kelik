@@ -7,10 +7,15 @@
  * beyond account basics is collected.
  *
  * Central learning dataset (0002_learning.sql): with explicit
- * consent, correction/outcome signals only — never private
- * chat. The trainer reads them with an admin token, retrains
- * Mini, and publishes a better model artifact to R2 only when
- * it beats the shipped model (gate enforced here too).
+ * consent, correction/outcome signals. Chat learning
+ * (0007_pending_chats.sql) is a SEPARATE opt-in, off by
+ * default: masked chat rows wait in pending_chats for the
+ * Thursday training run, then are deleted (hard TTL 14
+ * days). Secrets are masked server-side; images/camera
+ * payloads are rejected, never stored. The trainer reads
+ * with an admin token, retrains Mini, and publishes a
+ * better model artifact to R2 only when it beats the
+ * shipped model (gate enforced here too).
  */
 const enc = new TextEncoder();
 const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
@@ -25,7 +30,7 @@ export async function hashPassword(password, saltB64) {
 }
 export async function sha256(text) { return hex(await crypto.subtle.digest("SHA-256", enc.encode(text))); }
 function timingSafe(a, b) { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,DELETE,OPTIONS", "access-control-allow-headers": "content-type,authorization" };
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-allow-headers": "content-type,authorization" };
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...CORS } });
 const cleanEmail = (e) => String(e || "").trim().toLowerCase();
 const emailOk = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
@@ -62,6 +67,95 @@ function isAdmin(env, req) {
   const auth = req.headers.get("authorization") || "";
   const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   return expected.length >= 16 && timingSafe(given, expected);
+}
+// ---- Pending chat learning (0007_pending_chats.sql) ----
+// Separate opt-in consent, OFF by default (no row = off);
+// signals consent never expands to chats. Client masks
+// first; the server re-masks here (defence in depth) and
+// never logs chat text. Rows are deleted after the
+// Thursday export/train run, or at delete_after (created
+// + 14 days) whichever comes first — purge runs on every
+// learning endpoint so a failed Thursday run cannot keep
+// raw rows past the TTL.
+export const PENDING_CHAT_TTL_DAYS = 14;
+const PENDING_CHAT_MAX_ROWS = 50;      // per request
+const PENDING_CHAT_MAX_TEXT = 1000;    // masked chars kept
+const PENDING_CHAT_MAX_RAW = 8000;     // raw chars per row
+const PENDING_CHAT_MAX_PENDING = 2000; // rows waiting / user
+const PENDING_CHAT_MAX_PER_DAY = 500;  // rows accepted / user / day
+const CHAT_OUTCOMES = new Set(["ok", "corrected", "failed", "unknown"]);
+
+/** Mask secrets/PII in chat text before storage. Small
+ * numbers (prices, 232cr, 2+2) survive; anything that
+ * looks like a password/OTP/card/email/phone/token does
+ * not. Placeholders stay labelled for training. */
+export function maskChatText(raw) {
+  let t = String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  t = t.replace(/data:[^\s]+/gi, "[masked]");
+  t = t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]");
+  t = t.replace(/https?:\/\/[^\s"']+/gi, "[url]")
+       .replace(/\bwww\.[^\s"']+/gi, "[url]");
+  t = t.replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [token]");
+  t = t.replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g, "[token]");
+  t = t.replace(/\b(?:sk|pk|ghp|gsk|xai|AKIA)[-_][A-Za-z0-9_-]{8,}\b/g, "[key]");
+  // Labelled secrets: "password is X", "otp: 123456",
+  // "mera password X hai". Value never survives.
+  t = t.replace(/\b(password|passwd|passcode|otp|api[_ -]?key|secret|access[_ -]?token|auth[_ -]?token|cvv|cvc|verification code|security code)\b(\s*(?:is|hai|:|=|-)\s*|\s+)(\S+)/gi,
+    "$1 [masked]");
+  t = t.replace(/\bpin(?:\s*code)?\b(\s*(?:is|hai|:|=|-)\s*|\s+)(\d{3,}\S*)/gi, "pin [masked]");
+  t = t.replace(/\btoken\b\s*[:=]\s*\S+/gi, "token [masked]");
+  t = t.replace(/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b/g, "[iban]");
+  t = t.replace(/\b\d{5}-\d{7}-\d\b/g, "[id]"); // CNIC-style id
+  t = t.replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[card]"); // 13-19 digits
+  t = t.replace(/\+\d[\d\s-]{6,}\d/g, "[phone]");
+  t = t.replace(/\b0\d[\d\s-]{8,}\d\b/g, "[phone]");
+  t = t.replace(/(?:\d[\s-]?){6,}\d/g, "[number]"); // OTP/account/long runs
+  t = t.replace(/\b[A-Fa-f0-9]{32,}\b/g, "[token]");
+  t = t.replace(/\b[A-Za-z0-9+/]{40,}={0,2}\b/g, "[token]");
+  return t.slice(0, PENDING_CHAT_MAX_TEXT).trim();
+}
+/** Image/camera/audio/base64 payload anywhere in a value:
+ * such turns are rejected, never stored or masked-in. */
+export function hasMediaPayload(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 4) return false;
+  for (const [key, v] of Object.entries(value)) {
+    if (/image|base64|photo|camera|screenshot|attachment|audio|video/i.test(key)
+        && v !== null && v !== undefined && v !== "" && v !== false) return true;
+    if (v && typeof v === "object" && hasMediaPayload(v, depth + 1)) return true;
+  }
+  return false;
+}
+const hasBase64Blob = (text) =>
+  /data:(?:image|audio|video)\//i.test(text)
+  || /[A-Za-z0-9+/]{120,}={0,2}/.test(text);
+const pendingTablesReadyFor = new WeakSet();
+async function ensurePendingChatTables(env) {
+  if (pendingTablesReadyFor.has(env.DB)) return;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS pending_chat_consent (user_id TEXT PRIMARY KEY REFERENCES users(id), enabled INTEGER NOT NULL DEFAULT 0, consent_version INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)").run();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS pending_chats (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), masked_text TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('user','assistant')), intent TEXT NOT NULL DEFAULT 'unknown_noise', outcome TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('','ok','corrected','failed','unknown')), created_at TEXT NOT NULL, delete_after TEXT NOT NULL)").run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_pending_chats_delete_after ON pending_chats(delete_after)").run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_pending_chats_user_created ON pending_chats(user_id, created_at)").run();
+  await env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_pending_chats_created ON pending_chats(created_at)").run();
+  pendingTablesReadyFor.add(env.DB);
+}
+async function purgeExpiredPendingChats(env) {
+  const r = await env.DB.prepare(
+    "DELETE FROM pending_chats WHERE delete_after <= ?")
+    .bind(new Date().toISOString()).run();
+  return (r && r.meta && r.meta.changes) || 0;
+}
+async function chatLearningEnabled(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT enabled FROM pending_chat_consent WHERE user_id = ?")
+    .bind(userId).first();
+  return Boolean(row && row.enabled);
 }
 function shipGate(candidate, baseline) {
   if (!candidate || !baseline) return "Missing metrics.";
@@ -1158,7 +1252,12 @@ async function handleInner(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (request.method === "GET" && path === "/health") return json(200, { ok: true, service: "kelik-accounts" });
   let body = {};
-  if (request.method === "POST") { try { body = await request.json(); } catch { return json(400, { error: "Send JSON." }); } }
+  // PUT body only for the consent toggle: the admin model
+  // artifact PUT is binary and must stay unread here.
+  if (request.method === "POST"
+      || (request.method === "PUT" && path === "/learning/consent")) {
+    try { body = await request.json(); } catch { return json(400, { error: "Send JSON." }); }
+  }
 
   if (request.method === "POST" && path === "/signup") {
     const email = cleanEmail(body.email), password = String(body.password || "");
@@ -1296,7 +1395,7 @@ async function handleInner(request, env) {
 // ---- Per-user daily AI caps (limit-saving, Zain approved) ----
 // Free pool is shared by all users, so one user must not eat
 // it all. Day resets 00:00 UTC (05:00 PKT).
-const AI_CAPS = { chat: 100, vision: 50, image: 5, image_quality: 1 };
+const AI_CAPS = { chat: 100, vision: 50, image: 5, image_quality: 1, learning_chats: 200 };
 async function aiCap(env, userId, kind) {
   const day = new Date().toISOString().slice(0, 10);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage (user_id TEXT, day TEXT, kind TEXT, count INTEGER, PRIMARY KEY(user_id, day, kind))").run();
@@ -1612,19 +1711,77 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
   }
 
   // ---- Central learning dataset (consent-gated) ----
-  if (request.method === "POST" && path === "/learning/consent") {
+  // Two separate opt-ins, both off by default: `enabled`
+  // (correction/outcome signals, original scope) and
+  // `chatEnabled` (masked pending chats for Thursday
+  // training). Turning either off deletes its pending
+  // data; main sharing off also stops chats. Turning
+  // signals on never turns chats on.
+  if ((request.method === "POST" || request.method === "PUT")
+      && path === "/learning/consent") {
     const user = await sessionUser(env, request);
     if (!user) return json(401, { error: "Log in first." });
-    const enabled = body.enabled === true ? 1 : 0;
-    await env.DB.prepare(
-      "INSERT INTO learning_consent (user_id, enabled, consent_version, updated_at) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, consent_version = excluded.consent_version, updated_at = excluded.updated_at")
-      .bind(user.id, enabled, Number(body.consentVersion) || 1, new Date().toISOString()).run();
-    if (!enabled) {
-      // Withdrawing consent deletes that user's shared signals.
-      await env.DB.prepare("DELETE FROM learning_signals WHERE user_id = ?").bind(user.id).run();
+    const hasEnabled = typeof body.enabled === "boolean";
+    const chatRaw = body.chatEnabled ?? body.chatsEnabled
+      ?? body.pendingChatsEnabled;
+    const hasChat = typeof chatRaw === "boolean";
+    if (!hasEnabled && !hasChat)
+      return json(400, { error: "Send enabled and/or chatEnabled." });
+    await ensurePendingChatTables(env);
+    await purgeExpiredPendingChats(env);
+    let deletedPending = 0;
+    const setChatConsent = async (on) => {
+      await env.DB.prepare(
+        "INSERT INTO pending_chat_consent (user_id, enabled, consent_version, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, consent_version = excluded.consent_version, updated_at = excluded.updated_at")
+        .bind(user.id, on ? 1 : 0,
+          Number(body.chatConsentVersion ?? body.consentVersion) || 1,
+          new Date().toISOString()).run();
+      if (!on) {
+        const r = await env.DB.prepare(
+          "DELETE FROM pending_chats WHERE user_id = ?").bind(user.id).run();
+        deletedPending += (r && r.meta && r.meta.changes) || 0;
+      }
+    };
+    if (hasEnabled) {
+      const enabled = body.enabled ? 1 : 0;
+      await env.DB.prepare(
+        "INSERT INTO learning_consent (user_id, enabled, consent_version, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, consent_version = excluded.consent_version, updated_at = excluded.updated_at")
+        .bind(user.id, enabled, Number(body.consentVersion) || 1, new Date().toISOString()).run();
+      if (!enabled) {
+        // Withdrawing consent deletes that user's shared
+        // signals and any pending chats.
+        await env.DB.prepare("DELETE FROM learning_signals WHERE user_id = ?").bind(user.id).run();
+        await setChatConsent(false);
+      }
     }
-    return json(200, { ok: true, enabled: Boolean(enabled) });
+    if (hasChat) await setChatConsent(chatRaw);
+    const signalsRow = await env.DB.prepare(
+      "SELECT enabled FROM learning_consent WHERE user_id = ?").bind(user.id).first();
+    return json(200, { ok: true,
+      enabled: Boolean(signalsRow && signalsRow.enabled),
+      chatEnabled: await chatLearningEnabled(env, user.id),
+      deletedPending });
+  }
+  if (request.method === "GET"
+      && (path === "/learning/consent" || path === "/learning/status")) {
+    const user = await sessionUser(env, request);
+    if (!user) return json(401, { error: "Log in first." });
+    await ensurePendingChatTables(env);
+    await purgeExpiredPendingChats(env);
+    let signalsRow = null;
+    try { signalsRow = await env.DB.prepare(
+      "SELECT enabled FROM learning_consent WHERE user_id = ?").bind(user.id).first();
+    } catch { signalsRow = null; }
+    const pending = await env.DB.prepare(
+      "SELECT COUNT(*) AS n, MIN(delete_after) AS next_delete FROM pending_chats WHERE user_id = ?")
+      .bind(user.id).first();
+    return json(200, { ok: true,
+      enabled: Boolean(signalsRow && signalsRow.enabled),
+      chatEnabled: await chatLearningEnabled(env, user.id),
+      pendingChats: (pending && pending.n) || 0,
+      nextDeleteAfter: (pending && pending.next_delete) || null });
   }
   if (request.method === "POST" && path === "/learning/signals") {
     const user = await sessionUser(env, request);
@@ -1659,6 +1816,89 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
     await env.DB.prepare("DELETE FROM learning_signals WHERE user_id = ?").bind(user.id).run();
     return json(200, { ok: true });
   }
+  // ---- Pending chats (chat-learning consent required) ----
+  // POST {chats: [{role, text, intent, outcome, createdAt}]}
+  // (messages[] / single {role, text} also accepted).
+  // Server re-masks every row; image/base64 rows are
+  // rejected, never stored. Text is never echoed or logged.
+  if (request.method === "POST" && path === "/learning/chats") {
+    const user = await sessionUser(env, request);
+    if (!user) return json(401, { error: "Log in first." });
+    await ensurePendingChatTables(env);
+    await purgeExpiredPendingChats(env);
+    if (!(await chatLearningEnabled(env, user.id)))
+      return json(403, { error: "Chat learning is off. Turn it on in Settings first.",
+        chatEnabled: false });
+    const declared = Number(request.headers.get("content-length")) || 0;
+    if (declared > 256 * 1024)
+      return json(413, { error: "That batch is too big. Send fewer chats at a time." });
+    const { chats: _c, messages: _m, ...topLevel } = body || {};
+    if (hasMediaPayload(topLevel))
+      return json(400, { error: "Images and attachments are never sent for learning." });
+    const rows = Array.isArray(body.chats) ? body.chats
+      : Array.isArray(body.messages) ? body.messages
+      : (typeof body.text === "string" || typeof body.content === "string")
+        ? [body] : null;
+    if (!rows || !rows.length)
+      return json(400, { error: "Send chats: [{role, text, intent, outcome}]." });
+    if (rows.length > PENDING_CHAT_MAX_ROWS)
+      return json(400, { error: `Send at most ${PENDING_CHAT_MAX_ROWS} chats at a time.` });
+    if (!(await aiCap(env, user.id, "learning_chats")))
+      return json(429, { error: "Today's chat-learning upload limit is used up. It resets tomorrow." });
+    const now = Date.now();
+    const counts = await env.DB.prepare(
+      "SELECT COUNT(*) AS pending, " +
+      "SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today " +
+      "FROM pending_chats WHERE user_id = ?")
+      .bind(new Date(now).toISOString().slice(0, 10), user.id).first();
+    let room = Math.min(
+      PENDING_CHAT_MAX_PENDING - ((counts && counts.pending) || 0),
+      PENDING_CHAT_MAX_PER_DAY - ((counts && counts.today) || 0));
+    let accepted = 0, rejected = 0;
+    for (const row of rows) {
+      if (room <= 0) { rejected += 1; continue; }
+      if (!row || typeof row !== "object" || hasMediaPayload(row)) {
+        rejected += 1; continue;
+      }
+      const role = row.role === undefined ? "user" : String(row.role);
+      const rawText = row.text ?? row.content ?? row.maskedText;
+      if ((role !== "user" && role !== "assistant")
+          || typeof rawText !== "string"
+          || rawText.length > PENDING_CHAT_MAX_RAW
+          || hasBase64Blob(rawText)) { rejected += 1; continue; }
+      const maskedText = maskChatText(rawText);
+      if (!maskedText) { rejected += 1; continue; }
+      const intent = LEARNING_INTENTS.has(String(row.intent || ""))
+        ? String(row.intent) : "unknown_noise";
+      const outcomeRaw = String(row.outcome || "").toLowerCase();
+      const outcome = CHAT_OUTCOMES.has(outcomeRaw) ? outcomeRaw
+        : row.ok === true ? "ok" : row.ok === false ? "failed" : "";
+      // TTL runs from when the chat happened, not upload:
+      // an old queued chat cannot gain extra retention.
+      const clientMs = Date.parse(row.createdAt || row.created_at || "");
+      const createdMs = Number.isFinite(clientMs) && clientMs <= now + 5 * 60000
+        ? clientMs : now;
+      const deleteAfterMs = createdMs + PENDING_CHAT_TTL_DAYS * 24 * 3600 * 1000;
+      if (deleteAfterMs <= now) { rejected += 1; continue; } // already expired
+      await env.DB.prepare(
+        "INSERT INTO pending_chats (id, user_id, masked_text, role, intent, outcome, created_at, delete_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), user.id, maskedText, role, intent, outcome,
+          new Date(createdMs).toISOString(),
+          new Date(deleteAfterMs).toISOString()).run();
+      accepted += 1; room -= 1;
+    }
+    return json(200, { ok: true, accepted, rejected,
+      deleteAfterDays: PENDING_CHAT_TTL_DAYS });
+  }
+  if (request.method === "DELETE" && path === "/learning/chats") {
+    const user = await sessionUser(env, request);
+    if (!user) return json(401, { error: "Log in first." });
+    await ensurePendingChatTables(env);
+    const r = await env.DB.prepare(
+      "DELETE FROM pending_chats WHERE user_id = ?").bind(user.id).run();
+    return json(200, { ok: true,
+      deleted: (r && r.meta && r.meta.changes) || 0 });
+  }
   // ---- Online model ----
   if (request.method === "GET" && path === "/model/latest") {
     const rel = await shippedRelease(env);
@@ -1689,6 +1929,53 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
       "SELECT kind, text, meant, intent, model_version, created_at FROM learning_signals ORDER BY created_at ASC LIMIT ?")
       .bind(limit).all();
     return json(200, { signals: (rows && rows.results) || [] });
+  }
+  // Thursday run: export masked pending chats (no user id
+  // or email — trainer needs text + labels only), train,
+  // then delete-exported by id. Export/delete both purge
+  // TTL-expired rows first.
+  if (request.method === "GET" && path === "/admin/learning/export") {
+    if (!isAdmin(env, request)) return json(401, { error: "Admin token required." });
+    await ensurePendingChatTables(env);
+    const purgedExpired = await purgeExpiredPendingChats(env);
+    const limit = Math.min(10000, Math.max(1,
+      Number(url.searchParams.get("limit")) || 5000));
+    const rows = await env.DB.prepare(
+      "SELECT id, masked_text, role, intent, outcome, created_at, delete_after FROM pending_chats ORDER BY created_at ASC, id ASC LIMIT ?")
+      .bind(limit).all();
+    const chats = ((rows && rows.results) || []).map((r) => ({
+      id: r.id, maskedText: r.masked_text, role: r.role,
+      intent: r.intent, outcome: r.outcome,
+      createdAt: r.created_at, deleteAfter: r.delete_after }));
+    return json(200, { ok: true, exportedAt: new Date().toISOString(),
+      count: chats.length, purgedExpired, chats });
+  }
+  if (request.method === "POST" && path === "/admin/learning/delete-exported") {
+    if (!isAdmin(env, request)) return json(401, { error: "Admin token required." });
+    await ensurePendingChatTables(env);
+    const ids = Array.isArray(body.ids)
+      ? [...new Set(body.ids.filter((id) =>
+          typeof id === "string" && id.length >= 1 && id.length <= 64))]
+      : null;
+    if (!ids) return json(400, { error: "Send ids: [exported chat ids]." });
+    if (ids.length > 10000)
+      return json(400, { error: "Send at most 10000 ids at a time." });
+    let deleted = 0;
+    for (let i = 0; i < ids.length; i += 90) { // D1 bind limit
+      const chunk = ids.slice(i, i + 90);
+      const r = await env.DB.prepare(
+        `DELETE FROM pending_chats WHERE id IN (${chunk.map(() => "?").join(",")})`)
+        .bind(...chunk).run();
+      deleted += (r && r.meta && r.meta.changes) || 0;
+    }
+    const purgedExpired = await purgeExpiredPendingChats(env);
+    return json(200, { ok: true, deleted, purgedExpired });
+  }
+  if (request.method === "POST" && path === "/admin/learning/purge-expired") {
+    if (!isAdmin(env, request)) return json(401, { error: "Admin token required." });
+    await ensurePendingChatTables(env);
+    const deleted = await purgeExpiredPendingChats(env);
+    return json(200, { ok: true, deleted });
   }
   if (request.method === "PUT" && path.startsWith("/admin/model/artifact/")) {
     if (!isAdmin(env, request)) return json(401, { error: "Admin token required." });

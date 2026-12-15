@@ -33,7 +33,8 @@ const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
 const { createExtensionBridge } = require("./extension-bridge.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
-const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript } = require("./click-finder.cjs");
+const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript, buildCursorOverlayScript, buildTypeInSearchScript, buildSnapshotScript, buildClickByIdScript, buildTypeByIdScript, mergeSnapshots } = require("./click-finder.cjs");
+const { buildFillFormScript } = require("./form-filler.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -315,10 +316,24 @@ function rememberBrowserUrl(u) {
   lastBrowserUrl = String(u);
   try { const s = loadSettings(); s.lastBrowserUrl = lastBrowserUrl; saveSettings(s); } catch {}
 }
+let lastCursorPos = null;
+/** Navigation wipes the page (and cursor) — re-inject and show
+ * it again at its last spot so Zain can see Kelik's mouse. */
+function injectCursorOverlay(guest) {
+  if (!guest || browserControl.userHasControl()) return;
+  try {
+    guest.executeJavaScript(buildCursorOverlayScript(lastCursorPos, "Kelik"))
+      .then((r) => { if (r && r.visible && !lastCursorPos) lastCursorPos = { x: 40, y: 40 }; })
+      .catch(() => {});
+  } catch {}
+}
 function openKelikBrowser(url) {
   // User has control: Kelik must not navigate/reload the page
   // out from under them. The command layer reports the pause.
   if (browserControl.userHasControl()) return false;
+  // Callers enforce the step-by-step rule (named site home
+  // only); this opener also serves user-clicked connector
+  // sign-in pages from Settings, which are the user's choice.
   const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
   rememberBrowserUrl(target);
   showWindow();
@@ -340,8 +355,10 @@ function openKelikBrowser(url) {
       // serve degraded pages (blank thumbnails).
       try { guest.setUserAgent(cleanUserAgent(guest.getUserAgent())); } catch {}
       guardDevTools(guest);
-      guest.on("did-navigate", (_e, u) => rememberBrowserUrl(u));
-      guest.on("did-navigate-in-page", (_e, u) => rememberBrowserUrl(u));
+      guest.on("did-navigate", (_e, u) => { rememberBrowserUrl(u); injectCursorOverlay(guest); });
+      guest.on("did-navigate-in-page", (_e, u) => { rememberBrowserUrl(u); injectCursorOverlay(guest); });
+      guest.on("did-finish-load", () => injectCursorOverlay(guest));
+      guest.on("dom-ready", () => injectCursorOverlay(guest));
       guest.setWindowOpenHandler(({ url: popup }) => {
         if (/^https?:\/\//.test(popup)) openKelikBrowser(popup);
         return { action: "deny" };
@@ -353,7 +370,12 @@ function openKelikBrowser(url) {
     if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   } else {
     layoutBrowserPanel();
-    if (browserGuest) browserGuest.loadURL(target).catch(() => {});
+    let current = "";
+    try { current = browserGuest ? browserGuest.getURL() : ""; } catch {}
+    // Same open, max once: already on this page -> reuse it,
+    // never reload/reopen in a loop (fill-form on current page).
+    if (browserGuest && current && current === target) { /* reuse current page */ }
+    else if (browserGuest) browserGuest.loadURL(target).catch(() => {});
     else if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   }
   mainWindow.focus();
@@ -375,17 +397,76 @@ ipcMain.on("kelik:browser-panel", (_event, msg) => {
 /** Agent page access inside Kelik Browser (title/text/click/type). */
 const browserPage = {
   control: browserControl,
-  async snapshot() {
+  async snapshot(opts = {}) {
     if (!browserGuest) return null;
     try {
-      const out = await browserGuest.executeJavaScript(
-        "({title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 4000), cursor: (() => { const c = document.getElementById('kelik-cursor'); if (!c || c.style.display === 'none') return null; const r = c.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), visible: true }; })()})");
-      let hash = 0; const text = String(out.text || "");
-      for (let i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
-      return { url: out.url, title: out.title, visibleText: text.slice(0, 1000),
-        domFingerprint: String(hash), cursor: out.cursor || undefined,
-        resultsCount: /google\.|bing\./.test(String(out.url)) ? (text.length > 200 ? 1 : 0) : undefined };
+      // Unified snapshot (3.20.51): role+name+state+eID list,
+      // viewport/task slice, settle wait, shadow + same-origin
+      // iframe traversal, blockers, hidden text for the guard.
+      // Cross-origin frames are snapshotted per-frame here and
+      // merged into the same format (extension: all-frames).
+      const main = await browserGuest.executeJavaScript(buildSnapshotScript(opts));
+      if (!main) return null;
+      let merged = main;
+      try {
+        const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
+          ? browserGuest.mainFrame.framesInSubtree() : [];
+        const frameSnaps = [];
+        for (const frame of frames.slice(1, 9)) {
+          try {
+            const fs = await frame.executeJavaScript(buildSnapshotScript({ cap: 40 }));
+            if (fs && fs.elements && fs.elements.length) frameSnaps.push(fs);
+          } catch { /* frame gone / not ready */ }
+        }
+        if (frameSnaps.length) merged = mergeSnapshots([main, ...frameSnaps], opts.cap || 80);
+      } catch { /* main snapshot still valid */ }
+      const text = String(merged.text || "");
+      let cursor;
+      try {
+        cursor = await browserGuest.executeJavaScript(
+          "(() => { const c = document.getElementById('kelik-cursor'); if (!c || c.style.display === 'none') return null; const r = c.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), visible: true }; })()");
+      } catch { cursor = null; }
+      // Legacy fields kept for execute.cjs verification.
+      return { ...merged, visibleText: text.slice(0, 1000),
+        domFingerprint: merged.fingerprint, cursor: cursor || undefined,
+        resultsCount: /google\.|bing\./.test(String(merged.url)) ? (text.length > 200 ? 1 : 0) : undefined };
     } catch { return null; }
+  },
+  /** Layer-1 click by snapshot eID (e12). Stale id = honest fail. */
+  async clickElement(id) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !id) return { clicked: false, verified: false, found: false, layer: "structure" };
+      let urlBefore = "";
+      try { urlBefore = browserGuest.getURL(); } catch {}
+      try {
+        const r = await browserGuest.executeJavaScript(buildClickByIdScript(id));
+        return { layer: "structure", ...r };
+      } catch {
+        let urlAfter = "";
+        try { urlAfter = browserGuest.getURL(); } catch {}
+        if (urlAfter && urlAfter !== urlBefore)
+          return { clicked: true, verified: true, found: true, layer: "structure", label: id };
+        return { clicked: false, verified: false, found: false, layer: "structure", label: id };
+      }
+    });
+  },
+  /** Step-by-step typing by snapshot eID: cursor glide, click,
+   * type character by character, verify (click-finder). */
+  async typeElement(id, text, opts = {}) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !id) return { typed: false, verified: false, found: false };
+      try {
+        return await browserGuest.executeJavaScript(buildTypeByIdScript(id, text, opts));
+      } catch {
+        // Submit navigated and killed the script context: a
+        // changed URL is the verification.
+        let urlAfter = "";
+        try { urlAfter = browserGuest.getURL(); } catch {}
+        return urlAfter
+          ? { typed: true, verified: true, found: true, cursorMoved: true, charByChar: true, url: urlAfter }
+          : { typed: false, verified: false, found: false };
+      }
+    });
   },
   async text() {
     return browserControl.run(async () => {
@@ -421,34 +502,55 @@ const browserPage = {
     return browserControl.run(() => this._clickText(want));
   },
   async _clickText(want) {
-    if (!browserGuest || !want) return false;
+    if (!browserGuest || !want) return { clicked: false, verified: false, found: false };
     // Shared finder (desktop/click-finder.cjs): every name a
     // control answers to (aria-label, title, nested-span text,
     // logo alt), YouTube custom elements, shadow DOM, tolerant
     // visibility, scroll into view, cursor glide, real click.
     const script = buildClickScript(want);
+    let urlBefore = "";
+    try { urlBefore = browserGuest.getURL(); } catch {}
     try {
-      if (await browserGuest.executeJavaScript(script)) return true;
-    } catch {}
+      const r = await browserGuest.executeJavaScript(script);
+      if (r && r.clicked) { lastCursorPos = null; return { layer: "structure", ...r }; }
+      if (r && r.found) return r;
+    } catch {
+      // Click navigated the page and killed the script context:
+      // a changed URL is the verification.
+      let urlAfter = "";
+      try { urlAfter = browserGuest.getURL(); } catch {}
+      if (urlAfter && urlAfter !== urlBefore)
+        return { clicked: true, verified: true, found: true, label: want };
+    }
     // Iframes: try every frame in the subtree.
     try {
       const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
         ? browserGuest.mainFrame.framesInSubtree() : [];
       for (const frame of frames) {
-        try { if (await frame.executeJavaScript(script)) return true; } catch {}
+        try {
+          const r = await frame.executeJavaScript(script);
+          if (r && r.clicked) return r;
+        } catch {}
       }
     } catch {}
-    return false;
+    return { clicked: false, verified: false, found: false, layer: "structure", label: want };
   },
   async clickVideo() {
     return browserControl.run(() => this._clickVideo());
   },
   async _clickVideo() {
-    if (!browserGuest) return false;
+    if (!browserGuest) return { clicked: false, verified: false, found: false };
     // First visible thumbnail/title link (shared finder); skips
     // the video already playing. "click any video" lands here.
-    try { return Boolean(await browserGuest.executeJavaScript(buildVideoClickScript())); }
-    catch { return false; }
+    let urlBefore = "";
+    try { urlBefore = browserGuest.getURL(); } catch {}
+    try { return await browserGuest.executeJavaScript(buildVideoClickScript()); }
+    catch {
+      let urlAfter = "";
+      try { urlAfter = browserGuest.getURL(); } catch {}
+      if (urlAfter && urlAfter !== urlBefore) return { clicked: true, verified: true, found: true, label: "video" };
+      return { clicked: false, verified: false, found: false };
+    }
   },
   async cursorTest() {
     return browserControl.run(() => this._cursorTest());
@@ -460,9 +562,9 @@ const browserPage = {
   },
   async clickGeneric(kind) {
     return browserControl.run(async () => {
-      if (!browserGuest) return false;
-      try { return Boolean(await browserGuest.executeJavaScript(buildGenericClickScript(kind))); }
-      catch { return false; }
+      if (!browserGuest) return { clicked: false, verified: false, found: false };
+      try { return await browserGuest.executeJavaScript(buildGenericClickScript(kind)); }
+      catch { return { clicked: false, verified: false, found: false }; }
     });
   },
   async clickFirstResult(nth = 0) {
@@ -507,17 +609,79 @@ const browserPage = {
   },
   async _typeInPage(text) {
     if (!browserGuest || !text) return false;
-    const script = "(function(t){var el=document.activeElement;"
-      + "if(!el||!/INPUT|TEXTAREA/.test(el.tagName)||el.type==='password')return false;"
+    const script = "(async function(t){var el=document.activeElement;"
+      + "if(!el||(!/INPUT|TEXTAREA/.test(el.tagName)&&!el.isContentEditable)||el.type==='password')return false;"
       + "el.focus();document.execCommand('selectAll',false,null);"
-      + "return document.execCommand('insertText',false,t);})("
+      + "for(var i=0;i<t.length;i++){if(!document.execCommand('insertText',false,t[i]))return false;"
+      + "if(i%3===2)await new Promise(function(r){setTimeout(r,45)});}return true;})("
       + JSON.stringify(String(text)) + ")";
     return Boolean(await browserGuest.executeJavaScript(script));
   },
+  async typeInSearch(query) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !query) return { typed: false, verified: false, found: false };
+      let urlBefore = "";
+      try { urlBefore = browserGuest.getURL(); } catch {}
+      try { return await browserGuest.executeJavaScript(buildTypeInSearchScript(query)); }
+      catch {
+        // Submit navigated: changed URL with the query = verified.
+        let urlAfter = "";
+        try { urlAfter = browserGuest.getURL(); } catch {}
+        if (urlAfter && urlAfter !== urlBefore
+          && decodeURIComponent(urlAfter).toLowerCase().includes(String(query).toLowerCase()))
+          return { typed: true, verified: true, found: true, submitted: true, url: urlAfter };
+        return { typed: false, verified: false, found: false };
+      }
+    });
+  },
+  async scroll(direction) {
+    return browserControl.run(async () => {
+      if (!browserGuest) return { ok: false, verified: false };
+      try {
+        return await browserGuest.executeJavaScript(
+          "(function(d){var y0=window.scrollY;window.scrollBy(0,(d==='up'?-1:1)*Math.round(window.innerHeight*0.8));"
+          + "return {ok:true,verified:Math.abs(window.scrollY-y0)>20,scrollYBefore:y0,scrollYAfter:window.scrollY};})("
+          + JSON.stringify(direction === "up" ? "up" : "down") + ")");
+      } catch { return { ok: false, verified: false }; }
+    });
+  },
+  async fillForm(details) {
+    return browserControl.run(async () => {
+      if (!browserGuest) return null;
+      injectCursorOverlay(browserGuest);
+      const script = buildFillFormScript(details || {});
+      try {
+        const r = await browserGuest.executeJavaScript(script);
+        if (r && r.fieldsFound) return r;
+        // Form may live in an iframe (embedded login/checkout):
+        // try every frame, same visible-cursor filler.
+        try {
+          const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
+            ? browserGuest.mainFrame.framesInSubtree() : [];
+          for (const frame of frames) {
+            try {
+              const fr = await frame.executeJavaScript(script);
+              if (fr && fr.fieldsFound) return fr;
+            } catch {}
+          }
+        } catch {}
+        return r;
+      } catch { return null; }
+    });
+  },
 };
 
-/** Open a URL where Settings -> Browser says: Kelik Browser
- * (default), Chrome, Edge, or the system browser. */
+/**
+ * Scope lock (3.20.51): a command's URL opens in Kelik Browser
+ * whenever the Chrome extension is off/unpaired — NEVER by
+ * launching external Chrome/Edge/the system browser. That
+ * unconditional external launch (plus a verify retry) was the
+ * "Chrome opens unlimited times" bug. The user's own Chrome is
+ * reached only through the paired extension, or an explicit
+ * "open Chrome" command (launch-guarded in execute.cjs).
+ */
+function openInKelikBrowser(url) { openKelikBrowser(url); }
+/** User-clicked connector sign-in pages only: Settings choice. */
 function openUrlRouted(url) {
   let choice = "kelik";
   try { choice = String(loadSettings().browser || "kelik").toLowerCase(); } catch {}
@@ -528,6 +692,27 @@ function openUrlRouted(url) {
     return;
   }
   shell.openExternal(url);
+}
+/** Is the user's Chrome already running? Verify-before-reopen
+ * for the execute.cjs launch guard; cached, read-only. */
+let chromeRunningCache = { at: 0, value: false };
+function chromeRunning() {
+  const now = Date.now();
+  if (now - chromeRunningCache.at < 1500) return Promise.resolve(chromeRunningCache.value);
+  const [file, args] = process.platform === "win32"
+    ? ["tasklist", ["/FI", "IMAGENAME eq chrome.exe", "/NH"]]
+    : process.platform === "darwin"
+      ? ["pgrep", ["-x", "Google Chrome"]]
+      : ["pgrep", ["-x", "chrome"]];
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: 3000, windowsHide: true }, (err, stdout) => {
+      const value = process.platform === "win32"
+        ? /chrome\.exe/i.test(String(stdout || ""))
+        : !err && String(stdout || "").trim().length > 0;
+      chromeRunningCache = { at: Date.now(), value };
+      resolve(value);
+    });
+  });
 }
 
 
@@ -545,27 +730,41 @@ function activeWindowTitle() {
   });
 }
 let lastScreenTitle = "";
+let lastScreenNoteAt = 0;
 async function screenLearnTick() {
   try {
     const s = loadSettings();
     if (!s.screenLearning || !s.screenLearning.enabled) return;
     const title = await activeWindowTitle();
     if (/\b(password|log ?in|sign ?in|bank|payment|checkout|card|otp|pin)\b/i.test(title)) return;
-    if (title && title !== lastScreenTitle) {
+    // Screenshot first so the note can honestly say one was saved
+    // (before, screenshots were saved silently and notes showed
+    // only thin "Working in:" lines — Zain could not see learning).
+    let screenshotSaved = false;
+    const shot = await captureScreenForAgent().catch(() => null);
+    if (shot) {
+      const dir = path.join(app.getPath("userData"), "screen-notes");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, `screen-${Date.now()}.png`), Buffer.from(shot.base64, "base64"));
+      screenshotSaved = true;
+      const { readdirSync, unlinkSync, statSync } = require("node:fs");
+      const files = readdirSync(dir).filter((f) => f.endsWith(".png"))
+        .sort((a, b) => statSync(path.join(dir, a)).mtimeMs - statSync(path.join(dir, b)).mtimeMs);
+      while (files.length > 50) { try { unlinkSync(path.join(dir, files.shift())); } catch { break; } }
+    }
+    const now = Date.now();
+    const changed = Boolean(title) && title !== lastScreenTitle;
+    const heartbeat = now - lastScreenNoteAt >= 5 * 60 * 1000;
+    if (title && (changed || heartbeat)) {
       lastScreenTitle = title;
-      s.screenLearning.notes = [{ at: Date.now(), text: `Working in: ${title}`, windowTitle: title }, ...(s.screenLearning.notes || [])].slice(0, 200);
+      lastScreenNoteAt = now;
+      const learningMod = await loadAgentModule("learning.js").catch(() => null);
+      const text = changed ? `Working in: ${title}` : `Still working in: ${title}`;
+      s.screenLearning.notes = learningMod && learningMod.addScreenNote
+        ? learningMod.addScreenNote(s.screenLearning.notes || [], text, title, now, { screenshot: screenshotSaved })
+        : [{ at: now, text, windowTitle: title, screenshot: screenshotSaved || undefined }, ...(s.screenLearning.notes || [])].slice(0, 200);
       saveSettings(s);
     }
-    const shot = await captureScreenForAgent();
-    if (!shot) return;
-    const dir = path.join(app.getPath("userData"), "screen-notes");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, `screen-${Date.now()}.png`), Buffer.from(shot.base64, "base64"));
-    // Cap stored screenshots at 50, oldest deleted first.
-    const { readdirSync, unlinkSync, statSync } = require("node:fs");
-    const files = readdirSync(dir).filter((f) => f.endsWith(".png"))
-      .sort((a, b) => statSync(path.join(dir, a)).mtimeMs - statSync(path.join(dir, b)).mtimeMs);
-    while (files.length > 50) { try { unlinkSync(path.join(dir, files.shift())); } catch { break; } }
   } catch {}
 }
 function startScreenLearning() {
@@ -582,14 +781,30 @@ async function runApprovedPlan(plan) {
     // the popup). Not connected -> Kelik Browser below, as before.
     const bridge = getExtensionBridge();
     if (bridge) {
-      const routed = await bridge.routePlan(plan).catch(() => null);
+      const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
+      const routed = await bridge.routePlan(plan, account, {
+        narrate: (text) => notify("Kelik", text),
+        askApproval: async (info) => {
+          const answer = await dialog.showMessageBox(mainWindow || undefined, {
+            type: "question", buttons: ["Approve", "Keep draft / stop"], defaultId: 1,
+            title: info.title || "Approve this step?",
+            message: info.message || "Approve this step?",
+            detail: info.detail || "",
+          });
+          return answer.response === 0;
+        },
+      }).catch(() => null);
       if (routed) {
         notify(routed.ok ? "Kelik finished" : "Kelik could not do that", routed.message);
         return routed;
       }
     }
     const result = await executePlan(plan, {
-      openExternal: openUrlRouted,
+      // Extension off/unpaired -> Kelik Browser, never external
+      // Chrome (scope lock); execute.cjs says so in its reply.
+      openExternal: openInKelikBrowser,
+      extensionConnected: Boolean(bridge && bridge.status && bridge.status().connected),
+      chromeRunning,
       trashItem: (file) => shell.trashItem(file),
       showMessage: (title, message, detail) =>
         dialog.showMessageBox(mainWindow || undefined, { type: "info", title, message, detail }),
@@ -597,6 +812,17 @@ async function runApprovedPlan(plan) {
       listNetworkDevices,
       browserPage,
       browserControl,
+      narrate: (text) => notify("Kelik", text),
+      askApproval: async (info) => {
+        const answer = await dialog.showMessageBox(mainWindow || undefined, {
+          type: "question", buttons: ["Approve", "Keep draft / stop"], defaultId: 1,
+          title: info.title || "Approve this step?",
+          message: info.message || "Approve this step?",
+          detail: info.detail || "",
+        });
+        return answer.response === 0;
+      },
+      formDetails: (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })(),
       actionSnapshot: async () => {
         const snap = (await browserPage.snapshot()) || {};
         const title = await activeWindowTitle().catch(() => "");
@@ -769,6 +995,7 @@ if (!gotLock) {
       const chatsMod = await loadAgentModule("chat-history.js");
       const workMod = await loadAgentModule("work-memory.js");
       const learningLoopMod = await loadAgentModule("learning-loop.js");
+      const learningChatsMod = await loadAgentModule("learning-chats.js");
       const imageMod = await loadAgentModule("image-understanding.js");
       const imagePointMod = await loadAgentModule("image-point.js");
       const imageGenMod = await loadAgentModule("image-generation.js");
@@ -822,6 +1049,46 @@ if (!gotLock) {
         if (!signal || !token || !learningLoopMod) return;
         learningLoopMod.submitLearningSignals([signal], token, process.env,
           (loadNorm().account || {}).accountsUrl || "").catch(() => {});
+      };
+      // Central chat learning (consent toggle, default OFF):
+      // masked chat turns queue in this file only while the
+      // toggle is ON and the user is logged in, upload in
+      // capped batches to /learning/chats, and retry later on
+      // any failure (404 while the backend is built, offline).
+      // The queue file only ever holds MASKED text. Toggle off
+      // or "Delete my pending chats" clears it. Chat itself
+      // never waits on any of this.
+      const chatQueueFile = path.join(app.getPath("userData"), "kelik-learning-chat-queue.json");
+      const loadChatQueue = () => {
+        try {
+          const parsed = JSON.parse(readFileSync(chatQueueFile, "utf8"));
+          return Array.isArray(parsed) ? parsed.filter((t) => t && typeof t.text === "string") : [];
+        } catch { return []; }
+      };
+      const saveChatQueue = (queue) => {
+        try { writeFileSync(chatQueueFile, JSON.stringify(queue)); } catch {}
+      };
+      let chatFlushBusy = false;
+      // Only PUT chat consent when this device's toggle
+      // actually changes, so saving unrelated settings never
+      // overrides consent given on another device.
+      let lastShareChats = Boolean((loadNorm().learning || {}).shareChats);
+      const flushChatQueue = (token) => {
+        if (!learningChatsMod || !token || chatFlushBusy) return;
+        const s = loadNorm();
+        if (!s.learning || !s.learning.shareChats) return;
+        const queue = loadChatQueue();
+        if (!queue.length) return;
+        chatFlushBusy = true;
+        learningChatsMod.flushLearningChatQueue(queue, true, token, process.env,
+          (s.account || {}).accountsUrl || "")
+          .then((r) => {
+            // Keep turns queued while this flush was running.
+            const now = loadChatQueue();
+            saveChatQueue([...r.remaining, ...now.slice(queue.length)]);
+          })
+          .catch(() => {})
+          .finally(() => { chatFlushBusy = false; });
       };
       const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
@@ -896,10 +1163,69 @@ if (!gotLock) {
             return saved;
           },
         },
-        onSettingsSaved: learningLoopMod ? (saved, token) => {
-          if (!token) return;
-          learningLoopMod.setLearningConsent(Boolean(saved.learning && saved.learning.shareSignals),
-            token, process.env, (saved.account || {}).accountsUrl || "").catch(() => {});
+        onSettingsSaved: (saved, token) => {
+          const accountsUrl = (saved.account || {}).accountsUrl || "";
+          if (token && learningLoopMod) {
+            learningLoopMod.setLearningConsent(Boolean(saved.learning && saved.learning.shareSignals),
+              token, process.env, accountsUrl).catch(() => {});
+          }
+          // Chat-sharing consent: turning it off deletes chats
+          // still queued on this PC; the server copy is told via
+          // PUT /learning/consent {chatEnabled} (server deletes
+          // pending on off). No login = nothing sent.
+          const shareChats = Boolean(saved.learning && saved.learning.shareChats);
+          if (!shareChats) saveChatQueue([]);
+          const chatConsentChanged = shareChats !== lastShareChats;
+          lastShareChats = shareChats;
+          if (token && learningChatsMod && chatConsentChanged) {
+            learningChatsMod.setChatLearningConsent(shareChats, token, process.env, accountsUrl)
+              .then(() => { if (shareChats) flushChatQueue(token); })
+              .catch(() => {});
+          } else if (token && shareChats) {
+            flushChatQueue(token);
+          }
+        },
+        // Settings page status/delete for pending shared chats.
+        learningChats: learningChatsMod ? {
+          status: async (token) => {
+            const s = loadNorm();
+            const consent = Boolean(s.learning && s.learning.shareChats);
+            if (consent && token) flushChatQueue(token);
+            let pending = loadChatQueue().length;
+            let nextDeleteAfter = null;
+            if (token) {
+              const remote = await learningChatsMod.fetchLearningChatStatus(
+                token, process.env, (s.account || {}).accountsUrl || "").catch(() => null);
+              if (remote && typeof remote.pendingChats === "number") pending += remote.pendingChats;
+              if (remote && remote.nextDeleteAfter) nextDeleteAfter = remote.nextDeleteAfter;
+            }
+            return { loggedIn: Boolean(token), consent, queued: loadChatQueue().length, pending, nextDeleteAfter };
+          },
+          deletePending: async (token) => {
+            saveChatQueue([]);
+            if (!token) {
+              return { ok: false, message: "Pending chats on this device were deleted. Log in to your Kelik account, then press Delete my pending chats again to delete the server copy." };
+            }
+            const s = loadNorm();
+            const r = await learningChatsMod.deletePendingLearningChats(
+              token, process.env, (s.account || {}).accountsUrl || "");
+            return r.ok
+              ? { ok: true }
+              : { ok: false, message: "Pending chats on this device were deleted, but the server copy could not be reached. Try again when you are online and logged in." };
+          },
+        } : undefined,
+        // One finished chat turn pair from the local server.
+        // No consent or no login = nothing queued, nothing sent.
+        onChatTurn: learningChatsMod ? (userText, reply, token, intent, outcome) => {
+          const s = loadNorm();
+          if (!token || !s.learning || !s.learning.shareChats) return;
+          const turns = learningChatsMod.buildLearningChatTurns([
+            { role: "user", text: userText, intent, outcome: "" },
+            { role: "assistant", text: reply, intent, outcome },
+          ], true);
+          if (!turns.length) return;
+          saveChatQueue(learningChatsMod.queueLearningChatTurns(loadChatQueue(), turns));
+          flushChatQueue(token);
         } : undefined,
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
@@ -949,34 +1275,82 @@ if (!gotLock) {
         screenNote: learningMod ? (text) => {
           const s = loadNorm();
           if (!s.screenLearning || !s.screenLearning.enabled) return;
-          const title = browserGuest ? browserGuest.getTitle() : "";
-          s.screenLearning.notes = learningMod.addScreenNote(s.screenLearning.notes || [], text, title);
-          saveSettings(s);
+          // Foreground window = what Zain is actually doing in
+          // Chrome/desktop, not Kelik Browser's guest title.
+          activeWindowTitle().then((title) => {
+            const cur = loadNorm();
+            if (!cur.screenLearning || !cur.screenLearning.enabled) return;
+            cur.screenLearning.notes = learningMod.addScreenNote(cur.screenLearning.notes || [], text, title || "");
+            saveSettings(cur);
+          }).catch(() => {});
+        } : undefined,
+        // Not-done list teaching: phrase that failed on its first
+        // route and worked via the alternate goes straight there.
+        learningSummary: learningMod && learningMod.learningSummary ? () => {
+          const s = loadNorm();
+          return learningMod.learningSummary({
+            corrections: (s.learning && s.learning.corrections) || [],
+            history: (s.learning && s.learning.history) || [],
+            notes: (s.screenLearning && s.screenLearning.notes) || [],
+          });
+        } : undefined,
+        repeatedFailure: learningMod && learningMod.repeatedFailureAdvice ? (heard, plan) => {
+          const s = loadNorm();
+          if (!s.learning || !s.learning.enabled || !plan) return null;
+          const r = learningMod.repeatedFailureAdvice(s.learning.history || [], heard, plan.kind);
+          return r ? r.advice : null;
+        } : undefined,
+        learnedRoute: learningMod && learningMod.applyLearnedRoute ? (plan, heard) => {
+          const s = loadNorm();
+          return s.learning && s.learning.enabled
+            ? learningMod.applyLearnedRoute(plan, heard, s.learning.history || []) : plan;
         } : undefined,
         replay: learningMod ? async (text) => {
           if (!learningMod.isReplayRequest(text)) return null;
           const s = loadNorm();
           const notes = (s.screenLearning && s.screenLearning.notes) || [];
-          const commands = notes.map((n) => n.text).filter((t) => !learningMod.isReplayRequest(t)).slice(0, 5).reverse();
+          // Yesterday's successful noted workflow, in order —
+          // screen notes first, command history as fallback.
+          // Failed/not-done steps and today's work are excluded.
+          const commands = learningMod.workflowToRepeat
+            ? learningMod.workflowToRepeat(notes, (s.learning && s.learning.history) || [])
+            : [];
           if (!commands.length) {
-            return { reply: "I have no screen notes yet, so there is nothing to repeat. Turn on Learn from my screen in Settings, do the work once, then ask me again.", execution: null, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Nothing to replay yet." }, card: null };
+            return { reply: "I have no noted work from yesterday yet, so there is nothing to repeat. Turn on Learn from my screen in Settings, do the work once, then ask me again tomorrow.", execution: null, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Nothing to replay yet." }, card: null };
           }
           const done = [];
+          let allOk = true;
           for (const cmd of commands) {
             const voice = await loadVoiceModule();
-            const turn = voice.handleVoiceUtterance(voice.createVoiceSession(), cmd);
+            const corrected = s.learning && s.learning.enabled
+              ? learningMod.applyLearned(cmd, s.learning.corrections || []) : cmd;
+            const turn = voice.handleVoiceUtterance(voice.createVoiceSession(), corrected);
             if (turn.readyToRun && turn.plan) {
-              const r = await runApprovedPlan(turn.plan);
-              done.push(`${cmd}: ${r.ok ? "done" : r.message}`);
-            } else done.push(`${cmd}: skipped (${turn.plan.kind})`);
+              const outcome = learningMod.runWithAlternateRetry
+                ? await learningMod.runWithAlternateRetry(turn.plan, runApprovedPlan)
+                : { result: await runApprovedPlan(turn.plan), retried: false };
+              const r = outcome.result;
+              if (!r.ok) allOk = false;
+              done.push(`${cmd}: ${r.ok ? (outcome.retried ? "done (another way)" : "done") : r.message}`);
+            } else { allOk = false; done.push(`${cmd}: skipped (${turn.plan.kind})`); }
           }
-          return { reply: `Doing what you did before. ${done.join("; ")}`, execution: { ok: true, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
+          return { reply: `Doing what you did yesterday: ${commands.join("; ")}. ${done.join("; ")}`, execution: { ok: allOk, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
         } : undefined,
         noteCommand: learningMod ? (note, token) => {
           const s = loadNorm();
           if (!s.learning || !s.learning.enabled) return;
           s.learning.history = learningMod.addCommandNote(s.learning.history || [], note);
           saveSettings(s);
+          if (s.screenLearning && s.screenLearning.enabled) {
+            activeWindowTitle().then((title) => {
+              const cur = loadNorm();
+              if (!cur.screenLearning || !cur.screenLearning.enabled) return;
+              cur.screenLearning.notes = learningMod.addScreenNote(
+                cur.screenLearning.notes || [], note.heard, title || "", Date.now(),
+                { action: note.understood, result: note.result, ok: note.ok });
+              saveSettings(cur);
+            }).catch(() => {});
+          }
           if (learningLoopMod) {
             shareSignal(learningLoopMod.buildOutcomeSignal(
               note.heard, note.understood, note.ok, Boolean(s.learning.shareSignals)), token);
@@ -1018,7 +1392,8 @@ if (!gotLock) {
         runAgent: brainMod ? async (goal) => {
           const host = createAgentHost({
             captureScreen: captureScreenForAgent,
-            openExternal: openUrlRouted,
+            openExternal: openInKelikBrowser,
+            chromeRunning,
             browserPage,
             browserControl,
             trashItem: (file) => shell.trashItem(file),

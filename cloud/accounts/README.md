@@ -37,12 +37,18 @@ said honestly, never faked.
 
 ## Central learning dataset + online model
 
-Dataset lives here (D1), not on user PCs. With explicit
-consent (Settings, off by default) the app sends only
-correction/outcome signals; private chat is never sent.
-Withdrawing consent deletes that user's signals.
+Dataset lives here (D1), not on user PCs. Two separate
+opt-ins, both off by default (Settings): correction/outcome
+signals (`enabled`), and masked chat learning
+(`chatEnabled`, 3.20.51). Signals consent never enables
+chats. Withdrawing either consent deletes its pending data;
+turning main sharing off also stops chats.
 
-- `POST /learning/consent {enabled}` (account token)
+- `POST|PUT /learning/consent {enabled?, chatEnabled?}`
+  (account token) -> `{enabled, chatEnabled, deletedPending}`
+- `GET /learning/consent` or `GET /learning/status`
+  (account token) -> both flags + `pendingChats`,
+  `nextDeleteAfter`
 - `POST /learning/signals {signals[]}` (account token + consent)
 - `DELETE /learning/signals` (account token)
 - `GET /model/latest` -> shipped manifest or honest 404
@@ -55,6 +61,43 @@ Withdrawing consent deletes that user's signals.
 Deploy additions: apply migration `0002_learning.sql`, create
 R2 bucket `kelik-models`, set secret
 `npx wrangler secret put LEARNING_ADMIN_TOKEN`.
+
+## Pending chat learning (Thursday run)
+
+Only with `chatEnabled` on (server-checked, else 403) the
+app uploads masked chat rows; the server re-masks every row
+(password/OTP/card/email/phone/token/URL -> labelled
+placeholders) and rejects image/camera/base64 payloads —
+never stored. Caps: 50 rows/request, 1000 masked chars/row,
+200 requests/day, 500 rows/day, 2000 pending/user.
+
+- `POST /learning/chats {chats: [{role, text, intent,
+  outcome, createdAt}]}` (account token + chat consent)
+  -> `{accepted, rejected, deleteAfterDays: 14}`
+- `DELETE /learning/chats` (account token, any time)
+  -> `{deleted}`
+- Trainer only (`LEARNING_ADMIN_TOKEN` secret):
+  `GET /admin/learning/export?limit=` -> masked rows + ids
+  (no user id/email), `POST /admin/learning/delete-exported
+  {ids[]}` -> `{deleted}`, `POST /admin/learning/purge-expired`
+
+Thursday flow: export -> train Mini from derived masked
+examples/aggregates (labelled intent/outcome) -> delete the
+exported ids. Raw rows never outlive the run: hard TTL
+`delete_after = created_at + 14 days`, and expired rows are
+purged on every learning endpoint even if a run fails.
+
+Deploy addition: apply migration `0007_pending_chats.sql`
+(the worker also creates the tables itself, so deploy order
+is safe, but apply the migration so D1 state is recorded):
+
+```bash
+cd cloud/accounts
+npx wrangler d1 migrations apply kelik-accounts --remote
+```
+
+Tests: `node --test tests/pending-chats.test.mjs` (real SQL
+over node:sqlite, applies the migration files; no live D1).
 
 ## Image understanding (Workers AI)
 

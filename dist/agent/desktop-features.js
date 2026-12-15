@@ -34,15 +34,15 @@ export function notificationFor(kind, detail = "") {
     };
     return map[kind];
 }
-/** "Play a Pakistani song" -> YouTube search in the browser, after permission. */
+/** "Play a Pakistani song" -> step-by-step YouTube flow in the browser, after permission. */
 export function songPlan(query) {
     const q = query.replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|your browser|the browser)\b/gi, " ")
         .replace(/^(kelik[, ]*)?(open|play|watch|search|put on|listen to)(\s+(song|music|gaana))?\s+/i, "")
         .replace(/\s+(song|music|gaana|chalao|lagao)\s*$/i, "").replace(/\s+/g, " ").trim() || "Pakistani song";
     return {
         kind: "play-song", scope: "browser.use", target: q,
-        summary: `Play "${q}" on YouTube in your browser.`,
-        url: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+        summary: `Opening YouTube, then searching for "${q}" step by step and clicking the best match.`,
+        url: "https://www.youtube.com/",
     };
 }
 export function screenCapturePlan() {

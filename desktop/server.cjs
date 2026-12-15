@@ -392,6 +392,29 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       });
       return;
     }
+    // Central chat learning (consent toggle in Settings):
+    // status + delete-pending for the Settings page. The host
+    // (main.cjs) owns consent, masking, queue and upload; this
+    // shell only passes the account token from the HttpOnly
+    // cookie. Nothing here uploads chat text.
+    if (req.url.startsWith("/api/learning-chats/")) {
+      const lc = options.learningChats;
+      if (!lc) { json(res, 200, { available: false }); return; }
+      if (req.method === "GET" && req.url === "/api/learning-chats/status") {
+        Promise.resolve(lc.status(accountToken()))
+          .then((r) => json(res, 200, { available: true, ...r }))
+          .catch(() => json(res, 200, { available: true, loggedIn: false }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/learning-chats/delete") {
+        readBody(req, async () => {
+          try { json(res, 200, await lc.deletePending(accountToken())); }
+          catch { json(res, 200, { ok: false }); }
+        });
+        return;
+      }
+      json(res, 404, { ok: false, error: "Unknown learning route." }); return;
+    }
     // Chat history: stored on this PC only (options.chats).
     if (options.chats && req.url.startsWith("/api/chats")) {
       const chatId = decodeURIComponent(req.url.replace(/^\/api\/chats\/?/, "").split("?")[0] || "");
@@ -490,9 +513,26 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             if (pack) goal += "\n\n" + pack;
             return goal;
           };
-          const recordChat = (reply) => {
-            if (!options.chats || typeof data.text !== "string" || !data.text.trim()) return data.chatId || null;
-            try { return options.chats.append(data.chatId || null, data.text.trim(), String(reply || "")).id; } catch { return data.chatId || null; }
+          const recordChat = (reply, intent, outcome) => {
+            const said = typeof data.originalText === "string" && data.originalText ? data.originalText : data.text;
+            if (typeof said !== "string" || !said.trim()) return data.chatId || null;
+            let chatId = data.chatId || null;
+            if (options.chats) {
+              try { chatId = options.chats.append(data.chatId || null, said.trim(), String(reply || "")).id; } catch {}
+            }
+            // Central chat learning: the host queues/uploads
+            // ONLY with the Settings consent toggle on + login,
+            // masked first, fire-and-forget so chat never waits.
+            // Attached-file turns carry file content in the text
+            // — those are never offered for upload.
+            if (typeof options.onChatTurn === "function"
+                && !/\[Attached file: [^\]]+\]/.test(said)) {
+              try {
+                options.onChatTurn(said.trim(), String(reply || ""), accountToken(),
+                  intent || "", outcome || "replied");
+              } catch {}
+            }
+            return chatId;
           };
           // Real agent first: when a model brain is configured,
           // the goal goes to the brain (screenshot -> think ->
@@ -504,8 +544,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             try {
               const st = options.settings ? options.settings.load() : {};
               const l = st.learning || {}; const hist = l.history || []; const corr = l.corrections || [];
-              const total = hist.length + corr.length;
-              if (total) reply = `I have learned ${total} thing${total === 1 ? "" : "s"} on this PC.` + (hist[0] ? ` Last: "${hist[0].heard}" means ${hist[0].understood}.` : "") + (corr[0] ? ` Correction: "${corr[0].heard}" means "${corr[0].meant}".` : "") + " Full list is in Settings.";
+              const summary = typeof options.learningSummary === "function"
+                ? options.learningSummary() : null;
+              if (summary) {
+                reply = `Honestly: ${summary.notes} notes on this PC, ${summary.learned} actually learned (corrections + routines). `
+                  + summary.plainEnglish.join(" ");
+              } else if (hist.length + corr.length) {
+                reply = `I have ${hist.length} command notes and ${corr.length} correction${corr.length === 1 ? "" : "s"} on this PC. Full list is in Settings.`;
+              }
             } catch {}
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             return;
@@ -601,6 +647,24 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
             } catch { /* fall through to normal chat */ }
           }
+          // Learning routes BEFORE the model brain: a correction
+          // ("no, I meant..."), a yesterday-replay and a phrase the
+          // user already corrected are local learning, and the
+          // brain cannot persist corrections or read screen notes.
+          // Sending them to the brain first meant learning was
+          // listed in Settings but never changed behaviour.
+          const originalText = typeof data.text === "string" ? data.text : "";
+          data.originalText = originalText;
+          if (typeof data.text === "string" && typeof options.screenNote === "function") {
+            try { options.screenNote(data.text); } catch {}
+          }
+          if (typeof data.text === "string" && typeof options.replay === "function") {
+            const replayed = await options.replay(data.text).catch(() => null);
+            if (replayed) { json(res, 200, { ...replayed, chatId: recordChat(replayed.reply) }); return; }
+          }
+          if (typeof data.text === "string" && typeof options.applyLearned === "function") {
+            try { data.text = options.applyLearned(data.text); } catch {}
+          }
           if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             try {
               const agent = await withTimeout(options.runAgent(goalWithContext(data.text.trim())), 75000, "Agent brain");
@@ -611,7 +675,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   execution: { ok: agent.ok, message: cleanUserMessage(agent.message) },
                   needsPermission: false, readyToRun: agent.ok,
                   plan: { kind: "agent", request: data.text.trim(), summary: cleanUserMessage(agent.message) },
-                  steps: agent.steps || [], card: null, chatId: recordChat(cleanUserMessage(agent.message)),
+                  steps: agent.steps || [], card: null, chatId: recordChat(cleanUserMessage(agent.message), "agent", agent.ok ? "done" : "failed"),
                 });
                 return;
               }
@@ -621,16 +685,6 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 data.noModelMessage = agent.message;
               }
             } catch { /* fall through to shortcuts */ }
-          }
-          if (typeof data.text === "string" && typeof options.screenNote === "function") {
-            try { options.screenNote(data.text); } catch {}
-          }
-          if (typeof data.text === "string" && typeof options.replay === "function") {
-            const replayed = await options.replay(data.text).catch(() => null);
-            if (replayed) { json(res, 200, { ...replayed, chatId: recordChat(replayed.reply) }); return; }
-          }
-          if (typeof data.text === "string" && typeof options.applyLearned === "function") {
-            data.text = options.applyLearned(data.text);
           }
           const turn =
             typeof data.answer === "string" && data.answer
@@ -650,21 +704,67 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // silent: the reply below is what actually happened.
           let execution = null;
           let reply = turn.reply;
+          let retryInfo = null;
+          let executedPlan = turn.plan;
           if (turn.readyToRun && turn.plan) {
             if (typeof onApproved === "function") {
-              try {
-                execution = await withTimeout(onApproved(turn.plan), 60000, "Action");
-              } catch (error) {
-                logError("action_failed", error, "/api/voice");
-                execution = { ok: false, message: cleanUserError(error) };
+              // Learned route first: if this phrase failed on its
+              // first route before and the alternate worked, skip
+              // straight to the alternate (not-done list teaching).
+              let planToRun = turn.plan;
+              // Not-done twice (kinds with no safe alternate, e.g.
+              // mouse/fill-form): ask / different route instead of
+              // repeating the same failure a third time blindly.
+              const repeatAdvice = typeof options.repeatedFailure === "function"
+                ? options.repeatedFailure(originalText, turn.plan) : null;
+              if (repeatAdvice) {
+                execution = { ok: false, message: repeatAdvice };
+              } else if (typeof options.learnedRoute === "function") {
+                try { planToRun = options.learnedRoute(turn.plan, originalText) || turn.plan; } catch {}
+              }
+              if (!execution) {
+              const runOnce = async (plan) => {
+                try {
+                  return await withTimeout(onApproved(plan), 60000, "Action");
+                } catch (error) {
+                  logError("action_failed", error, "/api/voice");
+                  return { ok: false, message: cleanUserError(error) };
+                }
+              };
+              // Failed command -> alternate route automatically,
+              // exactly once (learning.ts runWithAlternateRetry;
+              // risky kinds and safety refusals never retry).
+              if (typeof voice.runWithAlternateRetry === "function") {
+                const outcome = await voice.runWithAlternateRetry(planToRun, runOnce);
+                execution = outcome.result;
+                if (outcome.retried) {
+                  retryInfo = outcome;
+                  executedPlan = outcome.alternatePlan;
+                } else {
+                  executedPlan = planToRun;
+                }
+              } else {
+                execution = await runOnce(planToRun);
+                executedPlan = planToRun;
+              }
               }
             } else {
               execution = { ok: false, message: "Kelik cannot use your PC from this page alone. Start the Kelik desktop app, or kelik voice-app, on this computer." };
             }
             if (execution && typeof execution.message === "string") {
               reply = typeof voice.conversationalReply === "function"
-                ? voice.conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, turn.plan.kind)
+                ? voice.conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, executedPlan.kind)
                 : (execution.ok ? execution.message : "That didn't work — " + execution.message + " Tell me the exact name and I'll try again.");
+              if (turn.learnedCorrection) {
+                const urduLearned = /\b(nahi|mera matlab|galat)\b/i.test(originalText);
+                reply = (urduLearned ? "Samajh gaya — seekh liya hai, agli baar yahi karunga. " : "Got it — I learned that, and I'll do it this way next time. ") + reply;
+              }
+              if (retryInfo) {
+                const urdu = /\b(karo|kholo|chalao|nahi|mera|kal|kaam)\b/i.test(originalText);
+                reply = (execution.ok
+                  ? (urdu ? "Pehla tareeqa nahi chala, to dusre tareeqe se kar diya. " : "The first way didn't work, so I did it another way. ")
+                  : (urdu ? "Pehla tareeqa nahi chala, dusra tareeqa bhi try kiya. " : "The first way didn't work, so I also tried another way. ")) + reply;
+              }
             }
             if (turn.plan && turn.plan.kind === "unknown" && data.noModelMessage) {
               reply = `${reply} For open-ended tasks I need a free model key in Settings; everyday commands work without one.`;
@@ -683,18 +783,27 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               if (web && web.answer) reply = web.answer;
             } catch {}
           }
-          if (typeof options.noteCommand === "function" && typeof data.text === "string" && data.text.trim()) {
+          if (typeof options.noteCommand === "function" && originalText.trim()) {
             try { const m = String(req.headers.cookie || "").match(/kelik_account_session=([^;]+)/);
-              options.noteCommand({ heard: data.text.trim(), understood: turn.plan ? turn.plan.kind : "unknown", result: reply, ok: execution ? execution.ok : !turn.needsPermission },
-                m ? decodeURIComponent(m[1]) : null); } catch {}
+              // Heard = what the user actually said (before learned
+              // corrections); understood = the route that finally
+              // ran, with first/alternate kinds so the next attempt
+              // can skip a route that already failed once.
+              options.noteCommand({
+                heard: originalText.trim(),
+                understood: executedPlan ? executedPlan.kind : "unknown",
+                result: reply, ok: execution ? execution.ok : !turn.needsPermission,
+                ...(retryInfo ? { firstKind: turn.plan.kind, alternate: retryInfo.alternatePlan.kind } : {}),
+              }, m ? decodeURIComponent(m[1]) : null); } catch {}
           }
           json(res, 200, {
             reply: cleanUserMessage(reply),
-            chatId: recordChat(cleanUserMessage(reply)),
+            chatId: recordChat(cleanUserMessage(reply), executedPlan ? executedPlan.kind : "", execution ? (execution.ok ? "done" : "failed") : "replied"),
             execution,
             needsPermission: turn.needsPermission,
             readyToRun: turn.readyToRun,
-            plan: turn.plan,
+            plan: executedPlan,
+            ...(retryInfo ? { retried: true, firstPlanKind: turn.plan.kind } : {}),
             card: voice.pendingPermissionCard(session),
           });
         } catch (e) {

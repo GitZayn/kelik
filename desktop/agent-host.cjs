@@ -148,9 +148,14 @@ async function executeAgentAction(action, deps = {}) {
     if (!page) return fail("Kelik Browser is not open. Open a website first, or set Settings -> Browser to Kelik Browser. Nothing was done.");
     try {
       if (tool === "read_page") return done(await page.text());
-      if (tool === "click_text") return (await page.clickText(String(action.text || action.target || "")))
-        ? done(`Clicked "${action.text || action.target}" in Kelik Browser.`)
-        : fail(`No link or button saying "${action.text || action.target}" on this page. Nothing was clicked.`);
+      if (tool === "click_text") {
+        const r = await page.clickText(String(action.text || action.target || ""));
+        const clicked = r === true || Boolean(r && r.clicked);
+        const verified = r === true || Boolean(r && r.verified);
+        if (clicked && verified) return done(`Clicked "${action.text || action.target}" in Kelik Browser.`);
+        if (clicked) return fail(`Clicked "${action.text || action.target}" but the page did not change, so it is not confirmed.`);
+        return fail(`No link or button saying "${action.text || action.target}" on this page. Nothing was clicked.`);
+      }
       return (await page.typeInPage(String(action.text || "")))
         ? done("Typed in Kelik Browser.")
         : fail("No focused text field in Kelik Browser. Click the field first. Nothing was typed.");
@@ -184,6 +189,15 @@ async function executeAgentAction(action, deps = {}) {
       }
     }
     return result;
+  }
+
+  // Scope lock 3.20.51: the physical PC mouse/keyboard outside
+  // the browser does not run yet (it could open PC apps from
+  // the taskbar/desktop). Browser work uses read_page /
+  // click_text / type_in_page in Kelik Browser, or the Chrome
+  // extension in the user's Chrome. No shell spawn here.
+  if (["click", "double_click", "right_click", "move", "drag", "scroll", "type", "key"].includes(tool)) {
+    return fail("That won't work yet — it will come in the next update. In this version Kelik only works inside the Kelik app and Chrome/Kelik Browser, so the physical PC mouse and keyboard are not used. Nothing was clicked or typed.");
   }
 
   if (platform !== "win32" && ["click", "double_click", "right_click", "move", "drag", "scroll", "type", "key"].includes(tool)) {

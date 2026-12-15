@@ -32,7 +32,7 @@ export interface DesktopActionPlan {
     target?: string;
     url?: string;
 }
-/** "Play a Pakistani song" -> YouTube search in the browser, after permission. */
+/** "Play a Pakistani song" -> step-by-step YouTube flow in the browser, after permission. */
 export declare function songPlan(query: string): DesktopActionPlan;
 export declare function screenCapturePlan(): DesktopActionPlan;
 export declare function mousePlan(action: "move" | "click" | "scroll", x?: number, y?: number): DesktopActionPlan;

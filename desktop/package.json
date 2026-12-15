@@ -24,6 +24,8 @@
       "browser-control.cjs",
       "browser-ua.cjs",
       "click-finder.cjs",
+      "form-filler.cjs",
+      "step-browser.cjs",
       "extension-bridge.cjs",
       "error-log.cjs",
       {
@@ -98,5 +100,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.50"
+  "version": "3.20.51"
 }

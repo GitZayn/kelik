@@ -19,6 +19,7 @@
 const { createServer } = require("node:http");
 const { createHash, randomBytes, randomInt, timingSafeEqual } = require("node:crypto");
 const fs = require("node:fs");
+const stepBrowser = require("./step-browser.cjs");
 
 const EXTENSION_PORT = 47653;
 const PAIR_TTL_MS = 5 * 60 * 1000;
@@ -49,6 +50,10 @@ function createExtensionBridge(options = {}) {
   const waiting = new Map(); // id -> entry (sent, awaiting result)
   const pollers = []; // res objects long-polling /next
   let nextId = 1;
+  // Same-open loop guard: identical open-url within 3s (or
+  // still in flight) reuses the tab already opened — one
+  // command never opens Chrome/tabs repeatedly.
+  let lastOpen = { url: "", at: 0, inFlight: null };
 
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 45000;
 
@@ -111,6 +116,9 @@ function createExtensionBridge(options = {}) {
 
   /** Send one command to the extension; resolves its raw result. */
   function command(cmd, timeoutMs = COMMAND_TIMEOUT_MS) {
+    // Test seam: an injected sender stands in for the paired
+    // extension (sandbox proof, never a real Chrome claim).
+    if (typeof options.sendCommand === "function") return options.sendCommand(cmd, timeoutMs);
     if (!tokenHash) return Promise.resolve({ ok: false, error: "Chrome extension is not paired.", notPaired: true });
     if (paused && cmd.type !== "ping") return Promise.resolve({ ok: false, error: "You pressed Stop / took control in Chrome, so Kelik is paused there. Press Resume in the Kelik extension popup, then ask again.", paused: true });
     return new Promise((resolve) => {
@@ -136,15 +144,43 @@ function createExtensionBridge(options = {}) {
    * change in the user's Chrome tab.
    */
   async function act(cmd) {
+    // Consent/captcha boundaries (3.20.51): never silently accept
+    // marketing/tracking consent; captcha is always the user's.
+    if (cmd.type === "click" && !cmd.consentConfirmed
+      && /^accept( all)?( cookies)?$/i.test(String(cmd.label || "").trim())) {
+      return { ok: false, verified: false, askUser: true, layer: "none",
+        message: "That accepts cookies/tracking, and I never accept that silently. Please choose on the banner yourself, then ask again." };
+    }
+    if (cmd.type === "click" && /\b(not a robot|verify you are human|captcha)\b/i.test(String(cmd.label || ""))) {
+      return { ok: false, verified: false, askUser: true, layer: "none",
+        message: "That is a captcha/human check — that step is yours. Complete it, then ask again." };
+    }
     if (cmd.type === "open-url") {
+      // Step-by-step rule: direct navigation only opens the
+      // named website's home page, never search/results/watch/
+      // compose/signup URLs.
+      const root = stepBrowser.namedSiteUrl(cmd.url);
+      if (!root) return { ok: false, verified: false, layer: "none",
+        message: `Kelik only opens a named website directly, not ${cmd.url}. Search, videos and compose are done step by step on the page.` };
+      cmd = { ...cmd, url: root };
+      if (lastOpen.url === cmd.url && Date.now() - lastOpen.at < 3000)
+        return { ok: true, verified: true, layer: "structure", reused: true,
+          message: `Already open in your Chrome — reusing the same tab: ${cmd.url}` };
+      if (lastOpen.inFlight && lastOpen.url === cmd.url) return lastOpen.inFlight;
+      const run = (async () => {
       const r = await command(cmd);
       if (!r.ok) return r;
       const page = await snapshot();
       const host = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
       const verified = Boolean(page && host && page.url.includes(host));
-      return verified
-        ? { ok: true, verified: true, message: `Opened ${cmd.url} in your Chrome.`, page }
-        : { ok: false, verified: false, message: `I asked Chrome to open ${cmd.url} but couldn't confirm it opened. Nothing is being claimed as done.` };
+      const out = verified
+        ? { ok: true, verified: true, layer: "structure", message: `Opened ${cmd.url} in your Chrome.`, page }
+        : { ok: false, verified: false, layer: "structure", message: `I asked Chrome to open ${cmd.url} but couldn't confirm it opened. Nothing is being claimed as done.` };
+      if (out.ok) lastOpen = { url: cmd.url, at: Date.now(), inFlight: null };
+      return out;
+      })();
+      lastOpen = { url: cmd.url, at: lastOpen.at, inFlight: run };
+      try { return await run; } finally { if (lastOpen.inFlight === run) lastOpen.inFlight = null; }
     }
     if (cmd.type === "click") {
       const before = await snapshot();
@@ -154,24 +190,59 @@ function createExtensionBridge(options = {}) {
       const after = await snapshot();
       const verified = changed(before, after) || Boolean(r.stateChanged);
       return verified
-        ? { ok: true, verified: true, message: `Clicked ${cmd.label} in your Chrome.`, page: after }
-        : { ok: false, verified: false, message: `I clicked ${cmd.label} in your Chrome but the page did not change, so I couldn't confirm it worked.` };
+        ? { ok: true, clicked: true, verified: true, layer: "structure", message: `Clicked ${cmd.label} in your Chrome.`, page: after, cursorMoved: r.cursorMoved !== false }
+        : { ok: false, clicked: true, verified: false, layer: "structure", message: `I clicked ${cmd.label} in your Chrome but the page did not change, so I couldn't confirm it worked.`, cursorMoved: r.cursorMoved !== false };
     }
     if (cmd.type === "type") {
       const r = await command(cmd);
       if (!r.ok) return { ...r, message: r.error || "I could not type there." };
       const verified = r.valueMatches === true;
       return verified
-        ? { ok: true, verified: true, message: `Typed into ${r.fieldLabel || "the field"} in your Chrome.` }
-        : { ok: false, verified: false, message: "I typed, but couldn't confirm the text is in the field." };
+        ? { ok: true, typed: true, verified: true, layer: "structure", cursorMoved: r.cursorMoved !== false, charByChar: r.charByChar !== false, message: `Typed into ${r.fieldLabel || "the field"} in your Chrome.` }
+        : { ok: false, typed: Boolean(r.typed), verified: false, layer: "structure", cursorMoved: r.cursorMoved !== false, charByChar: r.charByChar !== false, message: "I typed, but couldn't confirm the text is in the field." };
     }
     if (cmd.type === "scroll") {
       const r = await command(cmd);
       if (!r.ok) return { ...r, message: r.error || "I could not scroll." };
       const verified = Math.abs((r.scrollYAfter || 0) - (r.scrollYBefore || 0)) > 20;
       return verified
-        ? { ok: true, verified: true, message: `Scrolled ${cmd.direction || "down"} in your Chrome.` }
-        : { ok: false, verified: false, message: "The page did not scroll — it may already be at the end." };
+        ? { ok: true, verified: true, layer: "structure", message: `Scrolled ${cmd.direction || "down"} in your Chrome.` }
+        : { ok: false, verified: false, layer: "structure", message: "The page did not scroll — it may already be at the end." };
+    }
+    if (cmd.type === "fill-form") {
+      const r = await command(cmd, 60000);
+      if (!r || r.ok === false && !r.fieldsFound)
+        return { ok: false, verified: false, ...(r || {}),
+          message: (r && r.error) || "I could not fill that form in your Chrome. Nothing was typed." };
+      const filled = Array.isArray(r.filled) ? r.filled : [];
+      const missing = Array.isArray(r.missing) ? r.missing : [];
+      const sensitive = Array.isArray(r.sensitive) ? r.sensitive : [];
+      const urdu = Boolean(cmd.urdu);
+      if (!r.fieldsFound)
+        return { ok: false, verified: false, ...r, message: urdu
+          ? "Tumhare Chrome ke is page par form nahi mila. Form wali website kholo, phir \"form bhar do\" kehna. Kuch type nahi kiya."
+          : "I looked in your Chrome but couldn't find a form on this page. Open the form page, then ask again. Nothing was typed." };
+      if (!filled.length && missing.length)
+        return { ok: false, verified: false, ...r, message: urdu
+          ? `Form mil gaya, lekin mujhe tumhara ${missing[0]} nahi pata. Wo bata do, main bhar dunga. Password tum khud likhoge.`
+          : `I found the form in your Chrome, but I don't have your ${missing[0]}. Tell me that one detail and I'll fill it in.` };
+      if (!filled.length)
+        return { ok: false, verified: false, ...r, message: sensitive.length
+          ? (urdu
+            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Main password kabhi nahi likhta.`
+            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. I never type passwords.`)
+          : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
+            : "I found the form but there was nothing I could fill. Nothing was typed.") };
+      let message = urdu
+        ? `Tumhare Chrome mein form bhar diya hai — ${filled.join(", ")} likh kar check bhi kar liya hai.`
+        : `Filled your ${filled.join(", ")} in your Chrome — checked in the form.`;
+      if (missing.length) message += urdu
+        ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
+        : ` I still need your ${missing[0]} — tell me and I'll add it.`;
+      if (sensitive.length) message += urdu
+        ? ` Ab ${sensitive[0]} tum khud highlight wale field mein likho — main password kabhi nahi likhta.`
+        : ` Now type your ${sensitive[0]} yourself in the highlighted field — I never type passwords.`;
+      return { ok: true, verified: true, layer: "structure", ...r, message };
     }
     const r = await command(cmd);
     return r.ok ? { ...r, message: r.message || "Done in your Chrome." } : { ...r, message: r.error || "That did not work in Chrome." };
@@ -181,10 +252,49 @@ function createExtensionBridge(options = {}) {
    * Route a browser plan to the extension when connected;
    * otherwise return null so the caller uses Kelik Browser.
    */
-  async function routePlan(plan) {
-    if (!connected()) return null;
+  async function routePlan(plan, formDetails = {}, options2 = {}) {
+    if (!connected() && typeof options.sendCommand !== "function") return null;
+    // Explicit Kelik Browser destination stays in Kelik Browser.
+    if (plan.destination === "kelik-browser") return null;
     const target = String(plan.target || "").trim();
     const request = String(plan.request || "");
+    // Step-by-step adapter over the extension commands: the
+    // visible cursor in the user's Chrome clicks/types one
+    // verified step at a time (unified snapshot eIDs).
+    const stepAdapter = {
+      settleMs: options2.stepSettleMs,
+      open: async (url) => {
+        const r = await act({ type: "open-url", url });
+        return { ok: Boolean(r.ok), error: r.message };
+      },
+      snapshot: async (hint) => {
+        const r = await command({ type: "read-page", snapshotOpts: { taskHint: hint || "" } }, 15000);
+        return r && r.ok ? r.page : null;
+      },
+      clickElement: async (id, label) => {
+        const r = await act({ type: "click", targetId: id, label });
+        return { ...r, clicked: Boolean(r.clicked || r.ok) };
+      },
+      clickLabel: async (label) => {
+        const r = await act({ type: "click", label });
+        return { ...r, clicked: Boolean(r.clicked || r.ok) };
+      },
+      typeElement: async (id, text, opts = {}) => {
+        const r = await act({ type: "type", targetId: id, text, submit: opts.submit, keepValue: opts.keepValue });
+        return { ...r, typed: Boolean(r.typed || r.ok) };
+      },
+      typeLabel: async (label, text, opts = {}) => {
+        const r = await act({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
+        return { ...r, typed: Boolean(r.typed || r.ok) };
+      },
+      narrate: options2.narrate || options.narrate,
+      askApproval: options2.askApproval || options.askApproval,
+    };
+    const stepOut = (result) => ({ ok: result.ok,
+      message: result.ok ? `${result.message} (in your Chrome)` : result.message,
+      steps: result.steps, askUser: result.askUser,
+      stoppedBeforeSend: result.stoppedBeforeSend,
+      verification: result.verification });
     if (plan.kind === "open-website" || plan.kind === "open-browser") {
       const url = /^https?:\/\//i.test(target) ? target
         : target && /\./.test(target) ? `https://${target}`
@@ -192,19 +302,75 @@ function createExtensionBridge(options = {}) {
       const r = await act({ type: "open-url", url });
       return { ok: r.ok, message: r.message };
     }
+    if (plan.kind === "play-song") {
+      // Step-by-step in the user's Chrome: YouTube home,
+      // search-bar click, type, Search click, title-matched
+      // result click, verify playing. No results/watch URL.
+      const song = target && !/^(a|some|the)?\s*(song|music)?$/i.test(target) ? target : "Pakistani song";
+      return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song));
+    }
+    if (plan.kind === "gmail-compose") {
+      let draft = {};
+      try { draft = JSON.parse(target || "{}"); } catch {}
+      return stepOut(await stepBrowser.gmailComposeStepByStep(stepAdapter, draft));
+    }
+    if (plan.kind === "register-account") {
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      return stepOut(await stepBrowser.registrationStepByStep(stepAdapter, {
+        siteName: info.siteName || info.site || "the site",
+        siteUrl: info.siteUrl || info.url || "",
+        details: { ...formDetails, ...(info.details || {}) },
+      }));
+    }
     if (plan.kind === "search-web") {
       const q = target || request;
-      const r = await act({ type: "open-url", url: `https://www.google.com/search?q=${encodeURIComponent(q)}` });
-      return { ok: r.ok, message: r.ok ? `Searching for ${q} in your Chrome.` : r.message };
+      const typeInPage = /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(request)
+        || /^search\s+(box|bar)\s+(mein|main|me)\b/i.test(request);
+      const onYouTube = /\byoutube\b/i.test(request) && !typeInPage;
+      return stepOut(await stepBrowser.searchStepByStep(stepAdapter, q,
+        typeInPage
+          ? { currentPage: true, siteName: "this page", where: "your Chrome" }
+          : onYouTube
+            ? { siteName: "YouTube", siteUrl: "https://www.youtube.com/", where: "your Chrome" }
+            : { siteName: "Google", siteUrl: "https://www.google.com/", where: "your Chrome" }));
+    }
+    if (plan.kind === "fill-form") {
+      // "mere chrome pe form fill karo" / "Chrome mein jao aur
+      // form bhar do": fill the form in the user's own Chrome.
+      // A Chrome mention alone must never degrade to just
+      // opening Chrome. Explicit Kelik Browser stays there.
+      if (/kelik browser/i.test(request)) return null;
+      let dictated = {};
+      try { dictated = JSON.parse(target || "{}"); } catch {}
+      const details = {};
+      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message"]) {
+        const v = dictated[k] ?? formDetails[k];
+        if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
+      }
+      const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(request);
+      const r = await act({ type: "fill-form", details, urdu });
+      return { ok: r.ok, message: r.message, verification: { verified: Boolean(r.verified),
+        evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
     }
     if (plan.kind === "mouse") {
+      if (/\bsubscribe\b/i.test(request) || /\bsubscribe\b/i.test(target))
+        return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);
       if (scroll) { const r = await act({ type: "scroll", direction: scroll[1].toLowerCase() }); return { ok: r.ok, message: r.message }; }
-      const m = /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)\s*$/i.exec(request);
+      const m = /^(.+?)\s+(?:par\s+)?click\s+(?:karo|kar do)$/i.exec(request)
+        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)\s*$/i.exec(request)
+        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)\s*$/i.exec(target);
       if (m) {
+        // Chrome named = destination, never part of the label:
+        // "click sign in in my chrome" -> "sign in";
+        // "chrome mein sign in click karo" -> "sign in".
         const label = m[1].toLowerCase()
-          .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|chrome|this page|the page|page)$/, "")
-          .replace(/\s+(button|link)$/, "").trim();
+          .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
+          .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
+          .replace(/\s+(in|on|inside)\s+(my\s+|the\s+|your\s+)?(google\s+)?chrome$/, "")
+          .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
+          .replace(/\s+(button|link)$/, "").replace(/\s+/g, " ").trim();
         if (label && !/^(button|link)$/.test(label)) {
           const r = await act({ type: "click", label });
           return { ok: r.ok, message: r.message };

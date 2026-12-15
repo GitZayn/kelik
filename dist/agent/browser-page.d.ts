@@ -11,6 +11,12 @@
  * The agent can read the page title/text and click/type by
  * visible text through the host (desktop/main.cjs).
  */
-/** Turn typed/spoken text into a URL: site, or a web search. */
+/**
+ * Turn typed/spoken text into a URL — step-by-step rule:
+ * direct navigation only opens the named website's home
+ * page. Search words open Google's home page, where the
+ * search is typed into the search bar visibly; never a
+ * direct search-results URL.
+ */
 export declare function normalizeBrowserUrl(input: string): string;
 export declare function kelikBrowserHtml(version?: string, startUrl?: string): string;

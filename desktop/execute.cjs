@@ -12,6 +12,7 @@ const { execFile: defaultExecFile, spawn: defaultSpawn } = require("node:child_p
 const { pathToFileURL } = require("node:url");
 const fsDefault = require("node:fs");
 const { cleanUserMessage } = require("./error-log.cjs");
+const stepBrowser = require("./step-browser.cjs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -115,8 +116,9 @@ function cleanQuery(text) {
     .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
-    .replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|google)\b/gi, " ")
-    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|mein|main|me)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
     .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
     .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ");
@@ -132,6 +134,117 @@ function cleanQuery(text) {
 
 function cleanTarget(plan) {
   return String(plan.target || plan.request || "").trim();
+}
+
+/** Normalise click results: legacy boolean true = clicked+verified
+ * (test doubles), object = finder verdict. Clicked-but-unverified
+ * is never reported done (Zain: verify before claiming). */
+function clickOutcome(v) {
+  if (v === true) return { clicked: true, verified: true, found: true };
+  if (v && typeof v === "object") return { clicked: Boolean(v.clicked), verified: Boolean(v.verified), found: v.found !== false, label: v.label || "" };
+  return { clicked: false, verified: false, found: false };
+}
+/**
+ * Zain: a Chrome mention is the destination, not the action.
+ * This executor is the Kelik Browser path (the Chrome
+ * extension route in main.cjs runs first when paired), so a
+ * plan that named Chrome gets an honest note here instead of
+ * silently pretending it happened in his Chrome.
+ */
+function chromeFallbackNote(plan) {
+  const req = String((plan && plan.request) || "");
+  const named = (plan && plan.destination === "chrome")
+    || (/\bchrome\b/i.test(req) && !/^(open|launch|start|close|quit|shut)\s+(google\s+)?chrome$/i.test(req.trim())
+      && !/^(google\s+)?chrome\s+(kholo|band karo)$/i.test(req.trim()));
+  if (!named) return "";
+  // Extension off/unpaired (3.20.51 scope lock): the work happens
+  // in Kelik Browser and Kelik says so — it never launches the
+  // external Chrome as a fallback.
+  return /\b(karo|mein|mere|meri|bhar|chalao|kholo)\b/i.test(req)
+    ? " Ye Kelik Browser mein kiya hai, tumhare Chrome mein nahi — Chrome extension off ya pair nahi hai, is liye bahar wala Chrome nahi khola. Chrome mein karne ke liye Settings se Kelik Chrome extension pair kar lo."
+    : " I did this in Kelik Browser, not your Chrome — the Chrome extension is off or not paired, so I did not launch external Chrome. Pair the Kelik Chrome extension in Settings to do it in your Chrome.";
+}
+
+/**
+ * SCOPE LOCK (Zain, 3.20.51): Kelik stays inside the Kelik app
+ * and Chrome/Kelik Browser. Installed-app/PC commands —
+ * Notepad/notebook, other PC apps, files outside the browser,
+ * shell commands, Windows search, PC keyboard — do not run in
+ * this version; they come in the next update. Honest reply in
+ * the user's language, never a fake-open, never a shell spawn.
+ * Chrome itself (explicit open/close) and web destinations
+ * (Kelik Browser, YouTube, Gmail pages) still work.
+ */
+function isRomanUrduText(text) {
+  return /\b(karo|kar do|kholo|khol|band|chalao|lagao|likho|likh|mein|main|mera|meri|mere|kya|hai|nahi|nhi|bhar|dhundo|batao|sunao|gaana|par|pe|jao|theek)\b/i.test(String(text || ""));
+}
+function nextUpdateReply(request) {
+  return isRomanUrduText(request)
+    ? "Sorry yar, ye abhi nahi chalega, next update mein ayega. Is version mein main sirf Kelik app aur Chrome/Kelik Browser ke andar kaam karta hun — PC apps, notebook aur shell abhi nahi kholta. Kuch aur bolo, browser mein kar deta hun."
+    : "That won't work yet — it will come in the next update. In this version I only work inside the Kelik app and Chrome/Kelik Browser, so I don't open PC apps, Notepad or a shell yet. Ask me for something in the browser and I'll do it.";
+}
+const WEB_OPEN_TARGETS = new Set(["chrome", "google chrome", "browser", "kelik browser", "youtube", "gmail"]);
+function pcScopeBlockedReply(plan, platform = process.platform) {
+  if (!plan || !plan.kind) return null;
+  const request = String(plan.request || "");
+  const target = String(plan.target || "").trim().toLowerCase().replace(/^the\s+/, "");
+  switch (plan.kind) {
+    case "windows-search":
+    case "keyboard":
+    case "open-and-type":
+    case "read-file":
+    case "write-file":
+    case "delete-file":
+    case "install-software":
+      return nextUpdateReply(request);
+    case "run-command": {
+      // "start chrome" / a URL is a browser open, not shell work.
+      const launch = appLaunchFromCommand(
+        target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, ""), platform);
+      if (launch && (launch.url || launch.app === "chrome")) return null;
+      return nextUpdateReply(request);
+    }
+    case "open-app": {
+      const name = target || request.toLowerCase();
+      if (WEB_OPEN_TARGETS.has(name) || /\bkelik browser\b/.test(name)) return null;
+      // Chrome named with another action reroutes inside the
+      // open-app case (fill/play/click/search in the browser).
+      if ((name === "chrome" || name === "google chrome")) return null;
+      return nextUpdateReply(request);
+    }
+    case "close-app": {
+      const name = target
+        .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
+        .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
+      if (["chrome", "google chrome", "song", "music", "youtube"].includes(name)) return null;
+      return nextUpdateReply(request);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Chrome launch guard (Zain live bug, 3.20.51): fill-form /
+ * Chrome-related commands opened Chrome unlimited times, even
+ * with the extension off. Root causes: every open-app Chrome
+ * spawned `cmd /c start chrome` with no state check, and the
+ * verify wrapper retried an unverified open — a second launch
+ * per command. Now: at most one launch per session, concurrent
+ * opens share one launch, repeats reuse the same window, and
+ * state is verified (deps.chromeRunning, from main.cjs) before
+ * any reopen. Closing Chrome clears the guard.
+ */
+const defaultChromeGuard = { launchedAt: 0, inFlight: null };
+function chromeGuardOf(deps) {
+  return (deps && deps.chromeGuard) || defaultChromeGuard;
+}
+function clickResult(outcome, label, plan) {
+  if (outcome.clicked && outcome.verified)
+    return { ok: true, message: `Kelik's cursor glided to the ${label} in Kelik Browser and clicked it.${chromeFallbackNote(plan)}`, verification: { verified: true, evidence: "page/control state changed after click" } };
+  if (outcome.clicked)
+    return { ok: false, message: `I clicked the ${label}, but the page did not change, so I couldn't confirm it worked. Nothing else was clicked.`, verification: { verified: false, evidence: "no DOM/state change after click" } };
+  return null;
 }
 
 function run(execFile, file, args, timeout = 30000) {
@@ -168,8 +281,91 @@ function runPowerShell(execFile, script, timeout = 15000) {
     timeout);
 }
 function psDetail(r) {
-  const detail = String((r && (r.stderr || r.error)) || "").trim().split(/\r?\n/)[0].slice(0, 180);
-  return detail ? ` (Windows said: ${detail})` : "";
+  const detail = cleanCommandOutput((r && (r.stderr || r.error)) || "")
+    .split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || "";
+  return detail ? ` (Windows said: ${detail.slice(0, 180)})` : "";
+}
+
+/**
+ * PowerShell serialises its progress/error streams as CLIXML
+ * when stderr is redirected ("#< CLIXML <Objs …><Obj
+ * S=\"progress\">…"). That XML is shell plumbing, never user
+ * text: Zain's PC showed a wall of it in the "Command finished"
+ * dialog for `start chrome`. Strip the CLIXML envelope and
+ * progress objects, keep only real error/output text (decoded
+ * from <S S=\"Error\">…</S>), plus ANSI codes and progress lines.
+ */
+function cleanCommandOutput(raw) {
+  let text = String(raw || "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+  if (/#<\s*CLIXML|<Objs\b/i.test(text)) {
+    const errors = [];
+    const re = /<S\s+S="(?:Error|Warning)"[^>]*>([\s\S]*?)<\/S>/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      errors.push(m[1]
+        .replace(/_x000D__x000A_/g, "\n").replace(/_x000A_/g, "\n")
+        .replace(/_x000D_/g, "\n").replace(/_x0009_/g, "\t")
+        .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+        .replace(/&amp;/g, "&"));
+    }
+    // Anything outside the CLIXML block is real output; keep it.
+    const outside = text
+      .replace(/#<\s*CLIXML[\s\S]*?<\/Objs>/gi, " ")
+      .replace(/<Objs\b[\s\S]*?<\/Objs>/gi, " ")
+      .replace(/#<\s*CLIXML[\s\S]*$/i, " ");
+    text = [outside, ...errors].join("\n");
+  }
+  return text
+    .replace(/<[^>]+>/g, (tag) => (/^<\/?(Objs|Obj|S|TN|T|MS|I64|PR|AV|AI|PI|PC|SR|SD)\b/i.test(tag) ? "" : tag))
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(Preparing modules for first use|Loading personal and system profiles)/i.test(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * App-launch commands ("start chrome", "Start-Process chrome",
+ * "chrome.exe", "open notepad") are not terminal work: Kelik
+ * opens the app through the normal open-app route and replies
+ * like a person ("Chrome khul gaya"), with NO command dialog
+ * and NO raw shell output ever shown. Returns the app name, a
+ * URL to open, or null for a real command (ipconfig, dir…).
+ */
+function appLaunchFromCommand(command, platform = process.platform) {
+  const cmd = String(command || "").trim().replace(/;+$/, "").trim();
+  if (!cmd || /[|&<>]/.test(cmd)) return null;
+  const known = new Set([
+    ...Object.keys(APPS[platform] || {}),
+    ...Object.keys(APPS.win32), "msedge", "winword", "powerpnt", "mspaint",
+  ]);
+  const normalise = (raw) => String(raw || "").trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\.exe$/i, "")
+    .replace(/^(google\s+)?chrome$/i, "chrome")
+    .toLowerCase();
+  const asApp = (raw) => {
+    const name = normalise(raw);
+    if (!name) return null;
+    if (/^https?:\/\//i.test(raw.trim())) return { url: raw.trim() };
+    if (known.has(name)) return { app: name === "msedge" ? "edge" : name };
+    return null;
+  };
+  // start / start "" / Start-Process [-FilePath] <app>
+  let m = /^(?:start|start-process)\s+(?:-filepath\s+)?(?:""\s+|''\s+)?(.+)$/i.exec(cmd);
+  if (m) {
+    const hit = asApp(m[1]);
+    if (hit) return hit;
+    // `start <one-word>` is an app launch even if we don't know
+    // the app yet (open-app searches the PC); never a dialog.
+    if (/^[a-z0-9][a-z0-9._-]*$/i.test(m[1].trim())) return { app: normalise(m[1]) };
+    return null;
+  }
+  m = /^(?:open|launch)\s+(.+)$/i.exec(cmd);
+  if (m) return asApp(m[1]);
+  // Bare known app name / .exe typed as a "command".
+  return asApp(cmd);
 }
 
 /**
@@ -229,6 +425,57 @@ function slug(text) {
 }
 
 /**
+ * Step-by-step adapter over Kelik Browser (Zain rule): direct
+ * navigation only opens the named site's home page; after that
+ * the visible cursor clicks/types one verified step at a time
+ * through the unified snapshot eIDs / click finder.
+ */
+function kelikBrowserAdapter(deps, openExternal) {
+  const page = deps.browserPage || {};
+  return {
+    settleMs: deps.stepSettleMs,
+    open: async (url) => {
+      const root = stepBrowser.namedSiteUrl(url);
+      if (!root) return { ok: false, error: "not a named website" };
+      const r = await openUrl(openExternal, root);
+      if (r.ok && typeof page.ensureOpen === "function")
+        await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+      return r;
+    },
+    snapshot: async (hint) => {
+      if (typeof page.snapshot !== "function") return null;
+      return page.snapshot({ taskHint: hint || "" }).catch(() => null);
+    },
+    clickElement: async (id, label) => {
+      if (typeof page.clickElement !== "function") return null;
+      const r = await page.clickElement(id).catch(() => null);
+      return r ? { ...r, clicked: Boolean(r.clicked), label: r.label || label } : null;
+    },
+    clickLabel: async (label) => {
+      if (typeof page.clickText !== "function") return null;
+      const r = await page.clickText(label).catch(() => null);
+      const o = clickOutcome(r);
+      return { ...o, label, cursorMoved: o.clicked };
+    },
+    typeElement: async (id, text, opts) => {
+      if (typeof page.typeElement !== "function") return null;
+      return page.typeElement(id, text, opts || {}).catch(() => null);
+    },
+    typeLabel: async (label, text, opts) => {
+      // Fallback finder path for the search box only.
+      if (/search/i.test(label) && typeof page.typeInSearch === "function" && text)
+        return page.typeInSearch(text).catch(() => null);
+      return null;
+    },
+    narrate: deps.narrate || deps.onNarration,
+    askApproval: deps.askApproval || deps.confirmDraft,
+  };
+}
+function stepResult(result, plan) {
+  return { ...result, message: `${result.message}${result.ok ? chromeFallbackNote(plan) : ""}` };
+}
+
+/**
  * Execute one approved plan. deps are injected for tests:
  * { platform, home, fs, execFile, openExternal, trashItem,
  *   showMessage(title, message, detail), captureScreen,
@@ -247,12 +494,17 @@ async function executePlanInner(plan, deps = {}) {
   const done = (message) => ({ ok: true, message });
   const fail = (message) => ({ ok: false, message });
 
+  // Scope lock first: PC-app/file/shell plans never spawn
+  // anything in 3.20.51 (see pcScopeBlockedReply).
+  const scopeBlocked = pcScopeBlockedReply(plan, platform);
+  if (scopeBlocked) return fail(scopeBlocked);
+
   // Browser control handover: while the user owns the browser,
   // Kelik opens/navigates nothing in it. Named in-page clicks go
   // through browserPage, which pauses and resumes on give-back;
   // a fresh open/search command stops honestly instead of
   // replaying a stale navigation over the user's page.
-  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish"];
+  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish", "fill-form", "gmail-compose", "register-account"];
   if (browserKinds.includes(plan.kind) && deps.browserControl
       && typeof deps.browserControl.userHasControl === "function"
       && deps.browserControl.userHasControl()) {
@@ -262,54 +514,71 @@ async function executePlanInner(plan, deps = {}) {
   try {
   switch (plan.kind) {
     case "play-song": {
-      // Play the song, do not just show search results: find the
-      // first YouTube video for the request and open it with
-      // autoplay. Only if that lookup fails do we open search,
-      // and then we say so plainly.
+      // Step-by-step (Zain): open YouTube home only, then the
+      // cursor clicks the search bar, types, clicks Search,
+      // title-matches a result, clicks it, verifies playing.
+      // Never a results/watch URL, never a hidden fetch.
       const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pakistani song";
-      const direct = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(song);
-      let videoId = direct ? direct[1] : null; let videoTitle = "";
-      if (!videoId) {
-        try {
-          const fetchImpl = deps.fetchImpl || globalThis.fetch;
-          const res = await fetchImpl(`https://www.youtube.com/results?search_query=${encodeURIComponent(song)}`, {
-            headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36", "accept-language": "en-US,en;q=0.9" },
-          });
-          const html = await res.text();
-          const pick = pickSongVideo(html, song);
-          if (pick) { videoId = pick.id; videoTitle = pick.title; }
-        } catch { /* fall through to search */ }
-      }
-      if (videoId) {
-        const opened = await openUrl(openExternal, `https://www.youtube.com/watch?v=${videoId}&autoplay=1`);
-        return opened.ok
-          ? done(`Playing ${videoTitle || song} on YouTube now.`)
-          : fail(`I found ${song} but could not open your browser (${opened.error}). Nothing was played.`);
-      }
-      const opened = await openUrl(openExternal, `https://www.youtube.com/results?search_query=${encodeURIComponent(song)}`);
-      return opened.ok
-        ? done(`I could not start ${song} automatically, so I opened YouTube search for it. Tap the song to play it.`)
-        : fail(`I could not open your browser (${opened.error}). Nothing was played.`);
+      const result = await stepBrowser.playSongStepByStep(
+        kelikBrowserAdapter(deps, openExternal), song);
+      return stepResult(result, plan);
+    }
+    case "gmail-compose": {
+      // Gmail home -> Compose click -> To/Subject/body typed
+      // step by step -> STOP for draft approval -> Send click.
+      let draft = {};
+      try { draft = JSON.parse(target || "{}"); } catch {}
+      const result = await stepBrowser.gmailComposeStepByStep(
+        kelikBrowserAdapter(deps, openExternal), draft);
+      return stepResult(result, plan);
+    }
+    case "register-account": {
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      const details = { ...(deps.formDetails || {}), ...(info.details || {}) };
+      const result = await stepBrowser.registrationStepByStep(
+        kelikBrowserAdapter(deps, openExternal),
+        { siteName: info.siteName || info.site || "the site",
+          siteUrl: info.siteUrl || info.url || "", details });
+      return stepResult(result, plan);
     }
     case "open-browser": {
-      const url = /^https?:\/\//i.test(target) ? target : "https://www.google.com";
+      const url = stepBrowser.namedSiteUrl(target) || "https://www.google.com/";
       const opened = await openUrl(openExternal, url);
-      return opened.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${opened.error}).`);
+      if (!opened.ok) return fail(`I could not open Kelik Browser (${opened.error}).`);
+      return done(/^open\s+(it\s+|this\s+)?in\s+(the\s+|your\s+)?kelik browser$/i.test(String(plan.request || "").trim())
+        ? "Kelik Browser is open. What should I open in it?"
+        : "Opening Kelik Browser.");
     }
     case "open-website": {
-      const url = /^https?:\/\//i.test(target) ? target : `https://${target.replace(/^www\./i, "www.")}`;
-      if (!/\./.test(url)) return fail(`I could not tell which website “${target}” is. Say the full address, like youtube.com.`);
+      // Direct navigation ONLY to the named website's home
+      // page; deeper pages are reached by clicking.
+      const url = stepBrowser.namedSiteUrl(target);
+      if (!url) return fail(`I could not tell which website \u201c${target}\u201d is. Say the full address, like youtube.com.`);
       const opened = await openUrl(openExternal, url);
-      return opened.ok ? done(`Opening ${url} in your browser.`) : fail(`I could not open ${url} (${opened.error}).`);
+      return opened.ok ? done(`Opening ${url} in ${plan.destination === "chrome" ? "Kelik Browser" : "your browser"}.${chromeFallbackNote(plan)}`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
-      // Target is the query already ("best hotel near me");
-      // cleanQuery still strips a whole-prompt target.
+      // Step-by-step search: named site home (Google, or
+      // YouTube when asked), cursor to its search bar, type
+      // char-by-char, click Search, verify results. "Type X
+      // in search" uses the search bar on the current page.
       const cleaned = cleanQuery(target) || cleanQuery(plan.request);
       if (!cleaned) return fail(/\b(karo|kya|batao|dhundo)\b/i.test(plan.request||"") ? "Kya search karun? Bas naam bata do." : "What should I search for? Just tell me the name.");
-      const q = encodeURIComponent(cleaned);
-      const opened = await openUrl(openExternal, `https://www.google.com/search?q=${q}`);
-      return opened.ok ? done(`Searching for ${cleaned} in Kelik Browser.`) : fail(`I could not open your browser (${opened.error}).`);
+      const typeInPage = /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(String(plan.request || ""))
+        || /^search\s+(box|bar)\s+(mein|main|me)\b/i.test(String(plan.request || ""));
+      const onYouTube = /\byoutube\b/i.test(String(plan.request || ""))
+        && !typeInPage;
+      if (typeInPage && typeof (deps.browserPage || {}).ensureOpen === "function")
+        await deps.browserPage.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+      const result = await stepBrowser.searchStepByStep(
+        kelikBrowserAdapter(deps, openExternal), cleaned,
+        typeInPage
+          ? { currentPage: true, siteName: "this page", where: "Kelik Browser" }
+          : onYouTube
+            ? { siteName: "YouTube", siteUrl: "https://www.youtube.com/", where: "Kelik Browser" }
+            : { siteName: "Google", siteUrl: "https://www.google.com/", where: "Kelik Browser" });
+      return stepResult(result, plan);
     }
     case "windows-search": {
       // "search windows in search bar" = Windows taskbar search,
@@ -335,41 +604,76 @@ async function executePlanInner(plan, deps = {}) {
     }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
-      if (/\bbrowser\b/.test(name)) { const o = await openUrl(openExternal, "https://www.google.com"); return o.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${o.error}).`); }
-      if (name === "youtube") { const o = await openUrl(openExternal, "https://www.youtube.com"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`); }
-      if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
+      // Last gate for Zain's rule: a plan that says open Chrome
+      // but whose request carries another action ("mere chrome
+      // pe form fill karo", "play a song in my chrome") runs
+      // THAT action — Chrome is only the destination. Only an
+      // explicit whole command opens Chrome itself.
+      if ((name === "chrome" || name === "google chrome") && plan.request) {
+        const req = String(plan.request).trim().toLowerCase();
+        const explicitWhole = /^(open|launch|start)\s+(google\s+)?chrome$/.test(req)
+          || /^(google\s+)?chrome\s+(kholo|khol do|open karo)$/.test(req);
+        if (!explicitWhole) {
+          if (/\b(form|details?)\b/.test(req) && /\b(fill|bhar|likh|write|type|enter)\b/.test(req))
+            return executePlanInner({ ...plan, kind: "fill-form", target: "{}" }, deps);
+          if (/\b(play|chalao|lagao|song|gaana|music)\b/.test(req))
+            return executePlanInner({ ...plan, kind: "play-song", target: cleanQuery(req) }, deps);
+          if (/\bclick\b/.test(req))
+            return executePlanInner({ ...plan, kind: "mouse", target: req }, deps);
+          if (/\b(search|google)\b/.test(req))
+            return executePlanInner({ ...plan, kind: "search-web", target: cleanQuery(req) }, deps);
+          if (/\b(kaise|kese|how|kyun|why|kya|what|slow|problem|history)\b/.test(req) || /\?$/.test(req))
+            return fail(/\b(karo|mein|mere|kya|kaise)\b/.test(req)
+              ? "Ye Chrome ke bare mein sawal hai, is liye main ne Chrome nahi khola. Sawal phir se bolo, jawab deta hun."
+              : "That was a question about Chrome, so I did not open Chrome. Ask it again and I'll answer it.");
+        }
+      }
+      if (/\bbrowser\b/.test(name)) { const o = await openUrl(openExternal, "https://www.google.com/"); return o.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${o.error}).`); }
+      if (name === "youtube") { const o = await openUrl(openExternal, "https://www.youtube.com/"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`); }
+      if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com/"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
+      // Scope lock: only Chrome itself launches from open-app.
+      // Every other installed app was already refused above;
+      // this is the second gate so no route can spawn one.
+      if (name !== "chrome" && name !== "google chrome")
+        return fail(nextUpdateReply(plan.request));
       const table = APPS[platform] || {};
       const known = table[name];
-      if (known) {
+      if (!known) return fail("I could not open Chrome. It may not be installed on this PC.");
+      const guard = chromeGuardOf(deps);
+      const reuse = () => ({ ok: true,
+        message: isRomanUrduText(plan.request)
+          ? "Chrome pehle se khula hai — wahi window use kar raha hun, dobara nahi khola."
+          : "Chrome is already open — I'm reusing the same window, not opening another one.",
+        verification: { verified: true, evidence: "chrome launch guard: already launched this session, reused" } });
+      if (guard.inFlight) { await guard.inFlight.catch(() => {}); if (guard.launchedAt) return reuse(); }
+      if (guard.launchedAt) {
+        // Verify state before any reopen: only relaunch when a
+        // real check says Chrome is no longer running.
+        let running = true;
+        if (typeof deps.chromeRunning === "function") {
+          try { running = Boolean(await deps.chromeRunning()); } catch { running = true; }
+        }
+        if (running) return reuse();
+        guard.launchedAt = 0;
+      }
+      const launch = (async () => {
         // cmd.exe/open hand off and exit; a direct GUI .exe must be
         // launched detached, never waited on.
         if (known[0] === "cmd.exe" || known[0] === "open") {
           const r = await run(execFile, known[0], known[1], 15000);
-          const bad = /cannot find|not recognized|no such|unable/i.test(r.stderr || "");
-          return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I could not open ${target}. It may not be installed on this PC.`);
+          const bad = /cannot find|not recognized|no such|unable/i.test(cleanCommandOutput(r.stderr || ""));
+          return r.ok && !bad;
         }
         const r = await launchGui(spawn, known[0], known[1]);
-        return r.ok ? done(`Opening ${target}.`) : fail(`I could not open ${target} (${r.error}). It may not be installed on this PC.`);
-      }
-      if (platform === "win32") {
-        if (/[&|<>^%"\r\n]/.test(target)) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
-        // Windows 10 + 11: search installed Start-menu apps first
-        // (Get-StartApps exists on both), launch by AppID so Store
-        // apps open too; only then fall back to shell start.
-        const escName = target.replace(/'/g, "''");
-        const findScript = `$n='${escName}'; $a=Get-StartApps | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if(-not $a){ $a=Get-StartApps | Where-Object { $_.Name -like ('*'+$n+'*') } | Select-Object -First 1 }; if($a){ Start-Process ('shell:AppsFolder\'+$a.AppID); Write-Output $a.Name } else { exit 3 }`;
-        const found = await runPowerShell(execFile, findScript, 20000);
-        if (found.ok && found.stdout.trim()) return done(`Opening ${found.stdout.trim().split(/\r?\n/)[0]}.`);
-        const r = await run(execFile, "cmd.exe", ["/c", "start", "", target], 15000);
-        const bad = /cannot find|not recognized|no such|unable/i.test(r.stderr || "");
-        return r.ok && !bad ? done(`Opening ${target}.`) : fail(`I searched this PC but could not find an app called ${target}. Check the exact name in Windows search.`);
-      }
-      if (platform === "darwin") {
-        const r = await run(execFile, "open", ["-a", target], 15000);
-        return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this Mac.`);
-      }
-      const r = await launchGui(spawn, target.split(/\s+/)[0], []);
-      return r.ok ? done(`Opening ${target}.`) : fail(`I could not find an app called ${target} on this computer.`);
+        return r.ok;
+      })();
+      guard.inFlight = launch;
+      let launched = false;
+      try { launched = await launch; } finally { if (guard.inFlight === launch) guard.inFlight = null; }
+      if (!launched) return fail("I could not open Chrome. It may not be installed on this PC.");
+      guard.launchedAt = Date.now();
+      return { ok: true, message: "Opening Chrome.",
+        verification: { verified: true, evidence: "chrome launch command succeeded once (launch guard)" } };
     }
     case "close-app": {
       // "Kelik, close Chrome" — graceful close (taskkill without
@@ -382,14 +686,15 @@ async function executePlanInner(plan, deps = {}) {
       const table = CLOSE_NAMES[platform] || {};
       const proc = table[name];
       const label = name === "song" || name === "music" || name === "youtube" ? "Chrome" : target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim() || name;
+      const closedDone = (message) => { chromeGuardOf(deps).launchedAt = 0; return done(message); };
       if (platform === "win32") {
         const image = proc || (/^[a-z0-9][a-z0-9 ._-]*$/i.test(name) ? `${name.replace(/\s+/g, "")}.exe` : null);
         if (!image) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
         if (image === "explorer.exe") return fail("Kelik will not close File Explorer — Windows needs it for the desktop and taskbar.");
         const r = await run(execFile, "taskkill", ["/IM", image], 15000);
-        if (r.ok) return done(`Closed ${label}.`);
+        if (r.ok) return closedDone(`Closed ${label}.`);
         if (/not found|no running|not running/i.test(r.stderr + r.stdout + r.error)) {
-          return done(`${label} was not running, so there was nothing to close.`);
+          return closedDone(`${label} was not running, so there was nothing to close.`);
         }
         return fail(`I could not close ${label}. It may be asking to save something — check its window.`);
       }
@@ -397,12 +702,12 @@ async function executePlanInner(plan, deps = {}) {
         const app = proc || target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim();
         if (/["\\]/.test(app)) return fail("That app name has characters Kelik will not pass to macOS. Say the plain app name.");
         const r = await run(execFile, "osascript", ["-e", `tell application "${app}" to quit`], 15000);
-        return r.ok ? done(`Closed ${label}.`) : fail(`I could not close ${label}. It may not be running, or it is asking to save something.`);
+        return r.ok ? closedDone(`Closed ${label}.`) : fail(`I could not close ${label}. It may not be running, or it is asking to save something.`);
       }
       const procName = proc || name.split(/\s+/)[0];
       if (!/^[a-z0-9._-]+$/i.test(procName)) return fail("That app name has characters Kelik will not pass to the system. Say the plain app name.");
       const r = await run(execFile, "pkill", ["-x", procName], 15000);
-      return r.ok ? done(`Closed ${label}.`) : done(`${label} was not running, so there was nothing to close.`);
+      return r.ok ? closedDone(`Closed ${label}.`) : closedDone(`${label} was not running, so there was nothing to close.`);
     }
     case "read-file": {
       const file = findFile(fs, home, target);
@@ -449,11 +754,32 @@ async function executePlanInner(plan, deps = {}) {
     case "run-command": {
       const command = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
       if (!command) return fail("Tell me the exact command to run.");
+      // App launch dressed as a command ("start chrome"): open
+      // the app normally, reply naturally via reply-style
+      // ("Chrome khul gaya hai, dekho." / "Chrome is open."),
+      // and never pop a dialog with raw shell/CLIXML output.
+      const launch = appLaunchFromCommand(command, platform);
+      if (launch && launch.url) {
+        const root = stepBrowser.namedSiteUrl(launch.url);
+        if (!root) return fail("That is not a named website Kelik can open directly. Nothing was opened.");
+        const opened = await openUrl(openExternal, root);
+        return opened.ok ? done(`Opening ${root}.`)
+          : fail(`I could not open ${root} (${cleanCommandOutput(opened.error)}).`);
+      }
+      if (launch && launch.app) {
+        const label = launch.app.replace(/\b\w/g, (c) => c.toUpperCase());
+        return executePlanInner(
+          { kind: "open-app", request: plan.request, target: label }, deps);
+      }
       const shellFile = platform === "win32" ? "powershell.exe" : "/bin/sh";
       const args = platform === "win32" ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", psEncoded(command)] : ["-c", command];
       const r = await run(execFile, shellFile, args, 60000);
-      const out = (r.stdout + r.stderr).trim().slice(0, 4000);
-      await showMessage("Command finished", command, out || (r.ok ? "(no output)" : r.error));
+      // Dialog shows cleaned output only — CLIXML/progress XML
+      // and ANSI plumbing are stripped before anything is shown.
+      const out = cleanCommandOutput(`${r.stdout}\n${r.stderr}`).slice(0, 4000);
+      const detail = out || (r.ok ? "(no output)"
+        : cleanCommandOutput(r.error) || "That command failed, with no message from Windows.");
+      await showMessage("Command finished", command, detail);
       return r.ok ? done("Command finished. I showed you the output.") : fail("That command failed. I showed you the error.");
     }
     case "install-software": {
@@ -487,6 +813,79 @@ async function executePlanInner(plan, deps = {}) {
         ? done("Publishing needs your website and hosting login, so Kelik opened Studio for you. Kelik never publishes without you seeing it first.")
         : fail(`I could not open Kelik Studio (${opened.error}). Nothing was published.`);
     }
+    case "fill-form": {
+      // Fill name/email/phone Kelik legitimately has; password/
+      // OTP/card always the user's step. Done only for fields
+      // verified in the DOM by the filler. A Chrome mention
+      // ("mere chrome pe form fill karo", "Chrome mein jao aur
+      // form bhar do") is a form-fill action, never just
+      // "open Chrome": go to the browser, then fill the form
+      // that is there (user's Chrome via extension bridge in
+      // main.cjs, else Kelik Browser here).
+      let dictated = {};
+      try { dictated = JSON.parse(target || "{}"); } catch {}
+      // Executor gate: only non-sensitive details ever leave
+      // here, whatever a plan/brain put in the target.
+      const details = {};
+      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message"]) {
+        const v = dictated[k] ?? (deps.formDetails || {})[k];
+        if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
+      }
+      const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(String(plan.request || ""));
+      const chromeNamed = /\bchrome\b/i.test(String(plan.request || ""));
+      if (!deps.browserPage || typeof deps.browserPage.fillForm !== "function")
+        return fail(urdu
+          ? "Browser yahan available nahi hai, is liye form nahi bhar saka. Kuch type nahi kiya."
+          : "Kelik Browser is not available here, so I cannot fill that form. Nothing was typed.");
+      let asked = false;
+      if (typeof deps.browserPage.ensureOpen === "function") {
+        const state = await deps.browserPage.ensureOpen().catch((e) => {
+          if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+          return null;
+        });
+        asked = Boolean(state && state.asked);
+      }
+      // Even when the browser was just opened fresh, try the
+      // fill on the page in front of us instead of stopping at
+      // "browser open" — the request was to fill, not to open.
+      const r = await deps.browserPage.fillForm(details).catch(() => null);
+      if (!r || !r.fieldsFound)
+        return fail((urdu
+          ? (asked || chromeNamed
+            ? "Kelik Browser ke is page par koi form nahi hai. Form wali website kholo, phir \"form bhar do\" kehna — main cursor le ja kar bhar dunga. Kuch type nahi kiya."
+            : "Is page par form nahi mila. Form wali website kholo, phir kehna. Kuch type nahi kiya.")
+          : "I looked at this page in Kelik Browser but couldn't find a form to fill. Open the form page, then ask again. Nothing was typed.")
+          + chromeFallbackNote(plan));
+      const filled = Array.isArray(r.filled) ? r.filled : [];
+      const missing = Array.isArray(r.missing) ? r.missing : [];
+      const sensitive = Array.isArray(r.sensitive) ? r.sensitive : [];
+      if (r.stopped)
+        return fail(urdu
+          ? "Tum ne browser ka control le liya, is liye main wahin ruk gaya. Control wapas do, main wahin se form bhar dunga."
+          : "You took control of the browser, so I stopped there. Give control back and I'll continue filling from the same page.");
+      if (!filled.length && missing.length)
+        return fail(urdu
+          ? `Form mil gaya, lekin mujhe tumhara ${missing[0]} nahi pata. Wo bata do, main bhar dunga. Password tum khud likhoge.`
+          : `I found the form, but I don't have your ${missing[0]}. Tell me that one detail and I'll fill it in. The password stays yours to type.`);
+      if (!filled.length)
+        return fail(sensitive.length
+          ? (urdu
+            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Main password kabhi nahi likhta.`
+            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you. I never type passwords.`)
+          : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
+            : "I found the form but there was nothing I could fill. Nothing was typed."));
+      let message = urdu
+        ? `Form bhar diya hai — ${filled.join(", ")} likh kar check bhi kar liya hai.`
+        : `Filled your ${filled.join(", ")} — checked in the form.`;
+      if (missing.length) message += urdu
+        ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
+        : ` I still need your ${missing[0]} — tell me and I'll add it.`;
+      if (sensitive.length) message += urdu
+        ? ` Ab ${sensitive[0]} tum khud highlight wale field mein likho — main password kabhi nahi likhta.`
+        : ` Now type your ${sensitive[0]} yourself in the highlighted field — I never type passwords.`;
+      return { ok: true, message: message + chromeFallbackNote(plan), verification: { verified: true,
+        evidence: `field values verified in DOM: ${filled.join(", ")}${r.cursorVisible ? "; cursor glided field to field" : ""}` } };
+    }
     case "use-login":
       return fail("Kelik never types your passwords or logs in as you. Open the site and sign in yourself — Kelik can open it for you if you ask.");
     case "make-payment":
@@ -507,6 +906,22 @@ async function executePlanInner(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      // Subscribe step-by-step on the current page: snapshot,
+      // cursor glide to Subscribe, click, verify subscribed.
+      if (/\bsubscribe\b/.test(want) && deps.browserPage
+        && typeof deps.browserPage.snapshot === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function") {
+          const state = await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+            return null;
+          });
+          if (state && state.asked)
+            return done("I opened Kelik Browser on the side. Which website should I subscribe on?");
+        }
+        const result = await stepBrowser.subscribeStepByStep(
+          kelikBrowserAdapter(deps, openExternal));
+        return stepResult(result, plan);
+      }
       // Mouse test / "show mouse": visible labelled cursor gliding
       // in Kelik Browser first (Zain: claim without cursor seen).
       // Only claim when the overlay reports visible + moved.
@@ -543,7 +958,9 @@ async function executePlanInner(plan, deps = {}) {
           clicked = await deps.browserPage.clickGeneric(generic[1]).catch(() => false);
         else if (generic[1] === "link" && typeof deps.browserPage.clickFirstResult === "function")
           clicked = await deps.browserPage.clickFirstResult(0).catch(() => false);
-        if (clicked) return done(`Kelik's cursor glided to the first ${generic[1]} in Kelik Browser and clicked it.`);
+        const outcome = clickOutcome(clicked);
+        const res = clickResult(outcome, `first ${generic[1]}`, plan);
+        if (res) return res;
         return fail(`I looked on this page but couldn't find a ${generic[1]} to click. Nothing was clicked.`);
       }
       // Named target ("click any video", "click the login button"):
@@ -552,18 +969,28 @@ async function executePlanInner(plan, deps = {}) {
       // Label first: "click sign in button" -> "sign in" (the old
       // regex captured the word "button" itself, so Google's real
       // Sign in link was never searched for).
-      const namedMatch = /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(String(plan.request || target).toLowerCase())
+      const namedMatch =
+        // Roman Urdu verb-last first: "chrome mein sign in click
+        // karo" (the generic click regex would capture "karo").
+        /^(.+?)\s+(?:par\s+)?click\s+(?:karo|kar do)$/.exec(String(plan.request || target).toLowerCase())
+        || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(String(plan.request || target).toLowerCase())
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(want);
       // Strip location/type suffixes: "click sign in button in
-      // kelik browser" -> "sign in"; "click in kelik browser"
-      // has no target at all (location only) -> ask, click nothing.
+      // kelik browser" -> "sign in"; "click sign in in my
+      // chrome" -> "sign in" (Chrome is the destination, never
+      // part of the label); "click in kelik browser" has no
+      // target at all (location only) -> ask, click nothing.
       const cleanLabel = (raw) => String(raw || "").toLowerCase()
         .replace(/[\\/|]+$/g, " ").replace(/\s+/g, " ").trim()
+        .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
+        .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
+        .replace(/\s+(in|on|inside)\s+(my\s+|the\s+|your\s+)?(google\s+)?chrome$/, "")
+        .replace(/^(in|on|inside)\s+(my\s+|the\s+|your\s+)?(google\s+)?chrome$/, "")
         .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
         .replace(/^(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
         .replace(/\s+(button|link)$/, "").replace(/^(button|link)\s+/, "")
         .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
-        .trim();
+        .replace(/\s+/g, " ").trim();
       const namedLabel = namedMatch ? cleanLabel(namedMatch[1]) : "";
       const named = namedLabel && !/^(button|link)$/.test(namedLabel) ? namedMatch : null;
       const bareClick = /^\s*(use (the )?mouse and )?((double |right )?click\s*)+$/.test(want.trim())
@@ -597,7 +1024,8 @@ async function executePlanInner(plan, deps = {}) {
           if (ordinal && typeof deps.browserPage.clickFirstResult === "function") {
             const nth = { first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2 }[ordinal[1]] || 0;
             clicked = await deps.browserPage.clickFirstResult(nth).catch(() => false);
-            if (clicked) return done(`Kelik's cursor glided to the ${ordinal[1]} result in Kelik Browser and clicked it.`);
+            const oRes = clickResult(clickOutcome(clicked), `${ordinal[1]} result`, plan);
+            if (oRes) return oRes;
             return fail(`I looked in Kelik Browser but could not find a ${ordinal[1]} result to click. Nothing was clicked.`);
           }
           if (/^(any\s+|first\s+)?(video|thumbnail)$/.test(label)) {
@@ -605,16 +1033,42 @@ async function executePlanInner(plan, deps = {}) {
           } else {
             for (const v of variants) {
               clicked = await deps.browserPage.clickText(v).catch(() => false);
-              if (clicked) break;
+              if (clickOutcome(clicked).clicked) break;
             }
           }
-          if (clicked) return done(`Kelik's cursor glided to the ${label} in Kelik Browser and clicked it.`);
+          const res = clickResult(clickOutcome(clicked), label, plan);
+          if (res) return res;
           // Never show the raw page URL; short, natural, honest.
           return fail(`I looked on this page but couldn't find a "${label}" button. Nothing was clicked. Tell me the website name and I'll open it there.`);
         }
         return fail(`Kelik Browser is not available here, so I cannot click the ${label}. Nothing was clicked.`);
       }
-      if (platform !== "win32") return fail("Mouse control works on Windows for now. Nothing was clicked.");
+      // Nonsense mouse words ("Shift mouse, hack", "Next mouse")
+      // must not fake done or click wherever the pointer sits:
+      // only a clear click/scroll/drag/move/test/show acts.
+      if (!/\b(click|scroll|drag|move|test|show)\b/.test(want))
+        return fail("I didn't catch what to do with the mouse. Say \"click subscribe\", \"scroll down\" or \"show mouse\". Nothing was clicked.");
+      // Scroll inside Kelik Browser (current page, no reopen).
+      const scrollDir = /\bscroll\s+(down|up)\b/.exec(want);
+      if (scrollDir && deps.browserPage && typeof deps.browserPage.scroll === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function")
+          await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+          });
+        const r = await deps.browserPage.scroll(scrollDir[1]).catch(() => null);
+        if (r && r.verified)
+          return { ok: true, message: `Scrolled ${scrollDir[1]} in Kelik Browser.${chromeFallbackNote(plan)}`,
+            verification: { verified: true, evidence: "scrollY changed in Kelik Browser" } };
+        return fail(`The page did not scroll ${scrollDir[1]} — it may already be at the end. Nothing else was clicked.`);
+      }
+      // Scope lock 3.20.51: the physical PC mouse outside the
+      // browser does not run yet. In-browser clicks above
+      // (named/generic/test in Kelik Browser or Chrome via the
+      // extension) still work; a bare screen click/move/scroll
+      // gets the honest next-update reply, no PowerShell spawn.
+      return fail(nextUpdateReply(plan.request) + (isRomanUrduText(plan.request)
+        ? " Browser ke andar click karna hai to button ka naam bolo, jaise \"click sign in\"."
+        : " To click inside the browser, name the button, like \"click sign in\"."));
       const lines = [
         "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
         // Smooth agent-style glide: ease-out steps from wherever the
@@ -713,8 +1167,13 @@ async function executePlanInner(plan, deps = {}) {
         : fail(`Kelik could not type that. Nothing was typed.${psDetail(r)}`);
     }
     case "edit-website": {
-      const { applyDesignEditCommand } = await import(
-        pathToFileURL(path.join(__dirname, "..", "dist", "agent", "design-edit-fs.js")).href);
+      // Repo layout: ../dist/agent; packaged layout: ./kelik/dist/agent.
+      let designEditMod = null;
+      for (const rel of ["../dist/agent/design-edit-fs.js", "./kelik/dist/agent/design-edit-fs.js"]) {
+        try { designEditMod = await import(pathToFileURL(path.join(__dirname, rel)).href); break; } catch {}
+      }
+      if (!designEditMod) return fail("Kelik could not load its website editor. Nothing was changed.");
+      const { applyDesignEditCommand } = designEditMod;
       const r = applyDesignEditCommand(plan.request, { home });
       return r.ok ? done(r.message) : fail(r.message);
     }
@@ -782,7 +1241,7 @@ function expectationFor(plan) {
     case "search-web": case "windows-search": return { kind: "search", target: cleanQuery(target) || target };
     case "write-file": case "create-website": case "read-file":
       return { kind: "create", target, artifact: plan.kind === "create-website" ? "index.html" : path.basename(target || "kelik-note.txt") };
-    case "open-browser": case "open-website": case "open-app": case "play-song": case "publish":
+    case "open-browser": case "open-website": case "open-app": case "play-song": case "publish": case "gmail-compose": case "register-account":
       return { kind: "open", target: plan.kind === "play-song" ? "youtube" : target };
     default: return { kind: "generic", target: target || plan.kind };
   }
@@ -812,6 +1271,12 @@ async function actionSnapshot(plan, deps) {
   return observable ? snap : null;
 }
 async function executePlan(plan, deps = {}) {
+  // Scope lock: honest next-update reply, no snapshot, no retry.
+  const scopeBlocked = pcScopeBlockedReply(plan, deps.platform || process.platform);
+  if (scopeBlocked) {
+    return { ok: false, message: scopeBlocked,
+      verification: { verified: false, evidence: "scope lock 3.20.51: PC-app/file/shell command not run", attempts: 0 } };
+  }
   const expect = expectationFor(plan);
   const before = await actionSnapshot(plan, deps);
   let result = null;
@@ -823,28 +1288,34 @@ async function executePlan(plan, deps = {}) {
     let first = true;
     const snapshot = async () => {
       if (first) { first = false; return before; }
-      if (["open-browser", "open-website", "open-app", "play-song", "search-web"].includes(plan.kind))
+      if (["open-browser", "open-website", "open-app", "play-song", "search-web", "gmail-compose", "register-account"].includes(plan.kind))
         await new Promise((r) => setTimeout(r, deps.verifyDelayMs ?? 700));
       return (await actionSnapshot(plan, deps)) || {};
     };
-    const safeRetry = ["open-browser", "open-website", "search-web", "open-app"].includes(plan.kind);
     const checked = await verify.runVerified({
       expect, snapshot, attempt,
-      retry: safeRetry ? attempt : undefined,
+      // NEVER retry an open/search/song attempt: the first
+      // attempt may already have launched Chrome/the browser
+      // even when the snapshot cannot confirm it, and retrying
+      // was a second launch per command (Zain live bug:
+      // Chrome opening unlimited times). One command, one open.
+      retry: undefined,
       log: typeof deps.verifyLog === "function" ? deps.verifyLog : undefined,
     });
     // Only kinds with a reliable observable enforce the downgrade;
     // physical mouse/keyboard/close have no dependable snapshot
     // here, so their verification is recorded, not faked either way.
-    const enforce = ["open-browser", "open-website", "search-web", "play-song", "publish",
+    const enforce = ["open-browser", "open-website", "search-web", "play-song", "publish", "gmail-compose", "register-account",
       "write-file", "create-website", "read-file", "delete-file", "open-app"].includes(plan.kind)
       || (plan.kind === "mouse" && deps.browserPage && /click|test (the )?mouse|show (the )?mouse/i.test(String(plan.request || "")));
-    if (result && result.ok && !checked.verified && enforce) {
+    if (result && result.ok && !checked.verified && enforce
+      && !(result.verification && result.verification.verified)) {
       return { ok: false, message: await naturalMessage(plan, { ok: false, message: checked.userMessage }),
         verification: { verified: false, evidence: checked.evidence, attempts: checked.attempts } };
     }
     return { ...result, message: await naturalMessage(plan, result),
-      verification: { verified: Boolean(result && result.ok && checked.verified), evidence: checked.evidence, attempts: checked.attempts } };
+      verification: { verified: Boolean(result && result.ok && (checked.verified || (result.verification && result.verification.verified))),
+        evidence: (result.verification && result.verification.evidence) || checked.evidence, attempts: checked.attempts } };
   }
   await attempt();
   return { ...result, message: await naturalMessage(plan, result),
@@ -852,27 +1323,4 @@ async function executePlan(plan, deps = {}) {
 }
 
 
-/** Pick the YouTube result whose TITLE matches the request.
- * First videoId in the page can be an ad/kids/recommended
- * video (Zain: kids phonics played instead of his song). */
-function pickSongVideo(html, song) {
-  const want = String(song || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-  const kidsWanted = /\b(kids|children|nursery|rhyme|phonics|baby)\b/i.test(song);
-  const seen = new Set(); let best = null;
-  const re = /"videoId":"([\w-]{6,})"[\s\S]{0,400}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/g;
-  let m;
-  while ((m = re.exec(String(html || ""))) && seen.size < 30) {
-    const id = m[1]; if (seen.has(id)) continue; seen.add(id);
-    let title = m[2];
-    try { title = JSON.parse(`"${title}"`); } catch {}
-    const t = title.toLowerCase();
-    let score = want.filter((w) => t.includes(w)).length;
-    if (!kidsWanted && /\b(kids|nursery|rhyme|phonics|abc song|baby shark|children)\b/.test(t)) score -= 3;
-    if (/\b(official|audio|video|song)\b/.test(t)) score += 0.5;
-    if (!best || score > best.score) best = { id, title, score };
-  }
-  // Require at least one requested word in the title.
-  return best && best.score >= 1 ? best : null;
-}
-
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, pickSongVideo };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter };
