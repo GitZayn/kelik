@@ -537,9 +537,9 @@ function kelikBrowserAdapter(deps, openExternal) {
       if (typeof page.snapshot !== "function") return null;
       return page.snapshot({ taskHint: hint || "" }).catch(() => null);
     },
-    clickElement: async (id, label) => {
+    clickElement: async (id, label, el) => {
       if (typeof page.clickElement !== "function") return null;
-      const r = await page.clickElement(id).catch(() => null);
+      const r = await page.clickElement(id, label, el).catch(() => null);
       return r ? { ...r, clicked: Boolean(r.clicked), label: r.label || label } : null;
     },
     clickLabel: async (label) => {
@@ -548,9 +548,9 @@ function kelikBrowserAdapter(deps, openExternal) {
       const o = clickOutcome(r);
       return { ...o, label, cursorMoved: o.clicked };
     },
-    typeElement: async (id, text, opts) => {
+    typeElement: async (id, text, opts, el) => {
       if (typeof page.typeElement !== "function") return null;
-      return page.typeElement(id, text, opts || {}).catch(() => null);
+      return page.typeElement(id, text, opts || {}, el).catch(() => null);
     },
     typeLabel: async (label, text, opts) => {
       // Fallback finder path for the search box only.

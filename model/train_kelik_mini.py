@@ -36,7 +36,7 @@ SEED = 42
 # Aligned with the shipped weights/metrics version (model/kelik-mini-metrics.json).
 # Bump this only together with shipping new weights + metrics; a candidate
 # retrain must not silently claim a new version.
-MODEL_VERSION = "6.6.0"
+MODEL_VERSION = "6.7.0"
 EMBED_DIM = 64
 HIDDEN_DIM = 128
 EPOCHS = 60  # early stopping: 60 epochs beat 170 on real external held-out (80.2% vs 78.4%)
@@ -558,6 +558,55 @@ def new_external_rows(ext, heldout=False):
     return rows
 
 
+# ---- Browser-action alternatives dose (2026-12-15, Zain accepted
+# trade-off; rebalanced arm G, see
+# model/alternatives-rebalanced-report-2026-12-15.md) ----
+# Licence-clean derived rows only (docs/DATASETS.md): AgentNet/OpenCUA
+# MIT, WebVoyager Apache-2.0, AssistantBench dev Apache-2.0,
+# Mind2Web CC-BY-4.0 derived labels. Held-out rows never train.
+# Dose G: AgentNet search150 goto100 click80 type50 play/scroll20,
+# WebVoyager200, AssistantBench33, Mind2Web click300 type300
+# (extra click/type recovered Mind2Web 91.4% -> 94.8% while keeping
+# AgentNet 66.7% / WebVoyager 94.1%; overall macro 85.4%).
+BROWSER_ACTION_INTENT = {"search": "search_web", "goto": "open_website",
+    "click": "mouse_control", "type": "keyboard_type",
+    "play": "play_music", "scroll": "mouse_control"}
+
+def browser_action_rows():
+    import hashlib
+    def load(name):
+        f = ROOT / "model" / name
+        if not f.exists():
+            return []
+        return [json.loads(l) for l in f.open() if l.strip()]
+    def pick(rows, n):
+        rows = sorted(rows, key=lambda r: hashlib.sha256(r["text"].encode()).hexdigest())
+        seen, out = set(), []
+        for r in rows:
+            if r["text"] in seen:
+                continue
+            seen.add(r["text"])
+            intent = BROWSER_ACTION_INTENT.get(r["browser_action"])
+            if intent:
+                out.append((r["text"].lower(), intent))
+            if len(out) >= n:
+                break
+        return out
+    rows = []
+    alt = load("alternatives-derived-2026-12-15.jsonl")
+    agent = [r for r in alt if r["source"].startswith("agentnet") and not r["heldout"]]
+    for action, cap in (("search", 150), ("goto", 100), ("click", 80), ("type", 50)):
+        rows += pick([r for r in agent if r["browser_action"] == action], cap)
+    rows += pick([r for r in agent if r["browser_action"] in ("play", "scroll")], 20)
+    rows += pick([r for r in alt if r["source"].startswith("webvoyager") and not r["heldout"]], 200)
+    rows += pick([r for r in alt if r["source"].startswith("assistantbench")], 33)
+    mind = [r for r in load("mind2web-derived-2026-12-15.jsonl")
+            if r.get("split") == "train" and r["task_index"] % 5 != 4]
+    for action in ("click", "type"):
+        rows += pick([r for r in mind if r["browser_action"] == action], 300)
+    return rows
+
+
 def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=None):
     rows: list[tuple[str, str]] = []
     for intent, templates in TEMPLATES.items():
@@ -737,6 +786,8 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
                 if not any(w in text for w in ("website", "kholo", "chalao", "browser")):
                     rows.append((text, "unknown_noise")); added += 1
     rows.extend(new_external_rows(ext))
+    if external:
+        rows.extend(browser_action_rows())
     # Synthetic gap data (model/synthetic-examples.jsonl), clearly
     # labelled synthetic: Roman Urdu conversation, named browser
     # clicks, Windows search, design language, mis-hearings.
@@ -976,6 +1027,8 @@ def main() -> None:
         "perIntentTestAccuracy": per_intent,
         "externalHeldout": external_heldout,
         "urduHeldout": urdu_heldout,
+        "browserActionDose": "candidate G (2026-12-15): 1233 derived rows via browser_action_rows() — AgentNet search150/goto100/click80/type50/play-scroll20, WebVoyager 200, AssistantBench dev 33, Mind2Web click300/type300; held-out rows never train (model/alternatives-rebalanced-report-2026-12-15.md)",
+        "licences": "MASSIVE ur-PK/en-US CC-BY-4.0; RomanUrdu-NLP-Sentiment-Corpus Apache-2.0; RUEmoCorp; Multi-Persona Urdu Jokes CC-BY-4.0; AgentNet/OpenCUA MIT; WebVoyager Apache-2.0; AssistantBench dev Apache-2.0; Mind2Web CC-BY-4.0 derived labels only (docs/DATASETS.md)",
         "syntheticExamples": "model/synthetic-examples.jsonl (labelled synthetic; capped conversation rows in training)",
         "trainingSeconds": seconds,
         "seed": SEED,

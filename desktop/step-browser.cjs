@@ -123,7 +123,10 @@ function registrationSteps(siteName = "the site", siteUrl = "") {
   ];
 }
 
-const norm = (s) => String(s || "").toLowerCase().replace(/[-_]+/g, " ")
+const CYRILLIC = { а:"a",б:"b",в:"v",г:"g",д:"d",е:"e",ё:"e",ж:"zh",з:"z",и:"i",й:"y",к:"k",л:"l",м:"m",н:"n",о:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ф:"f",х:"h",ц:"ts",ч:"ch",ш:"sh",щ:"sch",ъ:"",ы:"y",ь:"",э:"e",ю:"yu",я:"ya" };
+const norm = (s) => String(s || "").toLowerCase()
+  .replace(/[а-яё]/g, (c) => CYRILLIC[c] || c)
+  .replace(/[-_]+/g, " ")
   .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 const elName = (e) => norm(e && (e.name ?? e.text));
 const isTextbox = (e) => ["textbox", "searchbox", "combobox"].includes(e.role)
@@ -154,7 +157,13 @@ function findElement(snap, patterns, opts = {}) {
 }
 
 const SEARCH_BOX = [/^search( youtube| google| the web)?$/, "search", "search youtube"];
-const SEARCH_BUTTON = [/^search$/, "search"];
+const SEARCH_BUTTON = [/^search$/, /^google search$/, "search"];
+/** Real Search button, never "Search for Images/by voice". */
+function findSearchButton(snap) {
+  const els = ((snap && snap.elements) || []).filter((e) =>
+    isClickable(e) && !/^search (for|by)\b/.test(elName(e)));
+  return findElement({ elements: els }, SEARCH_BUTTON, { clickable: true });
+}
 const LOGIN_RE = /\b(sign in|log in|login|create account|forgot (your )?password|enter your password|verification code)\b/i;
 
 function looksLikeLogin(snap) {
@@ -187,6 +196,7 @@ function bestVideoElement(snap, song) {
   let best = null; let bestScore = 0; // require >=1 requested word
   for (const e of (snap && snap.elements) || []) {
     if (!isClickable(e)) continue;
+    if (/youtube\.com\/shorts\//.test(String(e.href || ""))) continue;
     const score = titleScore(e.name ?? e.text, song);
     if (score > bestScore) { bestScore = score; best = e; }
   }
@@ -246,7 +256,7 @@ function makeRunner(adapter) {
     async click(el, label, narration) {
       let r = null;
       if (el && el.id && typeof adapter.clickElement === "function")
-        r = await adapter.clickElement(el.id, label);
+        r = await adapter.clickElement(el.id, label, el);
       if ((!r || !r.clicked) && typeof adapter.clickLabel === "function")
         r = await adapter.clickLabel(label);
       const clicked = Boolean(r && (r.clicked || r.ok));
@@ -259,7 +269,7 @@ function makeRunner(adapter) {
     async type(el, label, text, narration, opts = {}) {
       let r = null;
       if (el && el.id && typeof adapter.typeElement === "function")
-        r = await adapter.typeElement(el.id, text, opts);
+        r = await adapter.typeElement(el.id, text, opts, el);
       if ((!r || !(r.typed || r.ok)) && typeof adapter.typeLabel === "function")
         r = await adapter.typeLabel(label, text, opts);
       const typed = Boolean(r && (r.typed || r.ok));
@@ -329,7 +339,7 @@ async function searchOnPage(run, adapter, snap, query, siteName) {
   // Fresh snapshot: the Search button, clicked visibly; Enter
   // only when the page has no search button to click.
   const afterType = await run.snapshot(query, "Checking what I typed.");
-  const button = findElement(afterType, SEARCH_BUTTON, { clickable: true });
+  const button = findSearchButton(afterType);
   if (button) {
     const r = await run.click(button, "Search button", "Searching.");
     if (!r.clicked) return { ok: false, error: "I couldn't click the Search button. Nothing was searched." };
@@ -471,8 +481,14 @@ function unexpectedScreenDecision(snap, ctx) {
   const text = `${snap.title || ""} ${snap.text || ""}`;
   const skip = findElement(snap,
     [/^skip( ad| ads)?$/, /^skip ad/, /skip in \d+/], { clickable: true });
-  const adLabel = /\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|ad ends in)\b/i.test(text)
-    || (snap.elements || []).some((e) => /^(sponsored|ad)$/i.test(String(e.name ?? e.text ?? "").trim()));
+  // A Sponsored listing on a results page is not a playing
+  // ad — waiting for it hung the loop on YouTube results.
+  // Ad wait only on a watch/player page or with skip/countdown.
+  const onWatchPage = /youtube\.com\/watch/.test(String(snap.url || ""));
+  const adLabel = (onWatchPage
+      && (/\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|ad ends in)\b/i.test(text)
+        || (snap.elements || []).some((e) => /^(sponsored|ad)$/i.test(String(e.name ?? e.text ?? "").trim()))))
+    || /\b(skip ad|your video will begin|ad ends in)\b/i.test(text);
   if (skip && /skip/i.test(String(skip.name ?? skip.text)) && !/skip in/i.test(String(skip.name ?? skip.text)))
     return { type: "click", element: skip, label: "Skip ad",
       reason: "Screen par ad hai aur Skip button dikh raha hai, Skip click kar raha hun." };
@@ -507,11 +523,14 @@ async function playSongStepByStep(adapter, song) {
     const url = String(snap.url || "");
     const title = String(snap.title || "");
     const songWord = norm(song).split(" ").filter((w) => w.length > 2 && w !== "song")[0] || "";
-    const onWatch = /youtube\.com\/watch/.test(url);
+    const onWatch = /youtube\.com\/(watch|shorts\/) /.test(url) || /youtube\.com\/watch/.test(url) || /youtube\.com\/shorts\//.test(url);
     const titleMatches = songWord && norm(title).includes(songWord);
     const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
     if (onWatch || ctx.clickedResult) {
+      if (titleMatches && snap.video && snap.video.paused === false)
+        return { type: "done", reason: `Screen par "${title}" chal raha hai, video playing state confirm ho gaya.`,
+          message: `Playing ${resultTitle || title} on YouTube now.` };
       if (titleMatches && pause)
         return { type: "done", reason: `Screen par "${title}" chal raha hai, Pause button dikh raha hai — gaana confirm ho gaya.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
@@ -550,7 +569,7 @@ async function playSongStepByStep(adapter, song) {
     if (box) {
       const value = norm(box.value || "");
       if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
-        const button = findElement(snap, SEARCH_BUTTON, { clickable: true });
+        const button = findSearchButton(snap);
         if (button) return { type: "click", element: button, label: "Search button",
           ctx: { searched: true },
           reason: `Search bar mein "${query}" likha dikh raha hai, ab Search click kar raha hun.` };
@@ -615,7 +634,7 @@ async function searchStepByStep(adapter, query, opts = {}) {
     if (box) {
       const value = norm(box.value || "");
       if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
-        const button = findElement(snap, SEARCH_BUTTON, { clickable: true });
+        const button = findSearchButton(snap);
         if (button) return { type: "click", element: button, label: "Search button",
           ctx: { searched: true },
           reason: `Search bar mein "${query}" likha dikh raha hai, ab Search click kar raha hun.` };

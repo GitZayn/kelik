@@ -31,8 +31,21 @@ function kelikEnsureCursor(label, x, y, holdMs) {
   if (!c) {
     c = document.createElement("div");
     c.id = "kelik-cursor";
-    c.innerHTML = '<svg viewBox="0 0 24 24" width="36" height="36"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#04aa6d" stroke="#fff" stroke-width="1.5"/></svg>'
-      + '<span style="position:absolute;left:20px;top:16px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap"></span>';
+    // Trusted Types (YouTube/Google CSP) blocks HTML-string
+    // assignment in the guest page — that throw killed the
+    // whole click script before el.click() (live app bug
+    // 2026-12-15). Build the cursor with DOM APIs only.
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "36"); svg.setAttribute("height", "36");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z");
+    path.setAttribute("fill", "#04aa6d");
+    path.setAttribute("stroke", "#fff"); path.setAttribute("stroke-width", "1.5");
+    svg.appendChild(path); c.appendChild(svg);
+    var tag = document.createElement("span");
+    tag.style.cssText = "position:absolute;left:20px;top:16px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap";
+    c.appendChild(tag);
   }
   var set = function (k, v) { try { c.style.setProperty(k, v, "important"); } catch (e) { c.style[k] = v; } };
   set("position", "fixed"); set("left", (c.style.left || "40px")); set("top", (c.style.top || "40px"));
@@ -127,13 +140,19 @@ async function kelikClickByLabel(want) {
     "[aria-label]", "[title]",
   ].join(",");
 
+  var scanned = 0;
+  var MAX_SCAN = 2500;
   var collect = function (root, out, depth) {
-    if (depth > 6) return out;
+    if (depth > 6 || scanned > MAX_SCAN) return out;
     try {
       var els = root.querySelectorAll(SELECTOR);
-      for (var i = 0; i < els.length; i++) out.push(els[i]);
+      for (var i = 0; i < els.length && scanned <= MAX_SCAN; i++) {
+        scanned++;
+        out.push(els[i]);
+      }
       var all = root.querySelectorAll("*");
-      for (var j = 0; j < all.length; j++) {
+      for (var j = 0; j < all.length && scanned <= MAX_SCAN; j++) {
+        scanned++;
         if (all[j].shadowRoot) collect(all[j].shadowRoot, out, depth + 1);
       }
     } catch (e) { /* cross-origin frame etc. */ }
@@ -229,7 +248,7 @@ async function kelikClickByLabel(want) {
   var find = function () {
     var els = collect(document, [], 0);
     var best = null, bestScore = -1;
-    for (var i = 0; i < els.length; i++) {
+    for (var i = 0; i < els.length && scanned <= MAX_SCAN; i++) {
       var s = scoreOf(els[i]);
       if (s > bestScore) { bestScore = s; best = els[i]; }
     }
@@ -650,7 +669,7 @@ async function kelikUnifiedSnapshot(opts) {
   var hiddenParts = [];
   var canvasCount = 0, videoCount = 0, crossOriginFrames = 0, unnamedClickable = 0;
   var scanned = 0;
-  var MAX_SCAN = 12000;
+  var MAX_SCAN = 2500;
 
   var isHiddenStyle = function (el, win) {
     try {
@@ -666,7 +685,7 @@ async function kelikUnifiedSnapshot(opts) {
     if (depth > 6 || scanned > MAX_SCAN) return;
     var els;
     try { els = root.querySelectorAll(SELECTOR); } catch (e) { return; }
-    for (var i = 0; i < els.length; i++) {
+    for (var i = 0; i < els.length && scanned <= MAX_SCAN; i++) {
       var el = els[i];
       scanned++;
       var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
@@ -683,7 +702,7 @@ async function kelikUnifiedSnapshot(opts) {
     // wrapping a real control. Named ones join structure; unnamed
     // ones are counted as the screenshot-fallback signal.
     try {
-      var all = root.querySelectorAll("div, span, li");
+      var all = found.length < 250 ? root.querySelectorAll("div, span, li") : [];
       for (var j = 0; j < all.length && scanned <= MAX_SCAN; j++) {
         var d = all[j];
         scanned++;
@@ -702,7 +721,7 @@ async function kelikUnifiedSnapshot(opts) {
     } catch (e) { /* div scan is best-effort */ }
     // Shadow DOM + canvas/video counts + hidden text.
     try {
-      var every = root.querySelectorAll("*");
+      var every = depth === 0 ? root.querySelectorAll("*") : [];
       for (var k = 0; k < every.length && scanned <= MAX_SCAN; k++) {
         var node = every[k];
         scanned++;
@@ -851,6 +870,7 @@ async function kelikUnifiedSnapshot(opts) {
     elements: elements,
     totalElements: deduped.length,
     truncated: deduped.length > elements.length,
+    video: (function () { try { var v = document.querySelector('video'); return v ? { paused: v.paused, currentTime: Math.round(v.currentTime * 10) / 10 } : undefined; } catch (e) { return undefined; } })(),
     settled: settled,
     scrolled: window.scrollY > 40,
     scrollY: Math.round(window.scrollY),
@@ -900,7 +920,7 @@ async function kelikClickById(id) {
   var r = el.getBoundingClientRect();
   var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
   var ensure = window.__kelikEnsureCursor;
-  if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000);
+  try { if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
   await wait(1400); // cursor glide (1.1s) arrives before the click
   if (window.__kelikUserControl || window.__kelikStop) {
     window.__kelikStop = false;
@@ -954,7 +974,7 @@ async function kelikTypeById(id, text, opts) {
   var r = el.getBoundingClientRect();
   var label = String(el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("placeholder")) || "field").trim().slice(0, 40);
   var ensure = window.__kelikEnsureCursor;
-  if (ensure && r.width) ensure("Kelik: type in " + label, r.left + Math.min(90, r.width / 2), r.top + r.height / 2, 7000);
+  try { if (ensure && r.width) ensure("Kelik: type in " + label, r.left + Math.min(90, r.width / 2), r.top + r.height / 2, 7000); } catch (e) { /* cursor must never kill typing */ }
   await wait(1400);
   if (window.__kelikUserControl || window.__kelikStop) {
     window.__kelikStop = false;
@@ -1020,7 +1040,11 @@ function mergeSnapshots(snapshots, cap) {
   const all = [];
   list.forEach((snap, idx) => {
     for (const el of snap.elements || []) {
-      all.push({ ...el, frame: idx === 0 ? (el.frame || "main") : "iframe" });
+      // Keep the id the owning frame's registry knows
+      // (sourceId) + which frame owns it: re-id'ing alone
+      // made clickElement look up an id no registry had.
+      all.push({ ...el, sourceId: el.id, frameIndex: idx,
+        frame: idx === 0 ? (el.frame || "main") : "iframe" });
     }
   });
   const elements = all.slice(0, limit).map((el, i) => ({ ...el, id: `e${i + 1}` }));

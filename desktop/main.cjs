@@ -394,6 +394,27 @@ ipcMain.on("kelik:browser-panel", (_event, msg) => {
   }
 });
 
+/** Guest frames: framesInSubtree is a property array in
+ * Electron (calling it threw, silently killing iframe merge). */
+function guestFrames() {
+  try {
+    const f = browserGuest && browserGuest.mainFrame
+      ? browserGuest.mainFrame.framesInSubtree : null;
+    return Array.isArray(f) ? f : [];
+  } catch { return []; }
+}
+/** Frame targets from the latest snapshot, aligned with the
+ * merged elements' frameIndex (0 = main guest). */
+let lastSnapshotFrames = [];
+function raceTimeout(promise, ms) {
+  return Promise.race([promise,
+    new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+}
+function frameTargetFor(el) {
+  const idx = el && typeof el.frameIndex === "number" ? el.frameIndex : 0;
+  return (idx > 0 && lastSnapshotFrames[idx]) || browserGuest;
+}
+
 /** Agent page access inside Kelik Browser (title/text/click/type). */
 const browserPage = {
   control: browserControl,
@@ -405,19 +426,22 @@ const browserPage = {
       // iframe traversal, blockers, hidden text for the guard.
       // Cross-origin frames are snapshotted per-frame here and
       // merged into the same format (extension: all-frames).
-      const main = await browserGuest.executeJavaScript(buildSnapshotScript(opts));
+      const main = await raceTimeout(browserGuest.executeJavaScript(buildSnapshotScript(opts)), 8000);
       if (!main) return null;
       let merged = main;
       try {
-        const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
-          ? browserGuest.mainFrame.framesInSubtree() : [];
+        const frames = guestFrames();
         const frameSnaps = [];
+        const frameTargets = [browserGuest];
         for (const frame of frames.slice(1, 9)) {
           try {
-            const fs = await frame.executeJavaScript(buildSnapshotScript({ cap: 40 }));
-            if (fs && fs.elements && fs.elements.length) frameSnaps.push(fs);
+            const fs = await raceTimeout(frame.executeJavaScript(buildSnapshotScript({ cap: 40 })), 2000);
+            if (fs && fs.elements && fs.elements.length) {
+              frameSnaps.push(fs); frameTargets.push(frame);
+            }
           } catch { /* frame gone / not ready */ }
         }
+        lastSnapshotFrames = frameTargets;
         if (frameSnaps.length) merged = mergeSnapshots([main, ...frameSnaps], opts.cap || 80);
       } catch { /* main snapshot still valid */ }
       const text = String(merged.text || "");
@@ -433,13 +457,13 @@ const browserPage = {
     } catch { return null; }
   },
   /** Layer-1 click by snapshot eID (e12). Stale id = honest fail. */
-  async clickElement(id) {
+  async clickElement(id, label, el) {
     return browserControl.run(async () => {
       if (!browserGuest || !id) return { clicked: false, verified: false, found: false, layer: "structure" };
       let urlBefore = "";
       try { urlBefore = browserGuest.getURL(); } catch {}
       try {
-        const r = await browserGuest.executeJavaScript(buildClickByIdScript(id));
+        const r = await frameTargetFor(el).executeJavaScript(buildClickByIdScript((el && el.sourceId) || id));
         return { layer: "structure", ...r };
       } catch {
         let urlAfter = "";
@@ -452,11 +476,11 @@ const browserPage = {
   },
   /** Step-by-step typing by snapshot eID: cursor glide, click,
    * type character by character, verify (click-finder). */
-  async typeElement(id, text, opts = {}) {
+  async typeElement(id, text, opts = {}, el) {
     return browserControl.run(async () => {
       if (!browserGuest || !id) return { typed: false, verified: false, found: false };
       try {
-        return await browserGuest.executeJavaScript(buildTypeByIdScript(id, text, opts));
+        return await frameTargetFor(el).executeJavaScript(buildTypeByIdScript((el && el.sourceId) || id, text, opts));
       } catch {
         // Submit navigated and killed the script context: a
         // changed URL is the verification.
@@ -524,8 +548,7 @@ const browserPage = {
     }
     // Iframes: try every frame in the subtree.
     try {
-      const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
-        ? browserGuest.mainFrame.framesInSubtree() : [];
+      const frames = guestFrames();
       for (const frame of frames) {
         try {
           const r = await frame.executeJavaScript(script);
@@ -592,8 +615,9 @@ const browserPage = {
       + "var c=document.getElementById('kelik-cursor');"
       + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
       + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left 1.1s ease,top 1.1s ease';"
-      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"34\" height=\"34\"><path d=\"M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
-      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
+      + "var svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','34');svg.setAttribute('height','34');"
+      + "var path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z');path.setAttribute('fill','#04aa6d');path.setAttribute('stroke','#fff');path.setAttribute('stroke-width','1.5');svg.appendChild(path);c.appendChild(svg);"
+      + "var tag=document.createElement('span');tag.style.cssText='position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap';c.appendChild(tag);"
       + "document.body.appendChild(c);}"
       + "c.querySelector('span').textContent='Kelik: click result '+((el.innerText||'').trim().slice(0,40));"
       + "c.style.display='block';c.style.left='40px';c.style.top='40px';"
@@ -656,8 +680,7 @@ const browserPage = {
         // Form may live in an iframe (embedded login/checkout):
         // try every frame, same visible-cursor filler.
         try {
-          const frames = browserGuest.mainFrame && browserGuest.mainFrame.framesInSubtree
-            ? browserGuest.mainFrame.framesInSubtree() : [];
+          const frames = guestFrames();
           for (const frame of frames) {
             try {
               const fr = await frame.executeJavaScript(script);
