@@ -68,15 +68,17 @@ describe("desktop app package", () => {
     const entries = desktopPkg.build.files.filter(
       (f): f is { from: string; to: string; filter?: string[] } => typeof f !== "string",
     );
-    const agent = entries.find((e) => e.to === "kelik/dist/agent");
-    expect(agent?.from).toBe("../dist/agent");
-    expect(agent?.filter).toContain("voice-interface.js");
-    expect(agent?.filter).toContain("permissions.js");
-    expect(agent?.filter).toContain("kelik-mini-weights.js");
-    // local-login.js imports ../editor/auth.js — ship it too, or the
-    // packaged app dies loading the login module.
-    const editor = entries.find((e) => e.to === "kelik/dist/editor");
-    expect(editor?.filter).toContain("auth.js");
+    // ALL of dist ships recursively, never a hand-kept allow-list:
+    // the old agent-only list missed memory/model-tiers/orchestrate/
+    // provider-adapter/types/verify/index, and verify.js imports
+    // ../compiler.js + ../engine/* while local-login.js imports
+    // ../editor/auth.js — the installed app could not start
+    // (Zain PC, 2026-12-15). Completeness of the packaged tree is
+    // proven in tests/desktop-packaged-files.test.ts.
+    const dist = entries.find((e) => e.to === "kelik/dist");
+    expect(dist?.from).toBe("../dist");
+    expect(dist?.filter).toContain("**/*.js");
+    expect(entries).toHaveLength(1);
     // No sourcemaps in the package, ever.
     for (const e of entries) {
       for (const f of e.filter ?? []) expect(f.endsWith(".map")).toBe(false);

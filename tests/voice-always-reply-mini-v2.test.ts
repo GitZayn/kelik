@@ -222,10 +222,17 @@ describe("packaged desktop resources", () => {
   it("installer ships every module the voice page imports", async () => {
     const fs = await import("node:fs");
     const pkg = JSON.parse(fs.readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
-    const filter: string[] = pkg.build.files.find(
-      (e: unknown) => typeof e !== "string" && (e as { to?: string }).to === "kelik/dist/agent",
-    ).filter;
+    // ALL of dist ships recursively (kelik/dist, **/*.js) — the old
+    // per-file agent allow-list missed modules and the installed
+    // app could not start. Full packaged-tree proof lives in
+    // tests/desktop-packaged-files.test.ts; here just pin the shape
+    // that covers every voice module.
+    const entry = pkg.build.files.find(
+      (e: unknown) => typeof e !== "string" && (e as { to?: string }).to === "kelik/dist",
+    );
+    expect(entry.from).toBe("../dist");
+    expect(entry.filter).toContain("**/*.js");
     for (const m of ["voice-interface.js", "heard.js", "speak.js", "kelik-mini.js", "kelik-mini-weights.js", "listen.js", "brain.js"])
-      expect(filter).toContain(m);
+      expect(fs.existsSync(new URL(`../dist/agent/${m}`, import.meta.url)), m).toBe(true);
   });
 });
