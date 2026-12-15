@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { voiceInterfaceHtml } from "../src/agent/voice-interface.js";
 
 const page = voiceInterfaceHtml("test");
 const main = readFileSync(new URL("../desktop/main.cjs", import.meta.url), "utf8");
-const web = readFileSync(
-  new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url), "utf8");
+const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url); // sibling repo; skip its checks when absent (e.g. CI)
+  const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
 
 describe("camera mode — desktop", () => {
   it("camera button + preview panel + privacy wording, off by default", () => {
