@@ -847,7 +847,10 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // it" did nothing). Kelik fills name/email/phone it legitimately
   // has (Settings account or dictated here); password/OTP/card
   // fields are always the user's own step (executor enforces).
-  const fillForm = /\b(fill|write|type|enter|put|bharo|bhar do|bhar dena|likho|likh do)\b[^.]*\b(form|details?|detail)\b/i.test(text)
+  const fillForm = /\b(add|fill|write|type|enter|put|bharo|bhar do|bhar dena|likho|likh do)\b[^.]*\b(form|details?|detail|login box|email box|username box)\b/i.test(text)
+    || /\b(login|email|username)\s+(box|field)\b[^.]*\b(add|fill|type|enter|likho|bhar)/i.test(text)
+    || /\badd this email\b/i.test(text)
+    || /\b(add|fill|type|enter|put|likho)\b[^.]*\bemail\b[^.]*@[\w-]+\./i.test(text) // "add email x@y.com" (Zain PC)
     || /\b(form|details?)\b[^.]*\b(fill|bharo|bhar do|bhar dena|likho|likh do|write|type|enter)\b/i.test(text)
     // "mere chrome pe form fill karo" / "Chrome mein jao aur
     // form bhar do": a Chrome mention plus a fill verb is a
@@ -913,7 +916,7 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // subscribe") is not done by opening alone — let the rules
   // below run that action instead of claiming open = done.
   const webRemainder = webService ? text.slice(webService[0].length) : "";
-  const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
+  const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
   if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
     const urls: Record<string,string> = { tiktok:"https://www.tiktok.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", "whatsapp web":"https://web.whatsapp.com", gmail:"https://mail.google.com", "geo news":"https://www.geo.tv", twitter:"https://x.com", x:"https://x.com", linkedin:"https://www.linkedin.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", "google images":"https://images.google.com", google:"https://www.google.com" };
     return { kind: "open-website", request, target: urls[(webService[2] as string).toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `I will open ${webService[2]} in Kelik Browser for you.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
@@ -1346,7 +1349,8 @@ export function voiceInterfaceHtml(version = ""): string {
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   #status{margin:18px 0 6px;font-size:17px;min-height:24px;text-align:center}
   #heard{color:#9fb0c3;min-height:22px;text-align:center}
-  #card{display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:30;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px}
+  #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
+  body.card-open{padding-bottom:360px} body.card-open #log{margin-bottom:340px} .bubble{scroll-margin-bottom:380px} @media(max-width:480px){#card,#secureCard{left:8px;width:calc(100vw - var(--kelik-panel-w,0px) - 16px);bottom:68px;padding:12px}body.card-open{padding-bottom:380px}}
   #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#c8d4e4;margin:0 0 14px}
   .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#04aa6d;color:#fff}
   button.act.alt{background:#24365a} button.act.deny{background:#5a2430}
@@ -1482,7 +1486,7 @@ export function voiceInterfaceHtml(version = ""): string {
     <button class="act deny" data-answer="deny">Deny</button>
   </div>
 </section>
-<section id="secureCard" style="display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:31;margin:0 auto;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#16213a;border:1px solid #2b3d5f;border-radius:16px;padding:18px;max-width:560px" aria-live="polite">
+<section id="secureCard" style="z-index:31" aria-live="polite">
   <h2 style="margin:0 0 8px">Secure entry — you type it yourself</h2>
   <p style="color:#c8d4e4;margin:0 0 12px">Press OK and Kelik Browser opens the login page. Type your password there yourself — Kelik never types or stores it. Anything typed in this card is cleared and not sent anywhere.</p>
   <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px;margin-bottom:10px">
@@ -1648,7 +1652,7 @@ function send(payload,heard,typed){
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
       show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
-      if(/password|log ?in|sign ?in/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";var sc=document.getElementById("secureCard");sc.style.display="block";sc.scrollIntoView({behavior:"smooth",block:"end"});document.getElementById("secureInput").focus()}
+      if(/password|log ?in|sign ?in/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
       refreshLearnLine();return typed?Promise.resolve():speak(data.reply);
     })
     .catch(function(e){
@@ -2205,8 +2209,8 @@ document.getElementById("screenLearnToggle").addEventListener("click",function()
   var on=document.getElementById("screenLearnBar").style.display!=="block";setScreenLearn(on);});
 document.getElementById("screenLearnStop").addEventListener("click",function(){setScreenLearn(false)});
 refreshScreenLearn();
-document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none"});
-function secureOk(){document.getElementById("secureInput").value="";document.getElementById("secureCard").style.display="none";ask(window.secureService?("open "+window.secureService):"open browser")}
+document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open")});
+function secureOk(){document.getElementById("secureInput").value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");ask(window.secureService?("open "+window.secureService):"open browser")}
 document.getElementById("secureBrowser").addEventListener("click",secureOk);
 document.getElementById("secureInput").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();secureOk()}});
 document.getElementById("openBrowser").addEventListener("click",function(){ask("open browser")});

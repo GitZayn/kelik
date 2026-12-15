@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.20.53] — TEST pre-release for Zain PC proof (2026-12-16)
+
+- Facebook/email login-box combined commands now fill the
+  email step-by-step ("open facebook and add this email in
+  login box dont add password ..."): named site opens
+  direct, cursor clicks the email box, types, verifies in
+  DOM; password is never typed, highlighted for the user.
+- Secure-entry card is absolute bottom-left above the
+  message bar until the user selects OK/Clear; it never
+  sits under the browser pane or covers the chat.
+- Pre-release only until Zain PC proof passes. npm/site
+  final promotion held.
+
 ## [3.20.52] — TEST pre-release for Zain PC proof (2026-12-15)
 
 - Combined commands split into visible steps on every site:

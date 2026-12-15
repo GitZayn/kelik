@@ -210,3 +210,14 @@ describe("executor last gate: open-only plan + play clause plays", () => {
     expect(fake.opened[0]).toContain("youtube.com");
   });
 });
+
+describe("facebook email login-box (Zain PC 3.20.52 fail)", () => {
+  it.each([
+    "open facebook and add this email in login box dont add password misterali164@gmail.com",
+    "open facebook and add email misterali164@gmail.com",
+  ])("%s -> fill-form with email, never password", (cmd) => {
+    const p = parseVoiceIntent(cmd);
+    expect(p.kind).toBe("fill-form");
+    expect(JSON.parse(p.target || "{}").email).toBe("misterali164@gmail.com");
+  });
+});

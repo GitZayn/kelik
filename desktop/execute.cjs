@@ -206,8 +206,14 @@ function combinedActionPlan(plan) {
     return { ...plan, kind: "register-account",
       target: JSON.stringify({ siteName: name, siteUrl: site ? site[1] : "" }) };
   }
-  if (/\b(form|details?)\b/i.test(req) && /\b(fill|bhar|likh|write|type|enter)\b/i.test(req))
-    return { ...plan, kind: "fill-form", target: "{}" };
+  if ((/\b(form|details?|login box|email box|username box)\b/i.test(req)
+      && /\b(add|fill|bhar|likh|write|type|enter)\b/i.test(req))
+    || /\badd this email\b/i.test(req)
+    || /\b(add|fill|type|enter|put|likho)\b[^.]*\bemail\b[^.]*@[\w-]+\./i.test(req)) {
+    const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(req);
+    return { ...plan, kind: "fill-form",
+      target: JSON.stringify(email ? { email: email[0] } : {}) };
+  }
   const typeSearch = /\btype\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search/i.exec(req)
     || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
   if (typeSearch) return { ...plan, kind: "search-web",
@@ -936,6 +942,9 @@ async function executePlanInner(plan, deps = {}) {
         return fail(urdu
           ? "Browser yahan available nahi hai, is liye form nahi bhar saka. Kuch type nahi kiya."
           : "Kelik Browser is not available here, so I cannot fill that form. Nothing was typed.");
+      // Combined "open facebook and add this email in login
+      // box": open the named site direct first, then fill.
+      await openSiteFirst(plan, openExternal);
       let asked = false;
       if (typeof deps.browserPage.ensureOpen === "function") {
         const state = await deps.browserPage.ensureOpen().catch((e) => {

@@ -17,8 +17,8 @@ describe("small-problem sweep 3.20.51 — desktop voice UI", () => {
     // margin — at 390px the card ran 16px off the right edge
     // and sat left-aligned on desktop instead of centred.
     expect(page).not.toContain("max-width:560px;width:100%;margin:18px 0");
-    expect(page).toContain("#card{display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:30;margin:0 auto;");
-    expect(page).toContain('id="secureCard" style="display:none;position:fixed;left:16px;right:16px;bottom:86px;z-index:31;margin:0 auto;');
+    expect(page).toContain("#card,#secureCard{display:none;position:fixed;left:16px;right:auto;");
+    expect(page).toContain('#card,#secureCard{display:none;position:fixed;left:16px;right:auto;'); // 3.20.53 bottom-left
   });
 });
 

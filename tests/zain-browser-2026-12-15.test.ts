@@ -115,7 +115,7 @@ describe("Zain secure card + who-is 2026-12-15", () => {
   it("secure card: bottom, OK button, Enter, clears, opens service, no internal logs", () => {
     const html = voiceInterfaceHtml("3.20.47");
     expect(html).toContain("OK — open login page");
-    expect(html).toContain('id="secureCard" style="display:none;position:fixed;left:16px;right:16px;bottom:86px');
+    expect(html).toContain('#card,#secureCard{display:none;position:fixed;left:16px;right:auto;'); // 3.20.53 bottom-left absolute until select
     expect(html).toContain('e.key==="Enter"');
     expect(html).toContain("secureOk");
     expect(html).toContain('document.getElementById("secureInput").value=""');
