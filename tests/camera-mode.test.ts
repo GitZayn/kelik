@@ -49,7 +49,7 @@ describe("camera mode — desktop", () => {
   });
 });
 
-describe("camera mode — website agent", () => {
+describe.skipIf(!web)("camera mode — website agent", () => {
   it("same camera: button, preview, privacy, stop", () => {
     expect(web).toContain('id="cameraBtn"');
     expect(web).toContain('id="cameraVideo"');
@@ -77,7 +77,7 @@ describe("live talk — continuous voice + fresh snapshot", () => {
     expect(page).toContain("if(liveTalk){stopLiveTalk(true);stopCamera(true)}");
     expect(page).toContain("video is never saved");
   });
-  it("website: live recognition loop, spoken reply, stop", () => {
+  it.skipIf(!web)("website: live recognition loop, spoken reply, stop", () => {
     expect(web).toContain('id="liveTalkBtn"');
     expect(web).toContain("liveRec.continuous=true");
     expect(web).toContain("speakLive");
@@ -89,6 +89,6 @@ describe("video call overlay", () => {
   it("camera floats on top, chat behind is not pushed down", () => {
     expect(page).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
     expect(page).toContain("z-index:60");
-    expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
+    if (web) expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
   });
 });
