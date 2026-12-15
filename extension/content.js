@@ -304,7 +304,7 @@
       if (out.tag === "input") out.type = type || "text";
       if (el.href) out.href = String(el.href).slice(0, 500);
       if ((out.tag === "input" || out.tag === "textarea") && type !== "password") {
-        out.valueLength = String(el.value || "").length;
+        out.valueLength = String(el.value || "").length; out.value = String(el.value || "").slice(0, 120);
       }
       return out;
     });

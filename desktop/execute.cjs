@@ -112,6 +112,12 @@ const CLOSE_NAMES = {
  */
 function cleanQuery(text) {
   let q = String(text || "").trim().replace(/[.?!]+$/, "");
+  // Combined open+play/search: open clause is instruction,
+  // never part of the song query ("YouTube kholo aur Odnogo").
+  q = q
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
   q = q
     .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
@@ -130,6 +136,91 @@ function cleanQuery(text) {
   }
   return q.replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
     .replace(/\s+(song|music|gaana)\s*$/i, "").replace(/\s+/g, " ").trim();
+}
+
+/** Combined open+play/search ("Open YouTube and play Odnogo
+ * song"): executor last gate — an open-only plan carrying a
+ * play clause runs the full step-by-step play flow instead of
+ * opening the page and falsely claiming done. */
+function combinedPlayQuery(request) {
+  const t = String(request || "").trim();
+  if (!/\b(youtube|you tube|spotify|facebook|instagram|tiktok|google|gmail)\b/i.test(t)) return null;
+  if (/\b(kaise|kese|how (do|to|can)|kyun|why|kya hota)\b/i.test(t)) return null;
+  const play = /\b(play|put on|listen to|watch|chalao|chala do|lagao|laga do|sunao|suna do)\b/i.test(t);
+  const searchSong = /\b(search|searh|dhundo|dhund)\b/i.test(t)
+    && /\b(song|music|gaana|gana)\b/i.test(t);
+  if (!play && !searchSong) return null;
+  if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
+  return cleanQuery(t).replace(/^(youtube|you tube|spotify)\s+/i, "").trim()
+    || "Pakistani song";
+}
+
+
+const NAMED_SITES = [
+  [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
+  [/\bfacebook\b/i, "https://www.facebook.com/"],
+  [/\bgmail\b/i, "https://mail.google.com/"],
+  [/\bgoogle\b/i, "https://www.google.com/"],
+  [/\binstagram\b/i, "https://www.instagram.com/"],
+  [/\btiktok\b/i, "https://www.tiktok.com/"],
+  [/\btwitter\b/i, "https://x.com/"],
+  [/\blinkedin\b/i, "https://www.linkedin.com/"],
+  [/\bnetflix\b/i, "https://www.netflix.com/"],
+  [/\bspotify\b/i, "https://open.spotify.com/"],
+  [/\bwhatsapp\b/i, "https://web.whatsapp.com/"],
+];
+/** Combined site+action: direct navigation ONLY opens the
+ * named site home; the action then happens step by step. */
+function namedSiteFromRequest(request) {
+  const t = String(request || "");
+  const openClause =
+    /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t);
+  if (!openClause) return null;
+  for (const [re, url] of NAMED_SITES) if (re.test(t)) return url;
+  return null;
+}
+async function openSiteFirst(plan, openExternal) {
+  const url = namedSiteFromRequest(plan.request);
+  if (!url) return null;
+  const opened = await openUrl(openExternal, url);
+  return opened.ok ? url : null;
+}
+/** General last gate: an open-only plan whose request carries
+ * a second action runs THAT action step by step — never
+ * open-only partial done, any site, any task. */
+function combinedActionPlan(plan) {
+  const req = String(plan.request || "");
+  if (!namedSiteFromRequest(req)) return null;
+  const combined = combinedPlayQuery(req);
+  if (combined) return { ...plan, kind: "play-song", target: combined };
+  if (/\b(gmail|email|mail)\b/i.test(req)
+    && /\b(compose|send|write|bhejo|bhej do|likho|email karo|mail karo)\b/i.test(req)
+    && !/\b(account|sign ?up|register)\b/i.test(req)) {
+    const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(req);
+    return { ...plan, kind: "gmail-compose",
+      target: JSON.stringify({ to: email ? email[0] : "", subject: "", body: "" }) };
+  }
+  if (/\b(register|sign ?up|registration|account banao|account bana do)\b/i.test(req)) {
+    const site = NAMED_SITES.find(([re]) => re.test(req));
+    const name = (req.match(/facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp/i) || ["the site"])[0];
+    return { ...plan, kind: "register-account",
+      target: JSON.stringify({ siteName: name, siteUrl: site ? site[1] : "" }) };
+  }
+  if (/\b(form|details?)\b/i.test(req) && /\b(fill|bhar|likh|write|type|enter)\b/i.test(req))
+    return { ...plan, kind: "fill-form", target: "{}" };
+  const typeSearch = /\btype\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search/i.exec(req)
+    || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
+  if (typeSearch) return { ...plan, kind: "search-web",
+    target: cleanQuery(typeSearch[1]) || typeSearch[1].trim() };
+  if (/\bsubscribe\b/i.test(req))
+    return { ...plan, kind: "mouse", target: "click subscribe" };
+  if (/\bclick\b/i.test(req))
+    return { ...plan, kind: "mouse", target: req };
+  if (/\bscroll\b/i.test(req))
+    return { ...plan, kind: "mouse", target: req };
+  if (/\b(search|dhundo|dhund)\b/i.test(req))
+    return { ...plan, kind: "search-web", target: cleanQuery(req) };
+  return null;
 }
 
 function cleanTarget(plan) {
@@ -467,6 +558,8 @@ function kelikBrowserAdapter(deps, openExternal) {
         return page.typeInSearch(text).catch(() => null);
       return null;
     },
+    scroll: async (dir) => typeof page.scroll === "function"
+      ? page.scroll(dir).catch(() => null) : null,
     narrate: deps.narrate || deps.onNarration,
     askApproval: deps.askApproval || deps.confirmDraft,
   };
@@ -551,6 +644,8 @@ async function executePlanInner(plan, deps = {}) {
         : "Opening Kelik Browser.");
     }
     case "open-website": {
+      const combinedPlan = combinedActionPlan(plan);
+      if (combinedPlan) return executePlanInner(combinedPlan, deps);
       // Direct navigation ONLY to the named website's home
       // page; deeper pages are reached by clicking.
       const url = stepBrowser.namedSiteUrl(target);
@@ -629,7 +724,11 @@ async function executePlanInner(plan, deps = {}) {
         }
       }
       if (/\bbrowser\b/.test(name)) { const o = await openUrl(openExternal, "https://www.google.com/"); return o.ok ? done("Opening Kelik Browser.") : fail(`I could not open Kelik Browser (${o.error}).`); }
-      if (name === "youtube") { const o = await openUrl(openExternal, "https://www.youtube.com/"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`); }
+      if (name === "youtube") {
+        const combinedPlan = combinedActionPlan(plan);
+        if (combinedPlan) return executePlanInner(combinedPlan, deps);
+        const o = await openUrl(openExternal, "https://www.youtube.com/"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`);
+      }
       if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com/"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
       // Scope lock: only Chrome itself launches from open-app.
       // Every other installed app was already refused above;
@@ -910,6 +1009,7 @@ async function executePlanInner(plan, deps = {}) {
       // cursor glide to Subscribe, click, verify subscribed.
       if (/\bsubscribe\b/.test(want) && deps.browserPage
         && typeof deps.browserPage.snapshot === "function") {
+        await openSiteFirst(plan, openExternal);
         if (typeof deps.browserPage.ensureOpen === "function") {
           const state = await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -942,6 +1042,7 @@ async function executePlanInner(plan, deps = {}) {
       const generic = /\bclick\s+(?:on\s+)?(?:any|first|a|the)\s+(video|thumbnail|link|button)\b/.exec(want)
         || /^\s*(any|first)\s+(video|thumbnail|link|button)\s*$/.exec(String(target || "").toLowerCase());
       if (generic && deps.browserPage) {
+        await openSiteFirst(plan, openExternal);
         if (typeof deps.browserPage.ensureOpen === "function") {
           const state = await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -981,6 +1082,8 @@ async function executePlanInner(plan, deps = {}) {
       // part of the label); "click in kelik browser" has no
       // target at all (location only) -> ask, click nothing.
       const cleanLabel = (raw) => String(raw || "").toLowerCase()
+        .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(and|aur|phir|then)\s+/, "")
+        .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
         .replace(/[\\/|]+$/g, " ").replace(/\s+/g, " ").trim()
         .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
         .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
@@ -1001,6 +1104,7 @@ async function executePlanInner(plan, deps = {}) {
       if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
         const label = namedLabel;
         if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
+          await openSiteFirst(plan, openExternal);
           // Never dead-end: open the side browser if closed; reopen
           // the last site if known; otherwise ask which website.
           let state = null;
@@ -1051,6 +1155,7 @@ async function executePlanInner(plan, deps = {}) {
       // Scroll inside Kelik Browser (current page, no reopen).
       const scrollDir = /\bscroll\s+(down|up)\b/.exec(want);
       if (scrollDir && deps.browserPage && typeof deps.browserPage.scroll === "function") {
+        await openSiteFirst(plan, openExternal);
         if (typeof deps.browserPage.ensureOpen === "function")
           await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -1323,4 +1428,4 @@ async function executePlan(plan, deps = {}) {
 }
 
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter };

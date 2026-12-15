@@ -42,7 +42,7 @@ describe("no repeated replies — desktop", () => {
     // Own speaker voice must not barge-in over Kelik itself:
     // energy alone never stops TTS, the transcript decides.
     expect(page).not.toContain("kelikSpeaking?Math.max(0.06,noiseFloor*6)");
-    expect(page).toContain("if(duringSpeech&&isOwnEcho(d.text))");
+    expect(page).toContain("if(isOwnEcho(d.text))");
   });
 
   it("same turn cannot be sent twice while in flight", () => {

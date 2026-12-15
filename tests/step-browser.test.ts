@@ -137,19 +137,22 @@ describe("song flow: cursor step by step, verified playing", () => {
     const r = await step.playSongStepByStep(adapter, "pasoori");
     expect(r.ok).toBe(true);
     expect(fake.opened).toEqual(["https://www.youtube.com/"]);
-    expect(actions(r.steps)).toEqual([
+    // Decision loop: screen read (decision) before every act.
+    const acts = actions(r.steps).filter((a: string) => !a.startsWith("decision"));
+    expect(acts).toEqual([
       "open:https://www.youtube.com/", "snapshot:", "cursor+click:search box",
-      "type:search box", "snapshot:", "cursor+click:Search button", "snapshot:",
+      "snapshot:", "type:search box", "snapshot:", "cursor+click:Search button", "snapshot:",
       "cursor+click:Pasoori - Ali Sethi x Shae Gill (Official Audio)",
       "snapshot:", "verify:video playing",
     ]);
+    expect(r.decisions.length).toBeGreaterThanOrEqual(4);
     // Cursor moved on every click/type step; typing char-by-char.
     for (const s of r.steps.filter((x: any) => x.action.startsWith("cursor") || x.action === "type"))
       expect(s.cursorMoved, JSON.stringify(s)).toBe(true);
     expect(r.steps.find((s: any) => s.action === "type")).toMatchObject(
       { text: "pasoori song", charByChar: true, verified: true });
     expect(narrated[0]).toBe("Opening YouTube.");
-    expect(narrated).toContain("Moving to the search bar.");
+    expect(narrated.join(" ")).toContain("search bar");
     expect(r.verification.verified).toBe(true);
   });
 

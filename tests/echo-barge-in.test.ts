@@ -70,16 +70,17 @@ describe("echo suppression — Kelik must not stop on its own voice", () => {
     expect(page).not.toContain("kelikSpeaking?Math.max(0.06,noiseFloor*6)");
     expect(page).toContain("Energy alone NEVER stops Kelik");
     expect(page).toContain("pendingDuringSpeech=utteranceDuringSpeech");
-    expect(page).toContain("if(duringSpeech&&isOwnEcho(d.text))");
-    // Real interruption still barges in after transcript proof,
-    // and clearly-louder sustained speech barges in at once.
+    expect(page).toContain("if(isOwnEcho(d.text))"); // echo checked even if capture started after TTS tail
+    // Real interruption still barges in after transcript proof.
+    // Zain: "apni voice na sunny" — no loudness barge-in at
+    // all; Kelik's own speaker voice crosses any energy bar.
     expect(page).toContain("if(duringSpeech&&kelikSpeaking)");
-    expect(page).toContain("loudMs>=300");
-    expect(page).toContain("Math.max(0.16,noiseFloor*12)");
+    expect(page).not.toContain("loudMs>=300");
+    expect(page).toContain("No energy barge-in");
   });
 
   it("echo guard after TTS ends + noise floor frozen while speaking", () => {
-    expect(page).toContain("echoGuardUntil=Date.now()+900");
+    expect(page).toContain("echoGuardUntil=Date.now()+1500");
     expect(page).toContain("if(!inEchoWindow)noiseFloor=noiseFloor*0.95+rms*0.05");
     // Mic constraints stay on.
     expect(page).toContain("echoCancellation:true,noiseSuppression:true,autoGainControl:true");

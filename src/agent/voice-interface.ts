@@ -278,6 +278,14 @@ const PC_RULES: [RegExp, VoiceIntentKind, PcScope][] = [
  */
 export function cleanSearchQuery(text: string): string {
   let q = String(text ?? "").trim().replace(/[.!?]+$/, "");
+  // Combined open+play/search (real app test 2026-12-15):
+  // "Open YouTube and play Odnogo song" / "YouTube kholo aur
+  // Odnogo song chalao" — the open clause is instruction, never
+  // part of the song query (target was "YouTube kholo aur Odnogo").
+  q = q
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
   // Destination first, wherever it sits.
   q = q
     .replace(/\b(in|on|inside)\s+(your|the|kelik)\s+browser\b/gi, " ")
@@ -301,6 +309,81 @@ export function cleanSearchQuery(text: string): string {
     .replace(/\s+(song|music|gaana)\s*$/i, "")
     .replace(/\s+/g, " ").trim();
   return q;
+}
+
+/**
+ * Combined open+play/search command (real Kelik app test,
+ * 2026-12-15): "Open YouTube and play Odnogo song" routed to
+ * open-website only and Kelik falsely said the page was open,
+ * want anything else — the song never played. An open clause
+ * plus a play/search clause is ONE step-by-step play flow
+ * (open home direct, then cursor search/click/play). Pure
+ * "open YouTube" / "YouTube kholo" stays open-website.
+ * Returns the song query, or null when not combined.
+ */
+export function parseCombinedPlayQuery(text: string): string | null {
+  const t = String(text ?? "").trim();
+  if (!/\b(youtube|you tube|spotify|facebook|instagram|tiktok|google|gmail)\b/i.test(t)) return null;
+  // How-to / discussion about playing is a question, not a command.
+  if (/\b(kaise|kese|how (do|to|can)|kyun|why|kya hota)\b/i.test(t)) return null;
+  const playVerb = /\b(play|put on|listen to|watch|chalao|chala do|lagao|laga do|sunao|suna do)\b/i.test(t);
+  const searchSong = /\b(search|searh|dhundo|dhund)\b/i.test(t)
+    && /\b(song|music|gaana|gana)\b/i.test(t);
+  if (!playVerb && !searchSong) return null;
+  // Needs the open clause too — plain "play pasoori on youtube"
+  // already routes via PC_RULES; combined is open + action.
+  const openClause = /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t);
+  if (!openClause) return null;
+  const q = cleanSearchQuery(t)
+    .replace(/^(youtube|you tube|spotify)\s+/i, "").trim();
+  return q || "Pakistani song";
+}
+
+/**
+ * Combined site+action, general: "Open YouTube and subscribe",
+ * "YouTube kholo aur sign in click karo", "Open YouTube and
+ * type dhoom in search", "search mein dhoom likho" with an open
+ * clause. Returns the action plan piece; executor opens the
+ * named site first (direct), then visible cursor steps.
+ * Gmail/register/form/search/play have their own step flows
+ * and are handled by their detectors, not here.
+ */
+export function parseCombinedSiteAction(
+  text: string,
+): { kind: VoiceIntentKind; target: string } | null {
+  const t = String(text ?? "").trim();
+  const openClause =
+    /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b[^.]*\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\b/i.test(t)
+    || /\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(t);
+  if (!openClause) return null;
+  if (/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(t)) return null;
+  // Type into the site search box, step by step.
+  const typeSearch =
+    /\btype\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search(?:\s+(?:box|bar))?\s*$/i.exec(t)
+    || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)\s*$/i.exec(t);
+  if (typeSearch) {
+    const q = cleanSearchQuery((typeSearch[1] as string).trim())
+      || (typeSearch[1] as string).trim();
+    return { kind: "search-web", target: q };
+  }
+  // Subscribe on the opened site.
+  if (/\bsubscribe\b/i.test(t))
+    return { kind: "mouse", target: "click subscribe" };
+  // Click a named control: EN verb-first, Roman Urdu verb-last.
+  const clickEn = /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/i.exec(t);
+  const clickUr = /\b(?:aur|and)\s+(.+?)\s+(?:par\s+)?click\s+(?:karo|kar do)\s*$/i.exec(t);
+  const label = (clickUr?.[1] ?? clickEn?.[1] ?? "")
+    .replace(/\s+(button|link)$/i, "").trim().toLowerCase();
+  if (label && !/^(button|link|karo)$/.test(label))
+    return { kind: "mouse", target: `click ${label}` };
+  // Scroll the opened site.
+  const scroll = /\bscroll\s+(down|up)\b/i.exec(t)
+    || /\b(neeche|upar)\s+scroll\s+(?:karo|kar do)\b/i.exec(t);
+  if (scroll) {
+    const dir = /down|neeche/i.test(scroll[1] as string) ? "down" : "up";
+    return { kind: "mouse", target: `scroll ${dir}` };
+  }
+  return null;
 }
 
 /**
@@ -435,6 +518,8 @@ export function planFromMini(
   };
   switch (intent) {
     case "open_app": {
+      const combined = parseCombinedPlayQuery(request);
+      if (combined) return mk("play-song", "browser.use", combined);
       // Zain: a Chrome mention is the destination, not the
       // action. Mini guessing open_app(chrome) for "play a song
       // in my chrome" / "why is chrome slow" must never just
@@ -473,6 +558,9 @@ export function planFromMini(
     }
     case "open_browser": return mk("open-browser", "browser.use", slots.url ?? "https://www.google.com");
     case "open_website": {
+      // Combined open+play must never shrink to open-only.
+      const combined = parseCombinedPlayQuery(request);
+      if (combined) return mk("play-song", "browser.use", combined);
       const dest = slots.url ?? slots.app;
       // Never guess a site (create-facebook opened YouTube):
       // no destination slot -> no plan, caller clarifies.
@@ -739,9 +827,49 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
           : "Filling the form for you — the password stays yours to type; I never type passwords."),
       reason: "Fill the visible form fields Kelik has details for; password/OTP/card always the user's step." };
   }
-  const webService = /^(open|kholo|launch|go to)\s+(tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web)\b/i.exec(text);
-  if (webService && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
-    const urls: Record<string,string> = { tiktok:"https://www.tiktok.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", "whatsapp web":"https://web.whatsapp.com", gmail:"https://mail.google.com", "geo news":"https://www.geo.tv", twitter:"https://x.com", x:"https://x.com", linkedin:"https://www.linkedin.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com" };
+  // Combined open+play/search BEFORE the open-website shortcut:
+  // "Open YouTube and play Odnogo song" must run the whole
+  // step-by-step play flow, never open-only + false done.
+  const combinedPlay = parseCombinedPlayQuery(request);
+  if (combinedPlay) {
+    return { kind: "play-song", request, target: combinedPlay,
+      scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+      summary: isRomanUrdu(request)
+        ? "YouTube khol raha hun, phir search bar mein likh kar best wala click karunga."
+        : "Opening YouTube, then I'll type in its search bar and click the best match.",
+      reason: "Combined open+play command: full step-by-step play flow, not open-only." };
+  }
+  // How-to about an action is a question, never the action:
+  // "youtube par pasoori chalana kaise hai" must not play.
+  if (/\b(kaise|kese|how (do|to|can))\b/i.test(text)
+    && /\b(chalana|chalao|play|search|register|account|subscribe|form)\b/i.test(text)
+    && !/\b(kholo|open)\b[^.]*\b(aur|and)\b/i.test(text)) {
+    return { kind: "question", request, target: request,
+      summary: isRomanUrdu(request) ? "Theek hai, is ka jawab dhund kar deta hun." : "Let me look that up for you." };
+  }
+  // Combined site+action, general (Zain: step-by-step har kaam
+  // ke liye, sirf YouTube nahi): open clause + subscribe/click/
+  // type-in-search splits into visible steps on that site.
+  // Direct navigation only opens the named site; the executor
+  // opens it first, then cursor-clicks/types and verifies.
+  const combinedSite = parseCombinedSiteAction(request);
+  if (combinedSite) {
+    return { kind: combinedSite.kind, request, target: combinedSite.target,
+      scope: combinedSite.kind === "mouse" ? "pc.mouse" : "browser.use",
+      risk: SCOPE_RISK[combinedSite.kind === "mouse" ? "pc.mouse" : "browser.use"],
+      summary: isRomanUrdu(request)
+        ? "Site khol raha hun, phir step by step mouse se karunga."
+        : "Opening the site, then I'll do it step by step with the mouse.",
+      reason: "Combined site+action: visible steps, never open-only partial done." };
+  }
+  const webService = /^(open|kholo|launch|go to)\s+(tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
+  // A second action after the service ("open youtube and
+  // subscribe") is not done by opening alone — let the rules
+  // below run that action instead of claiming open = done.
+  const webRemainder = webService ? text.slice(webService[0].length) : "";
+  const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
+  if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
+    const urls: Record<string,string> = { tiktok:"https://www.tiktok.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", "whatsapp web":"https://web.whatsapp.com", gmail:"https://mail.google.com", "geo news":"https://www.geo.tv", twitter:"https://x.com", x:"https://x.com", linkedin:"https://www.linkedin.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", google:"https://www.google.com" };
     return { kind: "open-website", request, target: urls[(webService[2] as string).toLowerCase()], scope: "browser.use", risk: SCOPE_RISK["browser.use"], summary: `I will open ${webService[2]} in Kelik Browser for you.`, reason: "Web service opens in Kelik Browser unless you say PC/installed app." };
   }
 
@@ -784,9 +912,9 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   const searchService = /^(?:search|searh|serach|google)\s+(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
     || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
     // "mere chrome mein youtube kholo" = open YouTube there.
-    || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
+    || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
   if (searchService) {
-    const urls: Record<string,string> = { youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", spotify:"https://open.spotify.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com", whatsapp:"https://web.whatsapp.com" };
+    const urls: Record<string,string> = { youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", spotify:"https://open.spotify.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com", whatsapp:"https://web.whatsapp.com", google:"https://www.google.com" };
     const svc = (searchService[1] as string).toLowerCase();
     return { kind: "open-website", request, target: urls[svc], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
       summary: `Opening ${searchService[1]} for you.`, reason: "Named service opens directly." };
@@ -799,6 +927,7 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
     || /\b(sign ?up|register)\s+(for|on|to)\b/i.test(text)
     || /\baccount\s+(banao|bana do|create)\b/i.test(text)
     || /\b(facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b[^.]*\b(registration|register|sign ?up)\b/i.test(text)
+    || (/\b(register|sign ?up)\b/i.test(text) && /\b(facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b/i.test(text))
     || /\b(registration|register|sign ?up)\b[^.]*\b(facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b/i.test(text);
   if (signup) {
     const services: [RegExp, string, string][] = [
@@ -1192,22 +1321,14 @@ export function voiceInterfaceHtml(version = ""): string {
   #attachBtn{flex:0 0 52px;width:52px;height:52px;padding:0;border-radius:50%;border:1px solid #2b3d5f;background:#16213a;color:#7ee2b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
   #attachBtn svg{width:24px;height:24px;display:block}
   #attachBtn:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px}
-  #cameraBtn{flex:0 0 52px;width:52px;height:52px;padding:0;border-radius:50%;border:1px solid #2b3d5f;background:#16213a;color:#7ee2b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
-  #cameraBtn svg{width:24px;height:24px;display:block}
-  #cameraBtn:focus-visible{outline:3px solid #7ee2b8;outline-offset:3px}
-  #cameraBtn.on{background:#d92d20;color:#fff;border-color:#d92d20}
-  #cameraPanel{display:none;position:fixed;top:14px;right:14px;width:min(380px,92vw);max-height:calc(100vh - 120px);overflow-y:auto;z-index:60;background:#111c31;border:1px solid #2b3d5f;border-radius:16px;padding:12px;text-align:left;box-shadow:0 18px 50px rgba(0,0,0,.55)}
-  #cameraPanel .live{color:#ff6b5e;font-weight:700;font-size:14px;margin:0 0 8px}
-  #cameraVideo{width:100%;max-height:230px;object-fit:cover;border-radius:12px;background:#000;display:block;transform:scaleX(-1)}
-  #cameraPanel .privacy{color:#9fb0c3;font-size:13px;margin:8px 0 10px;line-height:1.45}
   form{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(11,18,32,.97);border-top:1px solid #2b3d5f} form input{min-width:0}
   input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
   form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
   /* Mobile message bar: compact 44px icon buttons, input keeps room */
   #typeForm{gap:6px;padding:10px}
   #typeForm button{flex:0 0 auto;min-height:44px;padding:10px 12px}
-  #mic,#attachBtn,#cameraBtn{width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center}
-  #mic svg,#attachBtn svg,#cameraBtn svg{width:22px;height:22px;flex:0 0 auto}
+  #mic,#attachBtn{width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center}
+  #mic svg,#attachBtn svg{width:22px;height:22px;flex:0 0 auto}
   #micLabel{display:none}
   #typeBox{flex:1 1 auto;min-width:72px}
   @media(max-width:480px){#typeForm{gap:5px;padding:8px}#typeForm button[type=submit]{padding:10px 12px}}
@@ -1324,19 +1445,8 @@ export function voiceInterfaceHtml(version = ""): string {
     <button class="act deny" id="secureClose" type="button">Clear and close</button>
   </div>
 </section>
-<section id="cameraPanel" aria-live="polite">
-  <p class="live">● Camera on — Kelik can see you</p>
-  <video id="cameraVideo" autoplay playsinline muted aria-label="Camera preview"></video>
-  <p class="privacy">The camera only turns on when you turn it on. Kelik never records or saves video. "Look" sends one snapshot. In Live talk, Kelik listens continuously and sends a snapshot only when you ask about what it can see — video is never saved. Pressing "Stop live talk" or "Turn camera off" stops the camera and microphone straight away.</p>
-  <p id="liveStatus" style="color:#7ee2b8;font-size:14px;margin:0 0 10px"></p>
-  <div class="row">
-    <button class="act" id="liveTalkBtn" type="button">Live talk</button>
-    <button class="act" id="cameraLook" type="button">Look — what do you see?</button>
-    <button class="act deny" id="cameraStop" type="button">Turn camera off</button>
-  </div>
-</section>
 <div id="attachPreview" aria-live="polite"><div class="chip"><img id="attachThumb" alt="Attached image preview"><span class="fname" id="attachName"></span><button id="attachRemove" type="button" aria-label="Remove attachment" title="Remove attachment">×</button></div></div>
-<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="cameraBtn" type="button" aria-label="Turn camera on" aria-pressed="false" title="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.pdf" style="display:none"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
+<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.pdf" style="display:none"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
 <div id="log"></div>
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
@@ -1408,7 +1518,7 @@ function stripOwnEcho(text){
   return text;
 }
 function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x;var m=document.getElementById("mascot");if(m){var k=String(x).toLowerCase();m.setAttribute("data-state",k.indexOf("listen")>=0?"listening":k.indexOf("think")>=0||k.indexOf("work")>=0?"thinking":k.indexOf("speak")>=0?"speaking":"idle")}}
-function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+900;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
+function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
 function speakNative(text){
   return fetchTimeout("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text})},20000)
     .then(function(r){return r.json()}).then(function(d){return !!(d&&d.ok)}).catch(function(){return false});
@@ -1423,7 +1533,7 @@ function speak(text){
   lastSpokenKey=key;lastSpokenText=String(text);lastSpokenAt=now;
   var gen=speakGen;
   speakChain=speakChain.then(function(){return gen===speakGen?speakOnce(text):undefined})
-    .then(function(){lastSpokenAt=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+900},function(){lastSpokenAt=Date.now();echoGuardUntil=Date.now()+900});
+    .then(function(){lastSpokenAt=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500},function(){lastSpokenAt=Date.now();echoGuardUntil=Date.now()+1500});
   return speakChain;
 }
 function speakOnce(text){
@@ -1437,7 +1547,7 @@ function speakOnce(text){
     var chain=Promise.resolve(true);
     parts.forEach(function(part){chain=chain.then(function(ok){return kelikSpeaking?speakNative(part.trim()).then(function(o){return ok&&o}):ok})});
     return chain.then(function(ok){
-      kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+900;setState(continuous?"Listening":"Ready");
+      kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;setState(continuous?"Listening":"Ready");
       if(!ok)statusEl.textContent=text+" (I could not speak out loud — press Test voice, or check Windows sound)";
     });
   }
@@ -1450,7 +1560,7 @@ function speakOnce(text){
   kelikSpeaking=true;setState("Speaking");
   return new Promise(function(resolve){
     var done=false,started=false,fellBack=false;
-    function fin(){if(!done){done=true;kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+900;setState(continuous?"Listening":"Ready");resolve()}}
+    function fin(){if(!done){done=true;kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;setState(continuous?"Listening":"Ready");resolve()}}
     function fallback(){if(started||fellBack){fin();return}fellBack=true;try{speechSynthesis.cancel()}catch(e){}speakNative(text).then(resolve)}
     try{
       // Sentence by sentence with a breath between, slightly slower
@@ -1658,12 +1768,7 @@ function sendImage(att,question,speakReply,displayText,hideImage){
 // a preview shows, and Kelik sends one snapshot only when the
 // user presses Look or asks what it can see. No video is recorded.
 var cameraStream=null,liveTalk=false,liveTimer=null,liveFrame=null;
-function setCameraUi(on){
-  var btn=document.getElementById("cameraBtn");
-  btn.classList.toggle("on",on);btn.setAttribute("aria-pressed",on?"true":"false");
-  btn.setAttribute("aria-label",on?"Turn camera off":"Turn camera on");
-  document.getElementById("cameraPanel").style.display=on?"block":"none";
-}
+function setCameraUi(on){ /* video call removed: no camera UI */ }
 function stopCamera(quiet){
   stopLiveTalk(true);
   if(cameraStream){cameraStream.getTracks().forEach(function(t){t.stop()});cameraStream=null}
@@ -1672,7 +1777,7 @@ function stopCamera(quiet){
   if(!quiet)statusEl.textContent="Camera is off. Kelik can no longer see anything.";
   step("Camera off.");
 }
-function startCamera(){
+function startCamera(){ return Promise.resolve(false); /* video call removed for now */
   if(cameraStream)return Promise.resolve(true);
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
     statusEl.textContent="The camera cannot run on this page. Press the camera button in the Kelik desktop app.";
@@ -1725,13 +1830,8 @@ function cameraSnapshot(question,speakReply,displayText,silent){
 // refreshed in memory every 4 seconds (never sent or saved);
 // when the user speaks, that moment's snapshot goes with
 // their words and Kelik replies naturally and briefly.
-function setLiveUi(){
-  var b=document.getElementById("liveTalkBtn");
-  if(b)b.textContent=liveTalk?"Stop live talk":"Live talk";
-  var st=document.getElementById("liveStatus");
-  if(st)st.textContent=liveTalk?"● Live talk is on — speak, I am listening and watching.":"";
-}
-function startLiveTalk(){
+function setLiveUi(){ /* video call removed */ }
+function startLiveTalk(){ return Promise.resolve(false); /* video call removed */
   return startCamera().then(function(ok){
     if(!ok)return false;
     liveTalk=true;setLiveUi();
@@ -1775,36 +1875,20 @@ function liveUtterance(text){
   return cameraSnapshot(prompt,true,text,true);
 }
 function handleCameraCommand(text,speakReply){
+  // Video call removed for now (Zain: "video call hata do abhi
+  // k liye just call") — voice call only. Image attach reading
+  // stays. Camera/live-talk asks get a clean honest reply.
   var t=String(text||"").toLowerCase();
-  if(/\b(live baat band|live band|band karo live|stop live|end live|live talk band)\b/.test(t)){
-    stopLiveTalk();stopCamera();var ur=/\b(band|karo|baat)\b/.test(t);bubble("agent",ur?"Live baat band kar di hai. Camera aur mic dono band hain.":"Live talk is off. The camera and microphone are both off.");
-    if(speakReply)speak(ur?"Live baat band kar di hai.":"Live talk is off.");return true;
-  }
-  if(/\b(live baat|live talk|live karo|baat karo camera|talk live)\b/.test(t)){startLiveTalk();return true}
-  if(/\b(camera band|band karo camera|stop camera|turn off (the )?camera|camera off|close (the )?camera)\b/.test(t)){
-    if(cameraStream||liveTalk){stopLiveTalk(true);stopCamera();var ur2=/\b(band|karo)\b/.test(t);bubble("agent",ur2?"Camera band kar diya hai.":"The camera is off.");if(speakReply)speak(ur2?"Camera band kar diya hai.":"The camera is off.")}
-    else statusEl.textContent="The camera is already off.";
-    return true;
-  }
-  var look=isVisualQuestion(text);
-  if(look){
-    if(cameraStream)cameraSnapshot(text,speakReply);
-    else startCamera().then(function(ok){if(ok)setTimeout(function(){cameraSnapshot(text,speakReply)},600)});
-    return true;
-  }
-  if(/\b(camera kholo|camera on|camera lagao|camera chalao|open (the )?camera|turn on (the )?camera|start (the )?camera)\b/.test(t)){
-    startCamera().then(function(ok){if(ok&&speakReply)speak(/\b(kholo|lagao|chalao)\b/.test(t)?"Camera on hai. Bolo, kya dikh raha hai?":"The camera is on. What would you like me to look at?")});
+  if(/\\b(live baat|live talk|camera kholo|camera on|camera lagao|camera chalao|open (the )?camera|turn on (the )?camera|start (the )?camera|video call|what do you see|can you see me|kya dikh raha)\\b/.test(t)){
+    var ur=/\\b(kholo|lagao|chalao|baat|kya|dikha|dikha raha)\\b/.test(t);
+    var msg=ur?"Video call abhi band hai, sirf voice call hai. Tasveer attach kar do, main parh dunga."
+      :"Video call is off for now — voice call only. Attach an image and I'll read it.";
+    bubble("agent",msg);statusEl.textContent=msg;
+    if(speakReply)speak(msg);
     return true;
   }
   return false;
 }
-document.getElementById("cameraBtn").addEventListener("click",function(){cameraStream?stopCamera():startCamera()});
-document.getElementById("cameraStop").addEventListener("click",function(){stopLiveTalk(true);stopCamera()});
-document.getElementById("liveTalkBtn").addEventListener("click",function(){liveTalk?(stopLiveTalk(),stopCamera()):startLiveTalk()});
-document.getElementById("cameraLook").addEventListener("click",function(){
-  var box=document.getElementById("typeBox");var q=box.value.trim();box.value="";
-  cameraSnapshot(q,false);
-});
 window.addEventListener("beforeunload",function(){stopCamera(true)});
 document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");var text=box.value.trim();box.value="";
   if(pendingAttach&&pendingAttach.kind==="image"){var att=pendingAttach;clearAttach();sendImage(att,text);return}
@@ -1909,7 +1993,7 @@ function transcribeUtterance(chunks,sampleRate){
       transcribing=false;drainTranscribeQueue();
       if(d&&d.text){
         var duringSpeech=pendingDuringSpeech;pendingDuringSpeech=false;
-        if(duringSpeech&&isOwnEcho(d.text)){
+        if(isOwnEcho(d.text)){
           // Kelik heard its own speaker voice. Never stop the
           // call or the reply for that — just keep listening.
           step("Ignored Kelik's own voice echo — still listening.");
@@ -1990,14 +2074,9 @@ function startCapture(){
             .catch(function(){});
         }
         if(rms>utterancePeakRms)utterancePeakRms=rms;
-        if(kelikSpeaking&&rms>Math.max(0.16,noiseFloor*12))loudMs+=frameMs;else loudMs=0;
-        if(kelikSpeaking&&loudMs>=300){
-          // Clearly louder than speaker echo, sustained: real
-          // barge-in, stop now instead of waiting for transcript.
-          stopSpeakingNow();loudMs=0;
-          step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening");
-          statusEl.textContent="● Hearing you…";
-        }
+        // No energy barge-in: Kelik's own speaker voice crosses
+        // any loudness bar (Zain: "apni voice na sunny"). Only a
+        // transcript that is NOT Kelik's own words interrupts.
         if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
         if((silenceMs>360&&speechMs>300)||speechMs>12000){
           // Trim trailing silence chunks: Whisper gets only the

@@ -225,13 +225,17 @@ function makeRunner(adapter) {
     },
     /** Snapshot until the page settles on the expected host. */
     async settle(hint, hostPart, narration) {
-      let snap = null; let nulls = 0;
+      let snap = null; let nulls = 0; let same = 0; let lastFp = "";
       for (let i = 0; i < 16; i++) {
         snap = await adapter.snapshot(hint || "");
         if (!snap) { if (++nulls >= 3) break; }
+        const fp = snap ? String(snap.fingerprint || snap.domFingerprint || snap.title || "") : "";
+        if (fp && fp === lastFp && ++same >= 3) break;
+        if (fp !== lastFp) { lastFp = fp; same = 0; }
         const url = String((snap && snap.url) || "");
         if (snap && (!hostPart || url.includes(hostPart))
-          && ((snap.elements || []).length || snap.text || snap.title)) break;
+          && ((snap.elements || []).length > 3
+            || String(snap.text || "").length > 80)) break;
         await sleep(adapter.settleMs ?? 500);
       }
       await record({ action: "snapshot", narration: narration || "Looking at the page.",
@@ -266,6 +270,11 @@ function makeRunner(adapter) {
         verified: Boolean(r && (r.verified || r.valueMatches)) });
       return { ...(r || {}), typed, verified: Boolean(r && (r.verified || r.valueMatches)) };
     },
+    async decide(decision) {
+      await record({ ...decision, action: "decision", decisionAction: decision.action,
+        narration: decision.reason, cursorMoved: false,
+        verified: true });
+    },
     async verify(label, ok, narration) {
       await record({ action: "verify", target: label, narration,
         cursorMoved: false, verified: Boolean(ok) });
@@ -286,8 +295,19 @@ function loginStop(run, where) {
 
 /** Shared: on the current page, click the search box, type, search. */
 async function searchOnPage(run, adapter, snap, query, siteName) {
-  const box = findElement(snap, SEARCH_BOX, { textbox: true })
+  let box = findElement(snap, SEARCH_BOX, { textbox: true })
     || findElement(snap, [/search/], { textbox: true });
+  // Slow page (real app: YouTube/Google blank for seconds):
+  // keep looking for the search bar before giving up — a
+  // snapshot taken mid-load is not "no search bar".
+  for (let i = 0; !box && i < 20; i++) {
+    await sleep(adapter.settleMs ?? 700);
+    const again = await adapter.snapshot(query).catch(() => null);
+    if (!again) continue;
+    snap = again;
+    box = findElement(snap, SEARCH_BOX, { textbox: true })
+      || findElement(snap, [/search/], { textbox: true });
+  }
   if (!box) {
     // Click-finder fallback (page search box the snapshot
     // slice missed): still cursor glide + char-by-char type.
@@ -321,51 +341,249 @@ async function searchOnPage(run, adapter, snap, query, siteName) {
   return { ok: true, results };
 }
 
-/** Song: YouTube home -> search bar -> type -> search -> click best -> verify playing. */
+
+/** Screen summary the decision was made from (structure layer). */
+function screenSummary(snap) {
+  if (!snap) return { url: "", title: "", elements: 0, names: [] };
+  return {
+    url: String(snap.url || "").slice(0, 160),
+    title: String(snap.title || "").slice(0, 120),
+    elements: (snap.elements || []).length,
+    names: (snap.elements || []).slice(0, 8)
+      .map((e) => String(e.name ?? e.text ?? "").slice(0, 60)),
+    blockers: snap.blockers || {},
+  };
+}
+function screenChanged(a, b) {
+  if (!a || !b) return Boolean(b);
+  return String(a.url || "") !== String(b.url || "")
+    || String(a.fingerprint || "") !== String(b.fingerprint || "")
+    || String(a.title || "") !== String(b.title || "")
+    || String(a.text || "").slice(0, 400) !== String(b.text || "").slice(0, 400);
+}
+/**
+ * Decision loop (Zain: "screen parhy apny browser ki" — apna
+ * mind use kare ke ye hogaya, ab is ke baad kya karna chahiye).
+ * Not a fixed script: read own browser screen (structure
+ * snapshot role/name/state), decide next step from what is
+ * actually on screen, act with visible cursor, verify the
+ * screen changed, repeat until goal or honest fail. Every
+ * decision is recorded with the screen it was made from.
+ * decide(snap, ctx) -> {type:"click"|"type"|"scroll"|"wait"|
+ *   "done"|"fail", element, label, text, reason, message}
+ */
+async function runDecisionLoop(run, adapter, decide, opts = {}) {
+  const maxSteps = opts.maxSteps || 18;
+  const decisions = [];
+  const ctx = { waits: 0, scrolls: 0, typed: false, searched: false,
+    clickedResult: false, adWaits: 0, history: [] };
+  let snap = await run.settle(opts.hint || "", opts.host || "",
+    opts.narration || "Looking at the screen.");
+  const seen = new Map();
+  for (let i = 0; i < maxSteps; i++) {
+    const decision = decide(snap, ctx) || { type: "fail",
+      reason: "Screen parh kar agla step samajh nahi aaya.",
+      message: "I read the screen but couldn't decide the next step, so I stopped instead of guessing." };
+    const record = { step: i + 1, screen: screenSummary(snap),
+      action: decision.type, label: decision.label || "",
+      reason: decision.reason || "" };
+    decisions.push(record);
+    await run.decide(record);
+    if (decision.type === "done")
+      return { ok: true, snap, decisions, ctx, message: decision.message || "" };
+    if (decision.type === "fail")
+      return { ok: false, snap, decisions, ctx,
+        message: decision.message || "I stopped instead of guessing.",
+        askUser: Boolean(decision.askUser) };
+    const key = `${decision.type}:${decision.label || ""}:${decision.element?.id || ""}`;
+    const repeats = (seen.get(key) || 0) + 1;
+    seen.set(key, repeats);
+    if (repeats > 3 && decision.type !== "wait")
+      return { ok: false, snap, decisions, ctx,
+        message: `I tried "${decision.label}" and the screen didn't change, so I stopped instead of repeating it.` };
+    const before = snap;
+    let acted = true;
+    if (decision.type === "click") {
+      const r = await run.click(decision.element, decision.label,
+        decision.reason);
+      acted = r.clicked;
+      if (decision.ctx) Object.assign(ctx, decision.ctx);
+      if (!acted) return { ok: false, snap, decisions, ctx,
+        message: `I saw "${decision.label}" on screen but couldn't click it. Nothing else was clicked.` };
+    } else if (decision.type === "type") {
+      const r = await run.type(decision.element, decision.label,
+        decision.text, decision.reason, decision.opts || {});
+      acted = r.typed && r.verified;
+      if (decision.ctx) Object.assign(ctx, decision.ctx);
+      if (!acted) return { ok: false, snap, decisions, ctx,
+        message: `I typed in the ${decision.label} but couldn't confirm the text is in it, so I stopped.` };
+    } else if (decision.type === "typeLabel") {
+      const r = await run.type(null, decision.label, decision.text,
+        decision.reason, decision.opts || {});
+      acted = r.typed && r.verified;
+      if (decision.ctx) Object.assign(ctx, decision.ctx);
+      if (!acted) return { ok: false, snap, decisions, ctx,
+        message: `I couldn't type "${decision.text}" in the ${decision.label}, so I stopped.` };
+    } else if (decision.type === "scroll") {
+      ctx.scrolls++;
+      if (typeof adapter.scroll === "function")
+        await adapter.scroll(decision.direction || "down").catch(() => null);
+      else if (typeof adapter.clickLabel === "function") { /* no scroll route: wait instead */ }
+    } else if (decision.type === "wait") {
+      ctx.waits++;
+      if (decision.ad) ctx.adWaits++;
+      await sleep(adapter.settleMs ?? 700);
+    }
+    ctx.history.push(record);
+    snap = await run.snapshot(opts.hint || "", "Checking what changed.");
+    record.changed = screenChanged(before, snap);
+    if (!snap && i > 2)
+      return { ok: false, snap, decisions, ctx,
+        message: "The page stopped responding, so I stopped instead of guessing." };
+  }
+  return { ok: false, snap, decisions, ctx,
+    message: "I kept reading the screen and trying, but couldn't finish this step by step. The page is on screen — tell me what you see." };
+}
+/** Common unexpected-screen decisions: cookie/popup/captcha/login/ad. */
+function unexpectedScreenDecision(snap, ctx) {
+  if (!snap) return { type: "wait", reason: "Page abhi load ho raha hai, screen phir parhta hun." };
+  if (/^chrome-error:/.test(String(snap.url || ""))
+    || /\bERR_[A-Z_]+\b|no internet|site can.t be reached|page isn.t working/i.test(`${snap.title || ""} ${snap.text || ""}`))
+    return { type: "fail",
+      reason: "Screen par page load error hai, website khuli hi nahi — search bar ka jhooth nahi bolunga.",
+      message: "The page didn't load (browser load error on screen), so I couldn't search or play anything. Check the connection and ask me again." };
+  if (snap.blockers && snap.blockers.captcha)
+    return { type: "fail", askUser: true,
+      reason: "Screen par captcha hai, ye tumhara step hai.",
+      message: "This page is showing a captcha — please solve it yourself, then ask me again and I'll continue step by step." };
+  const cookie = snap.blockers && snap.blockers.cookie;
+  if (cookie && cookie.blocking) {
+    const reject = findElement(snap,
+      [/^reject( all)?$/, /^decline( all)?$/, /^only (necessary|essential)$/, /^dismiss$/],
+      { clickable: true });
+    if (reject) return { type: "click", element: reject, label: String(reject.name),
+      reason: "Cookie banner screen rok raha hai, reject click kar raha hun (accept kabhi chupke se nahi)." };
+    return { type: "fail", askUser: true,
+      reason: "Cookie banner hai lekin reject ka button nahi dikha.",
+      message: "A cookie banner is blocking the page and I couldn't find a Reject button, so I stopped instead of accepting tracking for you." };
+  }
+  // Ad handling: Sponsored/Ad label, Skip button/countdown.
+  const text = `${snap.title || ""} ${snap.text || ""}`;
+  const skip = findElement(snap,
+    [/^skip( ad| ads)?$/, /^skip ad/, /skip in \d+/], { clickable: true });
+  const adLabel = /\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|ad ends in)\b/i.test(text)
+    || (snap.elements || []).some((e) => /^(sponsored|ad)$/i.test(String(e.name ?? e.text ?? "").trim()));
+  if (skip && /skip/i.test(String(skip.name ?? skip.text)) && !/skip in/i.test(String(skip.name ?? skip.text)))
+    return { type: "click", element: skip, label: "Skip ad",
+      reason: "Screen par ad hai aur Skip button dikh raha hai, Skip click kar raha hun." };
+  if (adLabel) {
+    if (ctx.adWaits >= 25) return { type: "fail",
+      reason: "Ad khatam nahi ho raha, gaana confirm nahi kar sakta.",
+      message: "An ad is still playing and I couldn't skip it, so I can't confirm your song is playing yet. It is on screen." };
+    return { type: "wait", ad: true,
+      reason: skip ? "Ad chal raha hai, Skip countdown khatam honay ka wait kar raha hun."
+        : "Ad chal raha hai, skip nahi hai — khatam honay ka wait kar raha hun, gaana abhi confirm nahi karunga." };
+  }
+  const popup = findElement(snap,
+    [/^no thanks$/, /^not now$/, /^dismiss$/, /^close$/, /^got it$/],
+    { clickable: true });
+  if (popup && /\b(sign in|notifications|cookies|premium|try|get the app)\b/i.test(text))
+    return { type: "click", element: popup, label: String(popup.name),
+      reason: "Popup screen rok raha hai, band kar raha hun." };
+  return null;
+}
+
+/** Song via decision loop: read screen, decide, act, verify. */
 async function playSongStepByStep(adapter, song) {
   const run = makeRunner(adapter);
   const query = /\bsong\b/i.test(song) ? song : `${song} song`;
   const opened = await run.open("https://www.youtube.com/", "Opening YouTube.");
-  if (!opened.ok) return { ok: false, steps: run.steps, message: "I couldn't open YouTube. Nothing was played." };
-  const home = await run.settle(query, "youtube.com", "Looking at YouTube.");
-  if (!home) return { ok: false, steps: run.steps, message: "YouTube didn't load, so I couldn't search step by step. Nothing was played." };
-  const searched = await searchOnPage(run, adapter, home, query, "YouTube");
-  if (!searched.ok) return { ok: false, steps: run.steps, message: searched.error };
-  const results = searched.results;
-  const best = bestVideoElement(results, song);
-  if (!best) {
-    await run.verify("matching result", false, "No result title matched.");
-    return { ok: false, steps: run.steps,
-      message: `I searched YouTube for “${query}” step by step, but no result title matched “${song}”, so I didn't click a wrong video. The results are on screen — tell me which one.` };
-  }
-  const title = String(best.name ?? best.text).trim();
-  const clicked = await run.click(best, title, "Opening the best match.");
-  if (!clicked.clicked)
-    return { ok: false, steps: run.steps, message: `I found “${title}” but couldn't click it. Nothing was played.` };
-  let watch = await run.settle(title, "", "Checking it's playing.");
-  const playing = (s) => Boolean(s) && (
-    /youtube\.com\/watch/.test(String(s.url || ""))
-    || norm(s.title).includes(norm(song).split(" ").filter((w) => w.length > 2)[0] || ""))
-    && !findElement(s, [/^play( video)?$/], { clickable: true });
-  if (!playing(watch)) {
-    const playBtn = findElement(watch, [/^play( video)?$/], { clickable: true });
-    if (playBtn) {
-      await run.click(playBtn, "Play", "Pressing Play.");
-      watch = await run.settle(title, "", "Checking it's playing.");
+  if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
+    message: "I couldn't open YouTube. Nothing was played." };
+  let resultTitle = "";
+  const decide = (snap, ctx) => {
+    const unexpected = unexpectedScreenDecision(snap, ctx);
+    if (unexpected) return unexpected;
+    const url = String(snap.url || "");
+    const title = String(snap.title || "");
+    const songWord = norm(song).split(" ").filter((w) => w.length > 2 && w !== "song")[0] || "";
+    const onWatch = /youtube\.com\/watch/.test(url);
+    const titleMatches = songWord && norm(title).includes(songWord);
+    const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
+    const play = findElement(snap, [/^play( video)?$/], { clickable: true });
+    if (onWatch || ctx.clickedResult) {
+      if (titleMatches && pause)
+        return { type: "done", reason: `Screen par "${title}" chal raha hai, Pause button dikh raha hai — gaana confirm ho gaya.`,
+          message: `Playing ${resultTitle || title} on YouTube now.` };
+      if (titleMatches && play)
+        return { type: "click", element: play, label: "Play",
+          reason: "Gaana screen par hai lekin ruka hua hai, Play click kar raha hun." };
+      if (titleMatches)
+        return ctx.waits < 6
+          ? { type: "wait", reason: "Gaana khul gaya hai, playing confirm karne ke liye screen phir parhta hun." }
+          : { type: "fail", reason: "Gaana khula hai lekin playing confirm nahi hua.",
+              message: `I opened "${resultTitle || title}" step by step but couldn't confirm it's playing. It is on screen — press Play if it hasn't started.` };
+      if (ctx.clickedResult && ctx.waits < 4)
+        return { type: "wait", reason: "Result click ho gaya, screen par jo khula hai wo parh raha hun (ad bhi ho sakta hai)." };
+      if (ctx.clickedResult)
+        return { type: "fail", reason: `Screen par "${title}" hai, manga hua gaana nahi — done nahi kahunga.`,
+          message: `The screen shows "${title}", not "${song}", so I won't claim your song is playing. Tell me which result to open.` };
     }
-  }
-  const ok = await run.verify("video playing", playing(watch),
-    playing(watch) ? "It's playing." : "I couldn't confirm it's playing.");
-  return ok
-    ? { ok: true, steps: run.steps, title,
-        message: `Playing ${title} on YouTube now.`,
-        verification: { verified: true, evidence: `step-by-step: YouTube home, search bar click, typed “${query}”, Search click, title-matched result click, playing verified` } }
-    : { ok: false, steps: run.steps, title,
-        message: `I opened “${title}” step by step but couldn't confirm it's playing. It is on screen — press Play if it hasn't started.`,
-        verification: { verified: false, evidence: "watch page reached by click; playing state not confirmed" } };
+    const best = ctx.searched ? bestVideoElement(snap, song) : null;
+    if (best) {
+      resultTitle = String(best.name ?? best.text).trim();
+      return { type: "click", element: best, label: resultTitle,
+        ctx: { clickedResult: true },
+        reason: `Results screen par hain, "${resultTitle}" title se match karta hai, usi par click kar raha hun.` };
+    }
+    if (ctx.searched && !best) {
+      if (ctx.scrolls < 1 && typeof adapter.scroll === "function")
+        return { type: "scroll", direction: "down",
+          reason: "Results mein match nahi dikha, neeche scroll karke phir screen parhta hun." };
+      if (ctx.waits < 3)
+        return { type: "wait", reason: "Results load ho rahe hain, screen phir parhta hun." };
+      return { type: "fail", reason: "Results mein title match nahi mila, galat video click nahi karunga.",
+        message: `I searched YouTube for "${query}" step by step, but no result title matched "${song}", so I didn't click a wrong video. The results are on screen — tell me which one.` };
+    }
+    const box = findElement(snap, SEARCH_BOX, { textbox: true })
+      || findElement(snap, [/search/], { textbox: true });
+    if (box) {
+      const value = norm(box.value || "");
+      if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
+        const button = findElement(snap, SEARCH_BUTTON, { clickable: true });
+        if (button) return { type: "click", element: button, label: "Search button",
+          ctx: { searched: true },
+          reason: `Search bar mein "${query}" likha dikh raha hai, ab Search click kar raha hun.` };
+        return { type: "type", element: box, label: "search box", text: "",
+          opts: { submit: "enter", keepValue: true }, ctx: { searched: true },
+          reason: "Search button nahi dikha, Enter dabaa kar search kar raha hun." };
+      }
+      if (!ctx.boxClicked)
+        return { type: "click", element: box, label: "search box",
+          ctx: { boxClicked: true },
+          reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
+      return { type: "type", element: box, label: "search box", text: query,
+        ctx: { typed: true },
+        reason: `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+    }
+    if (ctx.waits < 12)
+      return { type: "wait", reason: "Search bar abhi screen par nahi dikha, page load honay ka wait karke phir parhta hun." };
+    return { type: "fail", reason: "Search bar screen par nahi mila.",
+      message: "I opened YouTube but couldn't find its search bar, so I didn't type or click anything else." };
+  };
+  const out = await runDecisionLoop(run, adapter, decide,
+    { hint: query, host: "youtube.com", narration: "Looking at YouTube.", maxSteps: 30 });
+  await run.verify("video playing", out.ok,
+    out.ok ? "It's playing." : "I couldn't confirm it's playing.");
+  return { ok: out.ok, steps: run.steps, decisions: out.decisions,
+    title: resultTitle || undefined, message: out.message,
+    verification: { verified: out.ok,
+      evidence: out.ok
+        ? `decision loop: screen read before every step, ad/skip handled, "${query}" searched by typing+click, title-matched result, playing verified on screen`
+        : "decision loop stopped honestly; playing not confirmed on screen" } };
 }
 
-/** Web/site search: named site home -> search bar -> type -> search -> verify results. */
+/** Web/site search via decision loop. */
 async function searchStepByStep(adapter, query, opts = {}) {
   const run = makeRunner(adapter);
   const siteName = opts.siteName || "Google";
@@ -373,22 +591,66 @@ async function searchStepByStep(adapter, query, opts = {}) {
   const host = (() => { try { return new URL(siteUrl).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   if (!opts.currentPage) {
     const opened = await run.open(siteUrl, `Opening ${siteName}.`);
-    if (!opened.ok) return { ok: false, steps: run.steps, message: `I couldn't open ${siteName}. Nothing was searched.` };
+    if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
+      message: `I couldn't open ${siteName}. Nothing was searched.` };
   }
-  const home = await run.settle(query, opts.currentPage ? "" : host, `Looking at ${siteName}.`);
-  if (!home) return { ok: false, steps: run.steps, message: `${siteName} didn't load, so I couldn't search step by step.` };
-  const searched = await searchOnPage(run, adapter, home, query, siteName);
-  if (!searched.ok) return { ok: false, steps: run.steps, message: searched.error };
-  const results = searched.results;
-  const words = norm(query).split(" ").filter((w) => w.length > 2);
-  const verified = Boolean(results) && words.some((w) =>
-    norm(`${results.title || ""} ${results.text || ""}`).includes(w));
-  await run.verify("results", verified, verified ? "Results are on screen." : "I couldn't confirm the results.");
-  return verified
-    ? { ok: true, steps: run.steps, message: `Searching for ${query} in ${opts.where || "Kelik Browser"} — results are on screen.`,
-        verification: { verified: true, evidence: `step-by-step search on ${siteName}: search bar click, typed query, Search click, results verified` } }
-    : { ok: false, steps: run.steps, message: `I searched ${siteName} for “${query}” step by step but couldn't confirm results loaded.`,
-        verification: { verified: false, evidence: "search submitted by click; results not confirmed" } };
+  const decide = (snap, ctx) => {
+    const unexpected = unexpectedScreenDecision(snap, ctx);
+    if (unexpected) return unexpected;
+    const words = norm(query).split(" ").filter((w) => w.length > 2);
+    if (ctx.searched) {
+      const verified = words.some((w) =>
+        norm(`${snap.title || ""} ${snap.text || ""}`).includes(w))
+        ;
+      if (verified) return { type: "done",
+        reason: `Results screen par dikh rahe hain ("${String(snap.title || "").slice(0, 80)}"), search confirm ho gaya.`,
+        message: `Searching for ${query} in ${opts.where || "Kelik Browser"} — results are on screen.` };
+      if (ctx.waits < 6) return { type: "wait",
+        reason: "Search ho gaya hai, results load honay ka wait karke screen phir parhta hun." };
+      return { type: "fail", reason: "Results screen par confirm nahi hue.",
+        message: `I searched ${siteName} for "${query}" step by step but couldn't confirm results loaded.` };
+    }
+    const box = findElement(snap, SEARCH_BOX, { textbox: true })
+      || findElement(snap, [/search/], { textbox: true });
+    if (box) {
+      const value = norm(box.value || "");
+      if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
+        const button = findElement(snap, SEARCH_BUTTON, { clickable: true });
+        if (button) return { type: "click", element: button, label: "Search button",
+          ctx: { searched: true },
+          reason: `Search bar mein "${query}" likha dikh raha hai, ab Search click kar raha hun.` };
+        return { type: "type", element: box, label: "search box", text: "",
+          opts: { submit: "enter", keepValue: true }, ctx: { searched: true },
+          reason: "Search button nahi dikha, Enter dabaa kar search kar raha hun." };
+      }
+      if (!ctx.boxClicked)
+        return { type: "click", element: box, label: "search box",
+          ctx: { boxClicked: true },
+          reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
+      return { type: "type", element: box, label: "search box", text: query,
+        ctx: { typed: true },
+        reason: `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+    }
+    if (ctx.waits >= 2 && typeof adapter.typeLabel === "function" && !ctx.typed)
+      return { type: "typeLabel", label: "search box", text: query,
+        opts: { submit: "enter" }, ctx: { typed: true, searched: true },
+        reason: "Screen snapshot mein search bar nahi aaya, page ke search finder se likh raha hun aur phir screen parh kar verify karunga." };
+    if (ctx.waits < 12)
+      return { type: "wait", reason: "Search bar abhi screen par nahi dikha, page load honay ka wait karke phir parhta hun." };
+    return { type: "fail", reason: "Search bar screen par nahi mila.",
+      message: `I opened ${siteName} but couldn't find its search bar, so I didn't type or click anything else.` };
+  };
+  const out = await runDecisionLoop(run, adapter, decide,
+    { hint: query, host: opts.currentPage ? "" : host,
+      narration: `Looking at ${siteName}.`, maxSteps: 24 });
+  await run.verify("results", out.ok,
+    out.ok ? "Results are on screen." : "I couldn't confirm the results.");
+  return { ok: out.ok, steps: run.steps, decisions: out.decisions,
+    message: out.message,
+    verification: { verified: out.ok,
+      evidence: out.ok
+        ? `decision loop search on ${siteName}: screen read before every step, typed query, Search click, results verified on screen`
+        : "decision loop stopped honestly; results not confirmed" } };
 }
 
 /**
@@ -580,5 +842,6 @@ module.exports = {
   songSteps, searchSteps, gmailSteps, subscribeSteps, registrationSteps,
   findElement, bestVideoElement, titleScore, looksLikeLogin,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep,
+  runDecisionLoop, unexpectedScreenDecision, screenSummary,
   subscribeStepByStep, registrationStepByStep,
 };

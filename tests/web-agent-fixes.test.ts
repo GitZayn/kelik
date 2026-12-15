@@ -147,10 +147,9 @@ describe("mobile browser open + camera switch", () => {
     expect(web).toContain("Open browser");
     expect(web).toContain("google.com/search?q=");
   });
-  webIt("camera can switch front/back", () => {
-    expect(web).toContain('id="cameraSwitch"');
-    expect(web).toContain("switchCamera");
-    expect(web).toContain('cameraFacing==="user"?"environment":"user"');
-    expect(web).toContain("facingMode:{ideal:cameraFacing}");
+  webIt("video call removed: no camera switch/panel, voice call only", () => {
+    expect(web).not.toContain('id="cameraSwitch"');
+    expect(web).not.toContain('id="cameraPanel"');
+    expect(web).toContain("Video call is off for now");
   });
 });

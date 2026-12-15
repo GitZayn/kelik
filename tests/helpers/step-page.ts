@@ -18,7 +18,7 @@ const el = (id: string, name: string, role = "button", extra: any = {}) => ({
   role, name, text: name, state: {}, inViewport: true, ...extra,
 });
 
-export function makeFakeStepPage(opts: { gmailLogin?: boolean } = {}): FakeStepPage {
+export function makeFakeStepPage(opts: { gmailLogin?: boolean; adFirst?: boolean; cookieFirst?: boolean } = {}): FakeStepPage {
   const opened: string[] = [];
   const commands: FakeStepPage["commands"] = [];
   let stage = "blank";
@@ -26,13 +26,20 @@ export function makeFakeStepPage(opts: { gmailLogin?: boolean } = {}): FakeStepP
   const draft: Record<string, string> = {};
   let sent = false;
   let subscribed = false;
+  let cookieDone = false;
+  let watchTitle = "Pasoori - Official Audio";
 
   const pageFor = () => {
     switch (stage) {
       case "youtube-home":
+        if (opts.cookieFirst && !cookieDone)
+          return { url: "https://www.youtube.com/", title: "YouTube",
+            text: "We value your privacy cookies Reject all Accept all",
+            fingerprint: "cookie", blockers: { cookie: { blocking: true } },
+            elements: [el("e1", "Reject all"), el("e2", "Accept all")] };
         return { url: "https://www.youtube.com/", title: "YouTube", text: "YouTube Search",
           fingerprint: stage, blockers: {},
-          elements: [el("e1", "Search", "searchbox"), el("e2", "Search")] };
+          elements: [el("e1", "Search", "searchbox", { value: typedQuery }), el("e2", "Search")] };
       case "youtube-results":
         return { url: "https://www.youtube.com/results", title: `${typedQuery} - YouTube`,
           text: `Results for ${typedQuery}`, fingerprint: stage, blockers: {},
@@ -40,18 +47,24 @@ export function makeFakeStepPage(opts: { gmailLogin?: boolean } = {}): FakeStepP
             el("e0", "Search", "searchbox"), el("e9", "Search"),
             el("e1", "Phonics Song for Kids - ABC", "link"),
             el("e2", "Pasoori - Ali Sethi x Shae Gill (Official Audio)", "link"),
+            el("e5", "Татьяна Куртукова - Одного Odnogo (Official Audio)", "link"),
             el("e3", "Best Hotel Near Me - Official Video", "link"),
             el("e4", "Pakistani Song - Official Audio", "link"),
           ] };
+      case "youtube-ad":
+        return { url: "https://www.youtube.com/watch", title: "Sponsored Ad - YouTube",
+          text: "Sponsored Ad Skip ad", fingerprint: stage, blockers: { videoCount: 1 },
+          elements: [el("e1", "Skip ad"), el("e2", "Pause")] };
       case "youtube-watch":
-        return { url: "https://www.youtube.com/watch", title: "Pasoori - Official Audio - YouTube",
-          text: "Pasoori Pause Subscribe", fingerprint: stage, blockers: { videoCount: 1 },
-          elements: [el("e0", "Search", "searchbox"), el("e9", "Search"),
+        return { url: "https://www.youtube.com/watch",
+          title: `${watchTitle} - YouTube`,
+          text: `${watchTitle} Pause Subscribe`, fingerprint: stage, blockers: { videoCount: 1 },
+          elements: [el("e0", "Search", "searchbox", { value: typedQuery }), el("e9", "Search"),
             el("e1", "Pause"), el("e2", subscribed ? "Subscribed" : "Subscribe")] };
       case "google-home":
         return { url: "https://www.google.com/", title: "Google", text: "Google Search",
           fingerprint: stage, blockers: {},
-          elements: [el("e1", "Search", "searchbox"), el("e2", "Google Search")] };
+          elements: [el("e1", "Search", "searchbox", { value: typedQuery }), el("e2", "Google Search")] };
       case "google-results":
         return { url: "https://www.google.com/search", title: `${typedQuery} - Google Search`,
           text: `Results about ${typedQuery}`, fingerprint: stage, blockers: {},
@@ -111,7 +124,11 @@ export function makeFakeStepPage(opts: { gmailLogin?: boolean } = {}): FakeStepP
     if (stage === "youtube-home" && name === "Search" && target?.role === "button") stage = "youtube-results";
     else if (stage === "google-home" && name === "Google Search") stage = "google-results";
     else if ((stage === "youtube-results" || stage === "youtube-watch") && name === "Search" && target?.role === "button") stage = "youtube-results";
-    else if (stage === "youtube-results" && /Pasoori|Pakistani/.test(name)) stage = "youtube-watch";
+    else if (stage === "youtube-home" && name === "Reject all") cookieDone = true;
+    else if (stage === "youtube-ad" && /Skip/.test(name)) stage = "youtube-watch";
+    else if (stage === "youtube-results" && /Pasoori|Pakistani|Odnogo/.test(name)) {
+      watchTitle = name; stage = opts.adFirst ? "youtube-ad" : "youtube-watch";
+    }
     else if (stage === "youtube-watch" && name === "Subscribe") subscribed = true;
     else if (stage === "gmail-inbox" && name === "Compose") stage = "gmail-compose";
     else if (stage === "gmail-compose" && name === "Send") { sent = true; stage = "gmail-inbox"; }

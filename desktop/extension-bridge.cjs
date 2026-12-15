@@ -29,6 +29,90 @@ const LONG_POLL_MS = 25000;
 
 const hash = (s) => createHash("sha256").update(String(s)).digest("hex");
 
+/** Combined open+play/search ("Open YouTube and play Odnogo
+ * song") must run the full play flow in Chrome too — never
+ * open-only + false done. Mirrors execute.cjs combinedPlayQuery. */
+function combinedPlayQuery(request) {
+  const t = String(request || "").trim();
+  if (!/\b(youtube|you tube|spotify)\b/i.test(t)) return null;
+  if (/\b(kaise|kese|how (do|to|can)|kyun|why|kya hota)\b/i.test(t)) return null;
+  const play = /\b(play|put on|listen to|watch|chalao|chala do|lagao|laga do|sunao|suna do)\b/i.test(t);
+  const searchSong = /\b(search|searh|dhundo|dhund)\b/i.test(t)
+    && /\b(song|music|gaana|gana)\b/i.test(t);
+  if (!play && !searchSong) return null;
+  if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
+  const q = t
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
+    .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
+    .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
+    .replace(/\s+(song|music|gaana)\s*$/i, "")
+    .replace(/\s+/g, " ").trim();
+  return q || "Pakistani song";
+}
+
+
+const NAMED_SITES = [
+  [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
+  [/\bfacebook\b/i, "https://www.facebook.com/"],
+  [/\bgmail\b/i, "https://mail.google.com/"],
+  [/\bgoogle\b/i, "https://www.google.com/"],
+  [/\binstagram\b/i, "https://www.instagram.com/"],
+  [/\btiktok\b/i, "https://www.tiktok.com/"],
+  [/\btwitter\b/i, "https://x.com/"],
+  [/\blinkedin\b/i, "https://www.linkedin.com/"],
+  [/\bnetflix\b/i, "https://www.netflix.com/"],
+  [/\bspotify\b/i, "https://open.spotify.com/"],
+  [/\bwhatsapp\b/i, "https://web.whatsapp.com/"],
+];
+function namedSiteFromRequest(request) {
+  const t = String(request || "");
+  if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
+  for (const [re, url] of NAMED_SITES) if (re.test(t)) return url;
+  return null;
+}
+function cleanCombinedQuery(t) {
+  return String(t || "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
+    .replace(/^(search|google|find|look up|play|watch|chalao|lagao)(\s+(song|music|gaana))?(\s+for|\s+karo|\s+kar do)?\s+/i, "")
+    .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
+    .replace(/\s+/g, " ").trim();
+}
+/** General combined site+action gate for Chrome route. */
+function combinedActionPlan(plan) {
+  const req = String(plan.request || "");
+  if (!namedSiteFromRequest(req)) return null;
+  const combined = combinedPlayQuery(req);
+  if (combined) return { ...plan, kind: "play-song", target: combined };
+  if (/\b(gmail|email|mail)\b/i.test(req)
+    && /\b(compose|send|write|bhejo|bhej do|likho|email karo|mail karo)\b/i.test(req)
+    && !/\b(account|sign ?up|register)\b/i.test(req)) {
+    const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(req);
+    return { ...plan, kind: "gmail-compose",
+      target: JSON.stringify({ to: email ? email[0] : "", subject: "", body: "" }) };
+  }
+  if (/\b(register|sign ?up|registration|account banao|account bana do)\b/i.test(req)) {
+    const site = NAMED_SITES.find(([re]) => re.test(req));
+    const name = (req.match(/facebook|gmail|google|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp/i) || ["the site"])[0];
+    return { ...plan, kind: "register-account",
+      target: JSON.stringify({ siteName: name, siteUrl: site ? site[1] : "" }) };
+  }
+  if (/\b(form|details?)\b/i.test(req) && /\b(fill|bhar|likh|write|type|enter)\b/i.test(req))
+    return { ...plan, kind: "fill-form", target: "{}" };
+  const typeSearch = /\btype\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search/i.exec(req)
+    || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
+  if (typeSearch) return { ...plan, kind: "search-web",
+    target: cleanCombinedQuery(typeSearch[1]) || typeSearch[1].trim() };
+  if (/\bsubscribe\b/i.test(req))
+    return { ...plan, kind: "mouse", target: "click subscribe" };
+  if (/\bclick\b/i.test(req) || /\bscroll\b/i.test(req))
+    return { ...plan, kind: "mouse", target: req };
+  if (/\b(search|dhundo|dhund)\b/i.test(req))
+    return { ...plan, kind: "search-web", target: cleanCombinedQuery(req) };
+  return null;
+}
+
 function createExtensionBridge(options = {}) {
   const storePath = options.storePath || null;
   let tokenHash = null;
@@ -256,6 +340,10 @@ function createExtensionBridge(options = {}) {
     if (!connected() && typeof options.sendCommand !== "function") return null;
     // Explicit Kelik Browser destination stays in Kelik Browser.
     if (plan.destination === "kelik-browser") return null;
+    if (["open-website", "open-browser", "open-app"].includes(plan.kind)) {
+      const combinedPlan = combinedActionPlan(plan);
+      if (combinedPlan) plan = combinedPlan;
+    }
     const target = String(plan.target || "").trim();
     const request = String(plan.request || "");
     // Step-by-step adapter over the extension commands: the
@@ -287,6 +375,7 @@ function createExtensionBridge(options = {}) {
         const r = await act({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
+      scroll: async (direction) => act({ type: "scroll", direction }),
       narrate: options2.narrate || options.narrate,
       askApproval: options2.askApproval || options.askApproval,
     };
@@ -354,6 +443,8 @@ function createExtensionBridge(options = {}) {
         evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
     }
     if (plan.kind === "mouse") {
+      const siteUrl = namedSiteFromRequest(request);
+      if (siteUrl) await act({ type: "open-url", url: siteUrl });
       if (/\bsubscribe\b/i.test(request) || /\bsubscribe\b/i.test(target))
         return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);
@@ -366,6 +457,8 @@ function createExtensionBridge(options = {}) {
         // "click sign in in my chrome" -> "sign in";
         // "chrome mein sign in click karo" -> "sign in".
         const label = m[1].toLowerCase()
+          .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(and|aur|phir|then)\s+/, "")
+          .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
           .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
           .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
           .replace(/\s+(in|on|inside)\s+(my\s+|the\s+|your\s+)?(google\s+)?chrome$/, "")

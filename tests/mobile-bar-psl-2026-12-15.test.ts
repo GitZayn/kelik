@@ -4,14 +4,14 @@ import { entityAnswer } from "../src/agent/web-answer.js";
 describe("mobile message bar + PSL correction", () => {
   it("desktop bar compact icons, input room", () => {
     const s = readFileSync("src/agent/voice-interface.ts", "utf8");
-    expect(s).toContain("#mic,#attachBtn,#cameraBtn{width:44px;height:44px");
+    expect(s).toContain("#mic,#attachBtn{width:44px;height:44px");
     expect(s).toContain("#typeBox{flex:1 1 auto;min-width:72px}");
     expect(s).toContain("#micLabel{display:none}");
   });
   it("web bar compact icons, input room, PSL deterministic", () => {
     if (!existsSync("../zarvik/site-v2/keep/agent.html")) return; // sibling absent in CI
     const s = readFileSync("../zarvik/site-v2/keep/agent.html", "utf8");
-    expect(s).toContain("#attachBtn,#cameraBtn,#callBtn{flex:0 0 auto;width:44px;height:44px");
+    expect(s).toContain("#attachBtn,#callBtn{flex:0 0 auto;width:44px;height:44px");
     expect(s).toContain(".bar textarea{flex:1 1 auto;min-width:72px");
     expect(s).toContain("entityAnswer(text)");
     expect(s).toContain("Pakistan Super League");
