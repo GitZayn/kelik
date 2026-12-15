@@ -1,0 +1,264 @@
+[
+  {
+    "arm": "F intermediate",
+    "train_rows": 2071,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "synthetic_overall": {
+      "n": 149,
+      "per_seed_correct": [
+        129,
+        129,
+        125,
+        122,
+        126
+      ],
+      "mean_accuracy": 0.847,
+      "seed_pooled_wilson95": [
+        0.8194,
+        0.871
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 13
+    },
+    "mind2web_heldout": {
+      "n": 749,
+      "per_seed_correct": [
+        715,
+        712,
+        716,
+        709,
+        715
+      ],
+      "mean_accuracy": 0.9525,
+      "seed_pooled_wilson95": [
+        0.9452,
+        0.9588
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 0
+    },
+    "agentnet_heldout": {
+      "n": 600,
+      "per_seed_correct": [
+        350,
+        336,
+        351,
+        335,
+        349
+      ],
+      "mean_accuracy": 0.5737,
+      "seed_pooled_wilson95": [
+        0.5559,
+        0.5913
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 71
+    },
+    "webvoyager_heldout": {
+      "n": 129,
+      "per_seed_correct": [
+        120,
+        120,
+        120,
+        120,
+        121
+      ],
+      "mean_accuracy": 0.9318,
+      "seed_pooled_wilson95": [
+        0.9097,
+        0.9488
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 0
+    },
+    "dev_seen_DEBUG_ONLY": {
+      "n": 17,
+      "per_seed_correct": [
+        13,
+        13,
+        13,
+        13,
+        13
+      ],
+      "mean_accuracy": 0.7647,
+      "seed_pooled_wilson95": [
+        0.6643,
+        0.8422
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 3
+    },
+    "synthetic_overall_click_type": {
+      "n": 36,
+      "mean_accuracy": 0.9278
+    },
+    "overall_macro": 0.8262
+  },
+  {
+    "arm": "G B + extra mind",
+    "train_rows": 2101,
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "synthetic_overall": {
+      "n": 149,
+      "per_seed_correct": [
+        129,
+        125,
+        131,
+        129,
+        128
+      ],
+      "mean_accuracy": 0.8617,
+      "seed_pooled_wilson95": [
+        0.8351,
+        0.8847
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 13
+    },
+    "mind2web_heldout": {
+      "n": 749,
+      "per_seed_correct": [
+        707,
+        704,
+        712,
+        714,
+        712
+      ],
+      "mean_accuracy": 0.9477,
+      "seed_pooled_wilson95": [
+        0.9401,
+        0.9543
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 0
+    },
+    "agentnet_heldout": {
+      "n": 600,
+      "per_seed_correct": [
+        407,
+        393,
+        388,
+        398,
+        414
+      ],
+      "mean_accuracy": 0.6667,
+      "seed_pooled_wilson95": [
+        0.6496,
+        0.6833
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 71
+    },
+    "webvoyager_heldout": {
+      "n": 129,
+      "per_seed_correct": [
+        122,
+        121,
+        121,
+        122,
+        121
+      ],
+      "mean_accuracy": 0.9411,
+      "seed_pooled_wilson95": [
+        0.9202,
+        0.9568
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "chrome_traps_n": 0
+    },
+    "dev_seen_DEBUG_ONLY": {
+      "n": 17,
+      "per_seed_correct": [
+        13,
+        13,
+        12,
+        13,
+        13
+      ],
+      "mean_accuracy": 0.7529,
+      "seed_pooled_wilson95": [
+        0.6517,
+        0.8324
+      ],
+      "chrome_traps_wrong_per_seed": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "chrome_traps_n": 3
+    },
+    "synthetic_overall_click_type": {
+      "n": 36,
+      "mean_accuracy": 0.9667
+    },
+    "overall_macro": 0.8543
+  }
+]

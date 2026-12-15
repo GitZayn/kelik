@@ -104,7 +104,10 @@ describe("Kelik Voice interface page", () => {
     // Zain: chat bubbles — Kelik left, user right.
     expect(html).toContain(".bubble.agent{align-self:flex-start");
     expect(html).toContain(".bubble.user{align-self:flex-end");
-    expect(html).toContain('bubble("user",heard);bubble("agent",reply,imageDataUrl)');
+    // 3.20.52 duplicate-bubble fix: each turn renders once,
+    // keyed by turn id (user/agent halves deduped separately).
+    expect(html).toContain('bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null)');
+    expect(html).toContain("if(msgId&&renderedMsgIds[msgId])return;");
   });
 });
 

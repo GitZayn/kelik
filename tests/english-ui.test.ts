@@ -18,8 +18,10 @@ describe("English UI, Urdu only in reply to Urdu", () => {
   it("desktop page UI is English", () => {
     const page = voiceInterfaceHtml("test");
     for (const s of URDU_UI) expect(page, s).not.toContain(s);
-    expect(page).toContain("Live talk");
-    expect(page).toContain("Turn camera off");
+    // 3.20.52: video call removed — voice call only, and the
+    // camera/live-talk controls are gone from the UI.
+    expect(page).toContain("Video call is off for now — voice call only");
+    expect(page).not.toContain("Turn camera off");
     expect(page).not.toContain("Understood:");
   });
 
@@ -30,7 +32,8 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     if (!web.trim()) return;
     for (const s of URDU_UI) expect(web, s).not.toContain(s);
     expect(web).toContain("Talk to Kelik");
-    expect(web).toContain("Live talk");
+    expect(web).toContain("Voice call");
+    expect(web).toContain("Video call is off for now — voice call only");
   });
 
   it("English user gets English replies; Urdu user gets Urdu", () => {

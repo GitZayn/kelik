@@ -1,12 +1,12 @@
 {
   "model": "kelik-mini",
-  "version": "6.6.0",
+  "version": "6.7.0",
   "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
   "architecture": "word+bigram embeddings (64d) -> mean pool -> tanh hidden (128) -> softmax over 35 intents",
-  "datasetExamples": 34747,
-  "trainExamples": 29517,
-  "testExamples": 5230,
-  "vocabulary": 18384,
+  "datasetExamples": 31355,
+  "trainExamples": 26635,
+  "testExamples": 4720,
+  "vocabulary": 17574,
   "intents": [
     "add_booking",
     "add_form",
@@ -44,11 +44,11 @@
     "unknown_noise",
     "write_file"
   ],
-  "parameters": 1189411,
-  "trainAccuracy": 0.9988,
-  "testAccuracy": 0.9568,
+  "parameters": 1137571,
+  "trainAccuracy": 0.9992,
+  "testAccuracy": 0.9303,
   "perIntentTestAccuracy": {
-    "add_booking": 0.9574,
+    "add_booking": 0.9254,
     "add_form": 1.0,
     "add_page": 1.0,
     "add_shop": 1.0,
@@ -56,42 +56,42 @@
     "change_design": 1.0,
     "check_status": 1.0,
     "close_app": 1.0,
-    "conversation_chat": 0.881,
+    "conversation_chat": 0.8244,
     "create_website": 1.0,
     "delete_file": 1.0,
     "fix_problem": 1.0,
-    "greeting_help": 0.9483,
+    "greeting_help": 0.9038,
     "install_app": 1.0,
-    "keyboard_type": 1.0,
-    "mouse_control": 0.9837,
+    "keyboard_type": 0.9394,
+    "mouse_control": 0.9509,
     "network_devices": 1.0,
-    "open_and_type": 0.9615,
-    "open_app": 0.9627,
+    "open_and_type": 0.9231,
+    "open_app": 0.9798,
     "open_browser": 1.0,
-    "open_website": 1.0,
+    "open_website": 0.7895,
     "permissions": 1.0,
-    "play_music": 0.958,
+    "play_music": 0.9074,
     "publish_site": 1.0,
     "read_file": 1.0,
     "run_command": 1.0,
-    "search_web": 0.9357,
+    "search_web": 0.9036,
     "seo_help": 1.0,
-    "settings": 0.9529,
+    "settings": 0.9202,
     "stop_listening": 1.0,
-    "take_screenshot": 1.0,
+    "take_screenshot": 0.8333,
     "test_microphone": 1.0,
     "test_mouse": 1.0,
-    "unknown_noise": 0.7787,
-    "write_file": 0.9651
+    "unknown_noise": 0.7667,
+    "write_file": 0.9146
   },
   "externalHeldout": {
     "examples": 749,
-    "accuracy": 0.8318,
+    "accuracy": 0.8451,
     "perIntent": {
       "add_booking": {
-        "correct": 77,
+        "correct": 79,
         "examples": 90,
-        "accuracy": 0.8556
+        "accuracy": 0.8778
       },
       "conversation_chat": {
         "correct": 138,
@@ -99,29 +99,29 @@
         "accuracy": 0.7753
       },
       "keyboard_type": {
-        "correct": 13,
+        "correct": 14,
         "examples": 14,
-        "accuracy": 0.9286
+        "accuracy": 1.0
       },
       "mouse_control": {
-        "correct": 61,
+        "correct": 62,
         "examples": 63,
-        "accuracy": 0.9683
+        "accuracy": 0.9841
       },
       "play_music": {
-        "correct": 61,
+        "correct": 67,
         "examples": 73,
-        "accuracy": 0.8356
+        "accuracy": 0.9178
       },
       "search_web": {
-        "correct": 116,
+        "correct": 117,
         "examples": 151,
-        "accuracy": 0.7682
+        "accuracy": 0.7748
       },
       "settings": {
-        "correct": 82,
+        "correct": 81,
         "examples": 90,
-        "accuracy": 0.9111
+        "accuracy": 0.9
       },
       "write_file": {
         "correct": 75,
@@ -132,12 +132,12 @@
   },
   "urduHeldout": {
     "examples": 361,
-    "accuracy": 0.8449,
+    "accuracy": 0.8615,
     "perIntent": {
       "add_booking": {
-        "correct": 49,
+        "correct": 48,
         "examples": 60,
-        "accuracy": 0.8167
+        "accuracy": 0.8
       },
       "conversation_chat": {
         "correct": 47,
@@ -150,14 +150,14 @@
         "accuracy": 0.0
       },
       "play_music": {
-        "correct": 52,
+        "correct": 54,
         "examples": 60,
-        "accuracy": 0.8667
+        "accuracy": 0.9
       },
       "search_web": {
-        "correct": 50,
+        "correct": 55,
         "examples": 60,
-        "accuracy": 0.8333
+        "accuracy": 0.9167
       },
       "settings": {
         "correct": 53,
@@ -171,26 +171,177 @@
       }
     }
   },
+  "browserHeldout": {
+    "agentnetHeldout": {
+      "examples": 600,
+      "accuracy": 0.5367,
+      "perIntent": {
+        "keyboard_type": {
+          "correct": 0,
+          "examples": 9,
+          "accuracy": 0.0
+        },
+        "mouse_control": {
+          "correct": 2,
+          "examples": 5,
+          "accuracy": 0.4
+        },
+        "open_website": {
+          "correct": 69,
+          "examples": 125,
+          "accuracy": 0.552
+        },
+        "play_music": {
+          "correct": 1,
+          "examples": 4,
+          "accuracy": 0.25
+        },
+        "search_web": {
+          "correct": 250,
+          "examples": 457,
+          "accuracy": 0.547
+        }
+      }
+    },
+    "webvoyagerHeldout": {
+      "examples": 129,
+      "accuracy": 0.9302,
+      "perIntent": {
+        "mouse_control": {
+          "correct": 0,
+          "examples": 1,
+          "accuracy": 0.0
+        },
+        "open_website": {
+          "correct": 0,
+          "examples": 2,
+          "accuracy": 0.0
+        },
+        "search_web": {
+          "correct": 120,
+          "examples": 126,
+          "accuracy": 0.9524
+        }
+      }
+    },
+    "mind2webHeldout": {
+      "examples": 749,
+      "accuracy": 0.9733,
+      "perIntent": {
+        "keyboard_type": {
+          "correct": 124,
+          "examples": 125,
+          "accuracy": 0.992
+        },
+        "mouse_control": {
+          "correct": 605,
+          "examples": 624,
+          "accuracy": 0.9696
+        }
+      }
+    }
+  },
+  "browserHeldoutPrevious660": {
+    "agentnetHeldout": {
+      "examples": 600,
+      "accuracy": 0.475,
+      "perIntent": {
+        "keyboard_type": {
+          "correct": 0,
+          "examples": 9,
+          "accuracy": 0.0
+        },
+        "mouse_control": {
+          "correct": 2,
+          "examples": 5,
+          "accuracy": 0.4
+        },
+        "open_website": {
+          "correct": 7,
+          "examples": 125,
+          "accuracy": 0.056
+        },
+        "play_music": {
+          "correct": 0,
+          "examples": 4,
+          "accuracy": 0.0
+        },
+        "search_web": {
+          "correct": 276,
+          "examples": 457,
+          "accuracy": 0.6039
+        }
+      }
+    },
+    "webvoyagerHeldout": {
+      "examples": 129,
+      "accuracy": 0.8605,
+      "perIntent": {
+        "mouse_control": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "open_website": {
+          "correct": 0,
+          "examples": 2,
+          "accuracy": 0.0
+        },
+        "search_web": {
+          "correct": 110,
+          "examples": 126,
+          "accuracy": 0.873
+        }
+      }
+    },
+    "mind2webHeldout": {
+      "examples": 749,
+      "accuracy": 0.9453,
+      "perIntent": {
+        "keyboard_type": {
+          "correct": 121,
+          "examples": 125,
+          "accuracy": 0.968
+        },
+        "mouse_control": {
+          "correct": 587,
+          "examples": 624,
+          "accuracy": 0.9407
+        }
+      }
+    }
+  },
   "probe": {
     "examples": 71,
-    "correct": 70,
-    "accuracy": 0.9859,
+    "correct": 68,
+    "accuracy": 0.9577,
     "fails": [
       {
         "text": "2+2",
         "expected": "search_web",
         "got": "conversation_chat"
+      },
+      {
+        "text": "do jama do",
+        "expected": "search_web",
+        "got": "conversation_chat"
+      },
+      {
+        "text": "notepad khol kar hello likh do",
+        "expected": "keyboard_type",
+        "got": "open_and_type"
       }
     ]
   },
   "realExtraUnique": {
     "massiveUrTrainBeyondCaps": 2859,
-    "romanUrduConversationBeyondCaps": 0,
+    "romanUrduConversationBeyondCaps": 339,
     "massiveEnSearchBeyondCaps": 700
   },
-  "licences": "MASSIVE ur-PK/en-US CC-BY-4.0; RomanUrdu-NLP-Sentiment-Corpus Apache-2.0; RUEmoCorp; Multi-Persona Urdu Jokes CC-BY-4.0 (docs/DATASETS.md)",
+  "browserActionDose": "candidate G (2026-12-15): 1233 derived rows via browser_action_rows() \u2014 AgentNet search150/goto100/click80/type50/play-scroll20, WebVoyager 200, AssistantBench dev 33, Mind2Web click300/type300; held-out rows never train (model/alternatives-rebalanced-report-2026-12-15.md)",
+  "licences": "MASSIVE ur-PK/en-US CC-BY-4.0; RomanUrdu-NLP-Sentiment-Corpus Apache-2.0; RUEmoCorp; Multi-Persona Urdu Jokes CC-BY-4.0; AgentNet/OpenCUA MIT; WebVoyager Apache-2.0; AssistantBench dev Apache-2.0; Mind2Web CC-BY-4.0 derived labels only (docs/DATASETS.md)",
   "syntheticExamples": "model/synthetic-examples.jsonl + model/candidate-v65/synthetic-az-v65.jsonl (labelled synthetic; capped/weighted in training)",
-  "trainingSeconds": 192.6,
+  "trainingSeconds": 225.7,
   "seed": 42,
   "honestLimits": "Intent classifier only. Not a large language model: it does not write text or code and has no world knowledge. A user-chosen big model still does heavy reasoning."
 }

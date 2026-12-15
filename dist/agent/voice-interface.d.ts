@@ -105,6 +105,30 @@ export declare function createVoiceSession(policy?: PermissionPolicy, learnedCor
  */
 export declare function cleanSearchQuery(text: string): string;
 /**
+ * Combined open+play/search command (real Kelik app test,
+ * 2026-12-15): "Open YouTube and play Odnogo song" routed to
+ * open-website only and Kelik falsely said the page was open,
+ * want anything else — the song never played. An open clause
+ * plus a play/search clause is ONE step-by-step play flow
+ * (open home direct, then cursor search/click/play). Pure
+ * "open YouTube" / "YouTube kholo" stays open-website.
+ * Returns the song query, or null when not combined.
+ */
+export declare function parseCombinedPlayQuery(text: string): string | null;
+/**
+ * Combined site+action, general: "Open YouTube and subscribe",
+ * "YouTube kholo aur sign in click karo", "Open YouTube and
+ * type dhoom in search", "search mein dhoom likho" with an open
+ * clause. Returns the action plan piece; executor opens the
+ * named site first (direct), then visible cursor steps.
+ * Gmail/register/form/search/play have their own step flows
+ * and are handled by their detectors, not here.
+ */
+export declare function parseCombinedSiteAction(text: string): {
+    kind: VoiceIntentKind;
+    target: string;
+} | null;
+/**
  * "search windows in search bar" = the Windows taskbar search,
  * not Google. Returns the query, or null when this is not a
  * Windows/taskbar search request. A bare "search bar" counts:

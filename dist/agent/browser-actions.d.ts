@@ -78,6 +78,7 @@ export interface PageElement {
     href?: string;
     /** Length only, never the value; omitted for secret fields. */
     valueLength?: number;
+    value?: string;
 }
 export interface PageBlockers {
     /** Cookie/consent banner present; blocking = overlays the page. */

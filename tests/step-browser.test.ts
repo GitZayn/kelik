@@ -100,10 +100,13 @@ describe("no direct-URL shortcuts in plans", () => {
 
   it("voice/desktop/learning plans never carry shortcut URLs", () => {
     expect(songPlan("play pasoori").url).toBe("https://www.youtube.com/");
-    for (const kind of ["search-web", "play-song"]) {
-      const alt = alternatePlanFor({ kind, request: "x", target: "pasoori", summary: "" });
-      expect(alt?.target).toMatch(/^https:\/\/[^/]+\/$/);
-    }
+    // No open-only downgrade alternate (learning label bug):
+    // play-song alternates to a YouTube search step flow,
+    // search-web has no alternate. Neither carries a URL.
+    const alt = alternatePlanFor({ kind: "play-song", request: "x", target: "pasoori", summary: "" });
+    expect(alt?.kind).toBe("search-web");
+    expect(alt?.target).not.toMatch(/https?:\/\//);
+    expect(alternatePlanFor({ kind: "search-web", request: "x", target: "pasoori", summary: "" })).toBeNull();
     const gmail = parseVoiceIntent("send email to zain@example.com subject Hello body How are you");
     expect(gmail.kind).toBe("gmail-compose");
     expect(JSON.parse(gmail.target!)).toEqual(

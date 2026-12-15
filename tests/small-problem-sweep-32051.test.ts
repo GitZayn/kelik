@@ -23,10 +23,10 @@ describe("small-problem sweep 3.20.51 — desktop voice UI", () => {
 });
 
 describe("small-problem sweep 3.20.51 — website agent", () => {
-  webIt("front/back camera commands pick the named side, no restart if already there", () => {
-    expect(web).toContain('const want=/\\b(front|aage)\\b/.test(t)?"user"');
-    expect(web).toContain("Front camera is already on.");
-    expect(web).not.toContain('if(/front|aage/.test(t))cameraFacing="environment";');
+  webIt("video call removed: camera asks get the voice-only reply (3.20.52)", () => {
+    expect(web).toContain("async function startCamera(quiet){return false;/* video call removed for now */");
+    expect(web).toContain("Video call is off for now — voice call only");
+    expect(web).not.toContain("Front camera is already on.");
   });
 
   webIt("message box grows with text and resets after send", () => {
@@ -46,13 +46,17 @@ describe("small-problem sweep 3.20.51 — website agent", () => {
     expect(web).toContain('finally{$("authBtn").disabled=false}');
   });
 
-  webIt("new bubbles do not yank the page down while reading history", () => {
-    expect(web).toContain("const nearBottom=window.innerHeight+window.scrollY>=document.body.scrollHeight-320;");
-    expect(web).toContain('if(nearBottom||role==="user")window.scrollTo');
+  webIt("chat auto-scrolls to the bottom on send and receive (3.20.52)", () => {
+    // Zain 3.20.52: always follow the newest bubble — the old
+    // near-bottom guard left replies below the fold.
+    expect(web).toContain('function scrollChatBottom(){const go=()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:"smooth"})');
+    expect(web).toContain("scrollChatBottom();\n  return d;");
+    expect(web).not.toContain("const nearBottom=");
   });
 
-  webIt("Look button shows a short user line, not the vision prompt", () => {
-    expect(web).toContain('cameraSnapshot(q,q||"Look — what do you see?")');
+  webIt("no Look button: typed camera asks route to voice-only reply (3.20.52)", () => {
+    expect(web).not.toContain("cameraSnapshot(q,");
+    expect(web).toContain("if(text&&!attached&&handleCameraCommand(text))");
   });
 
   webIt("attached image with no text asks vision to describe it", () => {

@@ -20,7 +20,10 @@ describe("no repeated replies — desktop", () => {
     expect(page).toContain("now-lastSpokenAt<5000");
     // Saved-history render is forced, so real repeated turns in
     // an old chat still show.
-    expect(page).toContain("t.image?t.image.dataUrl:null,true)");
+    // 3.20.52: forced history render, but keyed per turn so a
+    // re-render of the same chat cannot duplicate bubbles.
+    expect(page).toContain('t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"))');
+    expect(page).toContain("if(msgId&&renderedMsgIds[msgId])return;");
   });
 
   it("speech is serialised and browser-TTS fallback cannot double-speak", () => {
@@ -67,7 +70,8 @@ describe("no repeated replies — website agent", () => {
     expect(web).toContain("const dedupeSentences=");
     expect(web).toContain("if(sending)return;");
     expect(web).toContain("if(snapshotBusy)return;");
-    expect(web).toContain("history.forEach(m=>bubble(m.role,m.content,null,true))");
+    expect(web).toContain("history.forEach(m=>bubble(m.role,m.content,null,true,m.id))");
+    expect(web).toContain("if(msgId&&renderedMsgIds.has(msgId))return null;");
   });
 
   webIt("live talk ignores its own spoken voice, one greeting only", () => {

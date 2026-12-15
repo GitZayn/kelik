@@ -3,8 +3,8 @@
  * Do not edit by hand; retrain instead (free, local CPU, seconds).
  *
  * Kelik's own small model, trained from scratch on the Kelik command
- * dataset (English + Roman Urdu). 1189411 parameters,
- * held-out test accuracy 95.7% on 5230 unseen examples.
+ * dataset (English + Roman Urdu). 1137571 parameters,
+ * held-out test accuracy 93.0% on 4720 unseen examples.
  * Intent classification only — not a large language model.
  */
 export declare const KELIK_MINI_INTENTS: readonly ["add_booking", "add_form", "add_page", "add_shop", "backup_restore", "change_design", "check_status", "close_app", "conversation_chat", "create_website", "delete_file", "fix_problem", "greeting_help", "install_app", "keyboard_type", "mouse_control", "network_devices", "open_and_type", "open_app", "open_browser", "open_website", "permissions", "play_music", "publish_site", "read_file", "run_command", "search_web", "seo_help", "settings", "stop_listening", "take_screenshot", "test_microphone", "test_mouse", "unknown_noise", "write_file"];
@@ -19,10 +19,10 @@ export declare const KELIK_MINI_W2: readonly (readonly number[])[];
 export declare const KELIK_MINI_B2: readonly number[];
 export declare const KELIK_MINI_META: {
     readonly name: "kelik-mini";
-    readonly version: "6.6.0";
-    readonly parameters: 1189411;
-    readonly datasetExamples: 34747;
-    readonly testAccuracy: 0.9568;
+    readonly version: "6.7.0";
+    readonly parameters: 1137571;
+    readonly datasetExamples: 31355;
+    readonly testAccuracy: 0.9303;
     readonly trainedFromScratch: true;
     readonly offline: true;
 };
