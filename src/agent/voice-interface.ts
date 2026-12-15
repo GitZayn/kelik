@@ -24,7 +24,21 @@ import { predictKelikIntent } from "./kelik-mini.js";
 import { conversationReply, isConversationTalk } from "./conversation.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
+import { knowledgeRoute, parseRememberCommand } from "./knowledge-routing.js";
+import { parseWorkCommand } from "./work-memory.js";
+export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { conversationReply } from "./conversation.js";
+export {
+  assembleKnowledgeMemoryContext,
+  buildChatContext,
+  isKnowledgeDocsQuestion,
+  knowledgeDocsRoute,
+  knowledgeRoute,
+  longMemoryContextPack,
+  parseRememberCommand,
+  rememberCommandReply,
+  selfKnowledgeRoute,
+} from "./knowledge-routing.js";
 import {
   SCOPE_LABEL,
   SCOPE_RISK,
@@ -396,6 +410,10 @@ export function planFromMini(
  */
 export function isEverydayCommand(raw: string): boolean {
   if (ambiguousNameQuestion(raw) || personName(raw)) return true; // local/web answer, never brain loop
+  // Kelik/coding docs + self-knowledge + remember-that answer
+  // locally from the bundled corpus / settings, never the brain
+  // (the brain would guess where the corpus says no-guess).
+  if (parseRememberCommand(raw) || knowledgeRoute(raw) || parseWorkCommand(raw)) return true;
   const plan = parseVoiceIntent(raw);
   if (plan.kind === "unknown" || plan.kind === "conversation" || plan.kind === "question") return false;
   if (/\b(and then|after that|book a|buy|order|fill the form|log ?in)\b/i.test(raw)) return false;
@@ -441,6 +459,24 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   if (!request) return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
   if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
     return { kind: "greeting", request, summary: "__LEARNED__" };
+  }
+  // Kaam yaad rakhna: reminders / project resume. The desktop
+  // server runs these against the PC-only work store and
+  // replaces this reply; without that host step nothing is
+  // saved, and this summary says so honestly.
+  const workCmd = parseWorkCommand(request);
+  if (workCmd) {
+    return { kind: "greeting", request, summary: workCmd.romanUrdu
+      ? "Ye kaam Kelik desktop app mein hota hai — wahan reminder/project isi computer par save hota hai. App khol kar phir kehna."
+      : "That works in the Kelik desktop app, where reminders and projects are saved on this computer. Open the app and ask again." };
+  }
+  // Remember-that, before design-edit parsing ("remember that I
+  // like dark design" is a memory, not a dark-mode website edit).
+  // The desktop server persists it under the long-memory consent
+  // (settings save path) and replaces this reply; without that
+  // host step nothing is saved, and this summary says so honestly.
+  if (parseRememberCommand(request)) {
+    return { kind: "greeting", request, summary: "I can remember that if long-term memory is on in Settings — turn on \"Remember my preferences and projects\" there, then tell me again. Nothing is saved while it is off." };
   }
   // Chat iteration editing (design upgrade part C): "hero bara
   // karo", "rang badlo", "testimonials section add karo", "font
@@ -510,6 +546,11 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   }
   const entity = entityAnswer(request);
   if (entity) return { kind: "greeting", request, summary: entity };
+  // Kelik/coding docs + self-knowledge first (bundled corpus,
+  // cited; no-guess + internet question route when not found) —
+  // before conversation/internet routing, after who-is/PSL/math.
+  const knowledge = knowledgeRoute(request);
+  if (knowledge) return { kind: knowledge.kind, request, target: knowledge.notFound ? request : undefined, summary: knowledge.summary };
   // Conversation first (feelings/thanks/bye/joke/personal): a
   // natural reply in the user's mix, never "unknown" and never
   // a web search. Commands are excluded inside isConversationTalk.
@@ -833,6 +874,14 @@ export function voiceInterfaceHtml(version = ""): string {
   form{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:20;display:flex;gap:10px;align-items:center;padding:12px 16px;background:rgba(11,18,32,.97);border-top:1px solid #2b3d5f} form input{min-width:0}
   input{flex:1;padding:13px;border-radius:12px;border:1px solid #2b3d5f;background:#111c31;color:#eef2f7;font-size:16px}
   form button{padding:13px 20px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer}
+  /* Mobile message bar: compact 44px icon buttons, input keeps room */
+  #typeForm{gap:6px;padding:10px}
+  #typeForm button{flex:0 0 auto;min-height:44px;padding:10px 12px}
+  #mic,#attachBtn,#cameraBtn{width:44px;height:44px;padding:0;display:flex;align-items:center;justify-content:center}
+  #mic svg,#attachBtn svg,#cameraBtn svg{width:22px;height:22px;flex:0 0 auto}
+  #micLabel{display:none}
+  #typeBox{flex:1 1 auto;min-width:72px}
+  @media(max-width:480px){#typeForm{gap:5px;padding:8px}#typeForm button[type=submit]{padding:10px 12px}}
   .hint{color:#7186a0;font-size:13px;margin-top:16px;text-align:center;max-width:560px}
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
   .topbar a{color:#7ee2b8;font-weight:600;text-decoration:none;padding:8px}
@@ -868,11 +917,38 @@ export function voiceInterfaceHtml(version = ""): string {
   @keyframes kThink{0%,100%{transform:translateY(0);opacity:.45}50%{transform:translateY(-5px);opacity:1}}
   @keyframes kSpeak{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1.15)}}
   @media (prefers-reduced-motion:reduce){#mascot *{animation:none!important}}
+
+  /* Chat history sidebar — hamburger opens it (Zain 2026-12-15) */
+  #chatsBtn{width:44px;height:44px;padding:0;border-radius:12px;border:1px solid #2b3d5f;background:#16213a;color:#7ee2b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  #chatsBtn svg{width:24px;height:24px;display:block}
+  #chatsBtn:focus-visible{outline:3px solid #7ee2b8;outline-offset:2px}
+  #chatSidebar{position:fixed;top:0;left:0;bottom:0;width:min(320px,86vw);z-index:70;background:#0e1830;border-right:1px solid #2b3d5f;padding:16px 14px;text-align:left;transform:translateX(-105%);transition:transform .25s ease;overflow-y:auto;box-shadow:18px 0 50px rgba(0,0,0,.45)}
+  body.sidebar-open #chatSidebar{transform:translateX(0)}
+  #sidebarScrim{display:none;position:fixed;inset:0;z-index:65;background:rgba(3,7,16,.55)}
+  body.sidebar-open #sidebarScrim{display:block}
+  #chatSidebar h2{font-size:18px;margin:0}
+  #chatSidebar .side-note{color:#9fb0c3;font-size:13px;margin:6px 0 12px}
+  #newChat{width:100%;padding:12px;border-radius:12px;border:0;background:#04aa6d;color:#fff;font-weight:700;cursor:pointer;margin-bottom:10px}
+  #closeSidebar{width:38px;height:38px;border-radius:10px;border:1px solid #2b3d5f;background:#16213a;color:#eef2f7;font-size:18px;cursor:pointer;line-height:1}
+  .chat-row{display:flex;gap:6px;align-items:center;padding:4px;border-radius:12px}
+  .chat-row.current{background:#173a2e;outline:1px solid #04aa6d}
+  .chat-open{flex:1;min-width:0;text-align:left;background:none;border:0;color:#eef2f7;cursor:pointer;font-size:15px;padding:9px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:9px}
+  .chat-row.current .chat-open{color:#7ee2b8;font-weight:700}
+  .chat-del{flex:0 0 auto;background:#5a2430;border:0;color:#fff;border-radius:8px;padding:7px 10px;cursor:pointer}
+  @media (min-width:900px){
+    body{transition:padding-left .25s ease}
+    body.sidebar-open{padding-left:336px}
+    body.sidebar-open #sidebarScrim{display:none}
+    body.sidebar-open form{left:320px}
+    form{transition:left .25s ease}
+  }
+  @media (prefers-reduced-motion:reduce){#chatSidebar,body,form{transition:none}}
 </style>
 </head>
 <body>
-<div class="topbar" style="justify-content:space-between"><button id="chatsBtn" type="button" style="background:none;border:0;color:#7ee2b8;font-weight:600;cursor:pointer;padding:8px;font-size:16px">Chats</button><a href="/settings">Settings</a></div>
-<section id="chatsPanel" style="display:none;width:100%;max-width:560px;background:#111c31;border:1px solid #2b3d5f;border-radius:14px;padding:14px;margin:8px 0;text-align:left"><div class="row" style="justify-content:space-between;align-items:center"><b>Your chats</b><button id="newChat" type="button" style="padding:8px 14px;border-radius:10px;border:0;background:#04aa6d;color:#fff;font-weight:600;cursor:pointer">New chat</button></div><p style="color:#9fb0c3;font-size:13px;margin:6px 0">Saved on this PC only.</p><div id="chatList"></div></section>
+<div class="topbar" style="justify-content:space-between;align-items:center"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><a href="/settings">Settings</a></div>
+<div id="sidebarScrim"></div>
+<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div></aside>
 <h1>Kelik Voice</h1>
 <p class="sub">Tap the green call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
 <svg id="mascot" data-state="idle" viewBox="0 0 200 200" role="img" aria-label="Kelik mascot with headphones">
@@ -931,7 +1007,7 @@ export function voiceInterfaceHtml(version = ""): string {
   </div>
 </section>
 <div id="attachPreview" aria-live="polite"><div class="chip"><img id="attachThumb" alt="Attached image preview"><span class="fname" id="attachName"></span><button id="attachRemove" type="button" aria-label="Remove attachment" title="Remove attachment">×</button></div></div>
-<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="cameraBtn" type="button" aria-label="Turn camera on" aria-pressed="false" title="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log" style="display:none"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
+<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="cameraBtn" type="button" aria-label="Turn camera on" aria-pressed="false" title="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.pdf" style="display:none"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
 <div id="log"></div>
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
@@ -1089,6 +1165,16 @@ function send(payload,heard,typed){
     })
     .then(function(){busy=false;inFlightKey="";setState(continuous?"Listening":"Ready");if(queuedHeard){var q=queuedHeard;queuedHeard=null;return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
+function sendPdf(att,question){
+  if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
+  busy=true;statusEl.textContent="Reading the PDF on this computer...";setState("Thinking / working");
+  bubble("user",question||("Summarise "+att.name));
+  return fetchTimeout("/api/file-summary",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:att.name,base64:att.base64,chatId:currentChatId})},60000)
+    .then(function(r){return r.json()})
+    .then(function(data){if(data.chatId)currentChatId=data.chatId;bubble("agent",data.reply||"That PDF could not be read.");statusEl.textContent="Ready"})
+    .catch(function(){bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
+    .then(function(){busy=false;setState("Ready")});
+}
 function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;if(handleCameraCommand(text,!typed))return Promise.resolve();return send({text:text},text,typed)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text)return Promise.resolve();
@@ -1120,10 +1206,15 @@ function handleHeard(raw){
   return ask(command);
 }
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
-function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.style.cssText="display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #2b3d5f";var open=document.createElement("button");open.type="button";open.textContent=c.title;open.style.cssText="flex:1;text-align:left;background:none;border:0;color:#eef2f7;cursor:pointer;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.style.cssText="background:#5a2430;border:0;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer";del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML=""}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
-function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";d.chat.turns.forEach(function(t){bubble(t.role==="user"?"user":"agent",t.text,t.image?t.image.dataUrl:null,true)});document.getElementById("chatsPanel").style.display="none";statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
-document.getElementById("chatsBtn").addEventListener("click",function(){var p=document.getElementById("chatsPanel");p.style.display=p.style.display==="none"?"block":"none";if(p.style.display==="block")loadChats()});
-document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;logEl.innerHTML="";document.getElementById("chatsPanel").style.display="none";statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML=""})});
+function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML=""}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
+function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";d.chat.turns.forEach(function(t){bubble(t.role==="user"?"user":"agent",t.text,t.image?t.image.dataUrl:null,true)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
+function setSidebar(open){document.body.classList.toggle("sidebar-open",open);document.getElementById("chatsBtn").setAttribute("aria-expanded",open?"true":"false");document.getElementById("chatsBtn").setAttribute("aria-label",open?"Close chat history":"Open chat history");if(open)loadChats()}
+function closeSidebar(){setSidebar(false)}
+document.getElementById("chatsBtn").addEventListener("click",function(){setSidebar(!document.body.classList.contains("sidebar-open"))});
+document.getElementById("closeSidebar").addEventListener("click",closeSidebar);
+document.getElementById("sidebarScrim").addEventListener("click",closeSidebar);
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeSidebar()});
+document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;logEl.innerHTML="";closeSidebar();statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML=""})});
 // Attach image/file: preview chip with remove, paste and
 // drag-drop too. Images are downscaled in the page (max
 // 1280px) before sending, so uploads stay small and fast.
@@ -1148,6 +1239,16 @@ function setAttachFile(file){
     img.onerror=function(){statusEl.textContent="That image could not be opened."};
     img.src=url;return;
   }
+  if(/\.pdf$/i.test(file.name)||file.type==="application/pdf"){
+    file.arrayBuffer().then(function(ab){
+      var bytes=new Uint8Array(ab),bin="",CH=32768;
+      for(var i=0;i<bytes.length;i+=CH){bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH))}
+      pendingAttach={kind:"pdf",name:file.name,base64:btoa(bin)};
+      showAttach(file.name,null);
+      statusEl.textContent="PDF attached. Press Send and I will summarise it on this computer.";
+    }).catch(function(){statusEl.textContent="That PDF could not be read."});
+    return;
+  }
   if(/[.](txt|md|csv|json|log)$/i.test(file.name)||/^text[/]/.test(file.type)){
     file.text().then(function(t){
       pendingAttach={kind:"text",name:file.name,text:t.slice(0,20000)};
@@ -1156,7 +1257,7 @@ function setAttachFile(file){
     }).catch(function(){statusEl.textContent="That file could not be read."});
     return;
   }
-  statusEl.textContent="Kelik can read images and text files right now. That file type is not supported yet.";
+  statusEl.textContent="Kelik can read images, text files and PDFs right now. That file type is not supported yet.";
 }
 document.getElementById("attachBtn").addEventListener("click",function(){document.getElementById("attachInput").click()});
 document.getElementById("attachInput").addEventListener("change",function(e){setAttachFile(e.target.files&&e.target.files[0])});
@@ -1370,6 +1471,7 @@ document.getElementById("cameraLook").addEventListener("click",function(){
 window.addEventListener("beforeunload",function(){stopCamera(true)});
 document.getElementById("typeForm").addEventListener("submit",function(e){e.preventDefault();var box=document.getElementById("typeBox");var text=box.value.trim();box.value="";
   if(pendingAttach&&pendingAttach.kind==="image"){var att=pendingAttach;clearAttach();sendImage(att,text);return}
+  if(pendingAttach&&pendingAttach.kind==="pdf"){var pf=pendingAttach;clearAttach();sendPdf(pf,text);return}
   if(pendingAttach&&pendingAttach.kind==="text"){var tf=pendingAttach;clearAttach();ask((text||"Read this file and tell me what it says.")+"\\n\\n[Attached file: "+tf.name+"]\\n"+tf.text,true);return}
   if(text)ask(text,true)});
 var Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;

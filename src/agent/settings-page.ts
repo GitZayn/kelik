@@ -181,6 +181,15 @@ export function settingsHtml(version = ""): string {
   <div class="row"><button type="button" class="deny" id="deleteScreenNotes">Delete all screen notes</button></div>
 </section>
 
+<section><h2>Long-term memory</h2>
+  <label class="check"><input id="longMemoryConsent" type="checkbox"> Remember my preferences and projects on this computer (off by default)</label>
+  <p class="hint">Only when you turn this on and approve each item: Kelik remembers preferences/projects on this PC only, never sent anywhere. View, edit or delete them here any time. Episodic memories (what happened) expire after the retention below; preferences, projects and facts do not expire.</p>
+  <label for="longMemoryRetentionDays">Episodic memory retention (days, 0 = keep forever)</label>
+  <input id="longMemoryRetentionDays" type="number" min="0" max="3650" step="1" value="90">
+  <ul id="longMemoryList"></ul>
+  <div class="row"><button type="button" class="deny" id="deleteLongMemory">Delete all memories</button></div>
+</section>
+
 <section><h2>Shortcut</h2>
   <label for="shortcut">Global shortcut to open Kelik</label>
   <input id="shortcut" placeholder="CmdOrCtrl+Shift+K">
@@ -237,6 +246,25 @@ function fill(s){S=s;
   var notes=(s.screenLearning&&s.screenLearning.notes)||[];
   if(!notes.length){var li2=document.createElement("li");li2.textContent="No screen notes. Turn it on above only if you want Kelik to learn from your screen.";sl.appendChild(li2)}
   notes.slice(0,20).forEach(function(n){var li=document.createElement("li");li.textContent=new Date(n.at).toLocaleString()+" — "+n.text+(n.windowTitle?" ("+n.windowTitle+")":"");sl.appendChild(li)});
+  el("longMemoryConsent").checked=!!(s.longMemory&&s.longMemory.consent);
+  el("longMemoryRetentionDays").value=(s.longMemory&&typeof s.longMemory.retentionDays==="number")?s.longMemory.retentionDays:90;
+  var lm=el("longMemoryList");lm.innerHTML="";
+  var mems=(s.longMemory&&s.longMemory.items)||[];
+  if(!mems.length){var li3=document.createElement("li");li3.textContent="Nothing remembered yet.";lm.appendChild(li3)}
+  mems.forEach(function(m){var li=document.createElement("li");li.textContent="("+m.kind+") "+m.text+" ";
+    var eb=document.createElement("button");eb.type="button";eb.textContent="Edit";
+    eb.addEventListener("click",function(){
+      li.innerHTML="";
+      var input=document.createElement("input");input.type="text";input.value=m.text;input.maxLength=500;input.setAttribute("aria-label","Edit memory");
+      var sb=document.createElement("button");sb.type="button";sb.textContent="Save memory";
+      sb.addEventListener("click",function(){var text=input.value.trim();if(!text){el("saved").textContent="A memory cannot be empty — delete it instead.";return}
+        if(S&&S.longMemory)S.longMemory.items=S.longMemory.items.map(function(x){return x.id===m.id?{id:x.id,kind:x.kind,text:text,at:Date.now()}:x});
+        save("Memory updated.")});
+      var cb=document.createElement("button");cb.type="button";cb.textContent="Cancel";
+      cb.addEventListener("click",function(){fill(S)});
+      li.appendChild(input);li.appendChild(sb);li.appendChild(cb);input.focus()});
+    li.appendChild(eb);
+    var b=document.createElement("button");b.type="button";b.textContent="Delete";b.addEventListener("click",function(){if(S&&S.longMemory)S.longMemory.items=S.longMemory.items.filter(function(x){return x.id!==m.id});save("Memory deleted.")});li.appendChild(b);lm.appendChild(li)});
   el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);
   var hist=(s.learning&&s.learning.history)||[];
   el("learnCount").textContent="Learning: "+(!s.learning||s.learning.enabled!==false?"on":"off")+" · "+(((s.learning&&s.learning.corrections)||[]).length+hist.length)+" things learned on this PC.";
@@ -268,6 +296,7 @@ function collect(){return{version:1,
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value},
   connectors:(S&&S.connectors)||{},
+  longMemory:{consent:el("longMemoryConsent").checked,retentionDays:el("longMemoryRetentionDays").value===""?90:Math.max(0,Math.min(3650,Math.floor(Number(el("longMemoryRetentionDays").value)||0))),items:(S&&S.longMemory&&S.longMemory.items)||[]},
   history:(S&&S.history)||[]};}
 function save(msg){fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
   .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
@@ -284,6 +313,7 @@ el("testApiBtn").addEventListener("click",function(){
   }).catch(function(){out.textContent="✗ Could not run the API test. Is Kelik running on this computer?"});});
 el("theme").addEventListener("change",applyTheme);
 el("apiKeyShow").addEventListener("change",function(){el("apiKey").type=el("apiKeyShow").checked?"text":"password"});
+el("deleteLongMemory").addEventListener("click",function(){if(S&&S.longMemory)S.longMemory.items=[];save("All memories deleted from this computer.")});
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){

@@ -11,6 +11,7 @@ import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
 import type { LearnedCorrection, ScreenNote, CommandNote } from "./learning.js";
 import { PC_SCOPES, type GrantDuration, type PcScope } from "./permissions.js";
 import { normalizeConnectors, type ConnectorsState } from "./connectors.js";
+import { defaultLongMemory, normalizeLongMemory, type LongMemoryState } from "./long-memory.js";
 
 export interface KelikSettings {
   version: 1;
@@ -35,6 +36,8 @@ export interface KelikSettings {
   screenLearning: { enabled: boolean; notes: ScreenNote[] };
   /** Connected apps (Gmail/Calendar/Drive/YouTube/Facebook). Tokens local-only, redacted. */
   connectors: ConnectorsState;
+  /** Long-term memory: consent OFF by default, PC only, view/delete anytime. */
+  longMemory: LongMemoryState;
 }
 
 export function defaultSettings(): KelikSettings {
@@ -53,6 +56,7 @@ export function defaultSettings(): KelikSettings {
     learning: { enabled: true, corrections: [], history: [], shareSignals: false },
     screenLearning: { enabled: false, notes: [] },
     connectors: {},
+    longMemory: defaultLongMemory(),
   };
 }
 
@@ -138,6 +142,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
         : [],
     },
     connectors: normalizeConnectors(s.connectors),
+    longMemory: normalizeLongMemory(s.longMemory),
     history: Array.isArray(s.history)
       ? s.history.filter((h: any) => h && typeof h.request === "string").slice(-200).map((h: any) => ({ at: Number(h.at) || 0, request: String(h.request).slice(0, 500), reply: String(h.reply ?? "").slice(0, 500) }))
       : [],

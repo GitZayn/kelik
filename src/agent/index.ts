@@ -6,6 +6,13 @@
  * the agent never touches the user's computer without a grant. */
 export * from "./types.js";
 export * from "./memory.js";
+export * from "./knowledge.js";
+export * from "./knowledge-corpus.js";
+export * from "./knowledge-routing.js";
+export * from "./long-memory.js";
+export * from "./work-memory.js";
+export * from "./self-knowledge.js";
+export * from "./provider-adapter.js";
 export * from "./verify.js";
 export * from "./action-verify.js";
 export * from "./reply-style.js";

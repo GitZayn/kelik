@@ -243,5 +243,10 @@ export function entityAnswer(message: string, historyText = ""): string | null {
     if (e.other && asks && !cricketCtx && !urdu) answer += " " + e.other;
     return answer;
   }
+  // Ambiguous unknown acronym: ask, never guess a meaning.
+  const amb = /^(?:what is|what does|tell me about)\s+([A-Z]{2,6})(?:\s+(?:mean|meaning|stands for))?$/i.exec(raw);
+  if (amb) return urdu
+    ? `${amb[1]} ke kai matlab ho sakte hain. Aap kis cheez ke baare mein pooch rahe hain — cricket, technology, ya kuch aur? Thora context bata dein, phir sahi jawab dunga.`
+    : `${amb[1]} can mean several different things. Which one do you mean — cricket, technology, or something else? Tell me a little context and I will answer the right one.`;
   return null;
 }

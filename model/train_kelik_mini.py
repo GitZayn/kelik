@@ -33,6 +33,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 42
+# Aligned with the shipped weights/metrics version (model/kelik-mini-metrics.json).
+# Bump this only together with shipping new weights + metrics; a candidate
+# retrain must not silently claim a new version.
+MODEL_VERSION = "6.6.0"
 EMBED_DIM = 64
 HIDDEN_DIM = 128
 EPOCHS = 60  # early stopping: 60 epochs beat 170 on real external held-out (80.2% vs 78.4%)
@@ -439,8 +443,26 @@ SNIPS_MAP = {
     "GetPlaceDetails": "search_web", "GetDirections": "search_web",
     "GetTrafficInformation": "search_web", "ComparePlaces": "search_web",
     "BookRestaurant": "add_booking", "RequestRide": "add_booking",
-    "ShareCurrentLocation": "write_file", "ShareETA": "write_file",
 }
+# CLINC150 -> Kelik intents. tell_joke / meaning_of_life / translate all go
+# to conversation_chat: there is no joke/philosophy/translate intent among
+# the 35, and the conversation route is answered directly by the chat model
+# (which can tell the joke, discuss meaning, and translate the text), while
+# greeting_help is only hello/help and search_web would fire a web search
+# for a request that needs no live information. This matches MASSIVE
+# general_joke/general_quirky -> conversation_chat above.
+CLINC_MAP = {"oos": "unknown_noise", "play_music": "play_music",
+             "what_song": "play_music", "tell_joke": "conversation_chat",
+             "weather": "search_web", "definition": "search_web",
+             "meaning_of_life": "conversation_chat",
+             "translate": "conversation_chat",
+             "shopping_list": "write_file", "change_language": "settings",
+             "whisper_mode": "settings", "timer": "settings",
+             "alarm": "settings", "reminder": "write_file",
+             "restaurant_reservation": "add_booking",
+             "accept_reservations": "add_booking",
+             "schedule_meeting": "add_booking",
+             "meeting_schedule": "add_booking"}
 ROMAN_MARKERS = {"hai","hain","nahi","nhi","mera","meri","tum","aap","yar","yaar","acha","boht","bohat","kya","kyun","kaise","kese","aj","aaj","kal","dil","baat","kar","karo","raha","rahi","gaya","gayi","hoga","chahiye","wala","wali","bhi","to","se","mein","main","par","ko","ka","ki","ke","ne","tha","thi","ho","hun","mujhe","tumhe","apna","apni","log","ghar","kaam","waqt","zindagi","mohabbat","khushi","dukh"}
 
 def _mind_command(row):
@@ -552,7 +574,7 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
                     if text not in seen:
                         seen.add(text)
                         rows.append((text, intent))
-    extra_rows = [
+    built_in_extra_rows = [
         ("clothes chrome", "close_app"), ("cloze crome", "close_app"),
         ("place pasoori", "play_music"), ("pasori chalao", "play_music"),
         ("o pen chrome", "open_app"), ("crome kholo", "open_app"),
@@ -567,9 +589,14 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
         ("website banao driving school ke liye", "create_website"),
         ("salam kelik", "greeting_help"), ("kelik kese ho", "greeting_help"),
     ]
-    for text, intent in extra_rows:
+    for text, intent in built_in_extra_rows:
         for _ in range(30):
             rows.append(((rng.choice(PREFIXES) + text + rng.choice(SUFFIXES)).strip(), intent))
+    # Caller-supplied rows (e.g. central correction/outcome signals) must
+    # actually enter the dataset; historically the built-in list shadowed
+    # this argument and silently discarded it.
+    if extra_rows:
+        rows.extend((str(text), str(intent)) for text, intent in extra_rows)
 
     APPS = ["chrome","notepad","paint","paint 3d","calculator","spotify",
             "whatsapp","edge","firefox","word","excel","file explorer",
@@ -677,7 +704,7 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
         added = 0
         for row in json.loads(af.read_text()):
             words = row.get("text", "").split()
-            for i in range(0, max(0, len(words) - 7), 7):
+            for i in range(0, len(words), 7):
                 snip = words[i:i + 7]
                 if len(snip) == 7 and not (set(snip) & banned) and added < 350:
                     rows.append((" ".join(snip), "unknown_noise"))
@@ -689,25 +716,14 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
             if str(j.get("intent_category", "")).startswith("Benign"):
                 for k in ("english", "roman_urdu", "code_switched"):
                     if j.get(k):
-                        rows.append((j[k].lower(), "search_web"))
+                        rows.append((j[k].lower(), "conversation_chat"))
 
     # CLINC150 (CC-BY-3.0): OOS -> unknown_noise, mapped intents.
     clf = ext / "clinc.json"
     if clf.exists():
-        clinc_map = {"oos": "unknown_noise", "play_music": "play_music",
-                     "what_song": "play_music", "tell_joke": "greeting_help",
-                     "weather": "search_web", "definition": "search_web",
-                     "meaning_of_life": "search_web", "translate": "search_web",
-                     "shopping_list": "write_file", "change_language": "settings",
-                     "whisper_mode": "settings", "timer": "settings",
-                     "alarm": "settings", "reminder": "write_file",
-                     "restaurant_reservation": "add_booking",
-                     "accept_reservations": "add_booking",
-                     "schedule_meeting": "add_booking",
-                     "meeting_schedule": "add_booking"}
         cc: dict[str, int] = {}
         for row in json.loads(clf.read_text()):
-            intent = clinc_map.get(row.get("intent", ""))
+            intent = CLINC_MAP.get(row.get("intent", ""))
             if intent and cc.get(intent, 0) < (350 if intent == "unknown_noise" else 200) and 2 <= len(row["text"].split()) <= 14:
                 rows.append((row["text"], intent))
                 cc[intent] = cc.get(intent, 0) + 1
@@ -739,11 +755,8 @@ def build_dataset(rng: np.random.Generator, external: bool = True, extra_rows=No
                     if conv > 450:
                         continue
                 rows.append((j["text"], j["intent"]))
-    # Central learning signals (consented corrections/outcomes
-    # from the Cloudflare dataset) join training here — the
-    # dataset lives centrally, never on user PCs.
-    if extra_rows:
-        rows.extend(extra_rows)
+    # Caller-supplied extra_rows (central learning signals) were added
+    # once, above; do not extend again here or they would double-count.
     rng.shuffle(rows)
     return rows
 
@@ -759,35 +772,74 @@ def tokenize(text: str) -> list[str]:
 
 
 def clean_rows(rows):
-    """Drop texts labelled with two intents equally (ambiguous)."""
+    """Normalize, resolve label conflicts, and deduplicate exact utterances.
+
+    Keeping one copy per text prevents repeated synthetic variants from
+    dominating the objective and makes text-grouped evaluation meaningful.
+    Tied labels are discarded rather than guessed.
+    """
     from collections import Counter
     by = {}
     for text, intent in rows:
+        text = " ".join(str(text).lower().split())
+        if not text or intent not in TEMPLATES:
+            continue
         by.setdefault(text, Counter())[intent] += 1
     out = []
-    for text, counter in by.items():
-        top = counter.most_common()
-        if len(top) > 1 and top[0][1] == top[1][1]:
+    for text, counter in sorted(by.items()):
+        ranked = counter.most_common()
+        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
             continue
-        out.extend([(text, top[0][0])] * top[0][1])
+        out.append((text, ranked[0][0]))
     return out
+
+
+def grouped_split(rows, rng, test_fraction=0.15):
+    """Split by normalized utterance; preserve training multiplicity only.
+
+    Repeated training rows can encode deliberate sample weights. All copies
+    stay in the training partition, while held-out evaluation gets one row
+    per unique utterance so repeats cannot inflate accuracy.
+    """
+    from collections import Counter, defaultdict
+    grouped = defaultdict(list)
+    for text, intent in rows:
+        key = " ".join(str(text).lower().split())
+        if key and intent in TEMPLATES:
+            grouped[key].append((key, intent))
+    by_intent = defaultdict(list)
+    for key, copies in grouped.items():
+        counts = Counter(intent for _, intent in copies)
+        ranked = counts.most_common()
+        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+            continue
+        label = ranked[0][0]
+        by_intent[label].append((key, copies))
+    train_rows, test_rows = [], []
+    for intent in sorted(by_intent):
+        groups = by_intent[intent]
+        order = rng.permutation(len(groups))
+        cut = int(len(groups) * (1.0 - test_fraction))
+        if len(groups) > 1:
+            cut = min(max(cut, 1), len(groups) - 1)
+        else:
+            cut = len(groups)
+        for j in order[:cut]:
+            train_rows.extend(groups[j][1])
+        for j in order[cut:]:
+            test_rows.append((groups[j][0], intent))
+    return train_rows, test_rows
 
 
 def train_model(rows, seed=SEED):
     """Stratified split, minibatch Adam, class weights. Returns
     (params, vocab, test_acc, per_intent, train_acc, n_train, n_test)."""
-    from collections import Counter, defaultdict
+    from collections import Counter
     rng = np.random.default_rng(seed)
     intents = sorted(TEMPLATES.keys())
     intent_index = {name: i for i, name in enumerate(intents)}
-    by = defaultdict(list)
-    for row in rows:
-        by[row[1]].append(row)
-    train_rows, test_rows = [], []
-    for rs in by.values():
-        idx = rng.permutation(len(rs)); cut = int(len(rs) * 0.85)
-        train_rows += [rs[j] for j in idx[:cut]]
-        test_rows += [rs[j] for j in idx[cut:]]
+    # Split by normalized utterance; repeated copies remain training-only weights.
+    train_rows, test_rows = grouped_split(rows, rng)
     freq = Counter()
     for text, _ in train_rows:
         for tok in set(tokenize(text)):
@@ -908,7 +960,7 @@ def main() -> None:
 
     metrics = {
         "model": "kelik-mini",
-        "version": "6.4.0",
+        "version": MODEL_VERSION,
         "trained": "from scratch, local CPU, NumPy only, no paid API, no GPU, no pretrained weights",
         "architecture": f"word+bigram embeddings ({EMBED_DIM}d) -> mean pool -> tanh hidden ({HIDDEN_DIM}) -> softmax over {len(intents)} intents",
         "datasetExamples": len(rows),
@@ -962,7 +1014,7 @@ export const KELIK_MINI_B2: readonly number[] = {fmt(b2)};
 
 export const KELIK_MINI_META = {{
   name: "kelik-mini",
-  version: "6.4.0",
+  version: "{MODEL_VERSION}",
   parameters: {param_count},
   datasetExamples: {len(rows)},
   testAccuracy: {round(test_acc, 4)},

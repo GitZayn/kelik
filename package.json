@@ -37,11 +37,13 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
-    "gen-grammar": "npm run build && node dist/cli.js grammar > grammar.json && node scripts/gen-textmate.mjs"
+    "gen-grammar": "npm run build && node dist/cli.js grammar > grammar.json && node scripts/gen-textmate.mjs",
+    "knowledge:build": "node scripts/build-knowledge-corpus.mjs",
+    "knowledge:check": "node scripts/build-knowledge-corpus.mjs --check"
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.48",
+  "version": "3.20.49",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",

@@ -104,7 +104,11 @@ function editDistance(a: string, b: string): number {
 }
 
 const COMMAND_WORDS = ["open","close","shut","quit","play","search","create","make","build","click","scroll","type","press","move","drag","read","write","delete","publish","stop","help","hello","chrome","edge","firefox","youtube","notepad","calculator","spotify","whatsapp","settings","terminal","paint","paint 3d","word","excel","mouse","pasoori","song","music","website","google","centre","center","left","right","down","up","double"];
-const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","spotify"]);
+const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","spotify",
+  // Kelik language keywords are never mis-hearings of commands:
+  // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
+  // questions are knowledge questions, not PC commands.
+  "page","head","body","form","image","source","alt","title","block","style","button","link","input","video","section","header","footer","kelik","compiler","studio","builder","error","missing","diagnostic"]);
 
 /**
  * Phonetic/fuzzy correction (3.20.42): a near-miss command word
@@ -121,6 +125,9 @@ export function correctHeardCommand(raw: string): string {
     if (i > 5) return word;
     const bare = word.toLowerCase().replace(/[^a-z]/g, "");
     if (!bare || COMMAND_WORDS.includes(bare) || PROTECTED.has(bare)) return word;
+    // All-caps tokens are code identifiers (PAGE, HEAD, KL3002),
+    // never dictation near-misses of a command word.
+    if (/^[A-Z][A-Z0-9_-]{2,}$/.test(word.replace(/[^A-Za-z0-9_-]/g, ""))) return word;
     let best = ""; let bestD = 99;
     for (const known of COMMAND_WORDS) {
       const d = editDistance(bare, known);
