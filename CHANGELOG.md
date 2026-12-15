@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.20.52] — TEST pre-release for Zain PC proof (2026-12-15)
+
+- Combined commands split into visible steps on every site:
+  open the named site directly, then mouse to the element,
+  click, type, search, verify. Decision loop reads Kelik's
+  own browser screen after each step and decides the next;
+  ads are detected (Sponsored/Ad, Skip/countdown), skipped
+  when possible, and the requested song must be playing
+  before Kelik says done. No partial-done claims.
+- Cursor corrected to a standard NW pointer everywhere.
+- Video call removed for now: voice call only, with stronger
+  echo suppression so Kelik does not hear its own voice.
+- Chat auto-scrolls to the bottom on send and receive;
+  duplicate message bubbles fixed.
+- Image attach reading kept; login route required.
+- Kelik Mini candidate G (AgentNet/WebVoyager/AssistantBench
+  derived + Mind2Web rebalance): overall held-out macro
+  47.5% -> 85.4%; Mind2Web dip 99.1% -> 94.8% accepted.
+- Pre-release only until Zain PC proof passes. npm/site
+  final promotion held.
+
 ## [3.20.51] — Browser agent fixes, consent Thursday learning (2026-12-15)
 
 - Chrome mentioned in a command is the place, not the action:

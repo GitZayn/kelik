@@ -725,7 +725,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               if (!execution) {
               const runOnce = async (plan) => {
                 try {
-                  return await withTimeout(onApproved(plan), 60000, "Action");
+                  return await withTimeout(onApproved(plan), 150000, "Action");
                 } catch (error) {
                   logError("action_failed", error, "/api/voice");
                   return { ok: false, message: cleanUserError(error) };
