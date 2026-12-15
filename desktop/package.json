@@ -28,50 +28,11 @@
       "error-log.cjs",
       {
         "filter": [
-          "voice-interface.js",
-          "permissions.js",
-          "desktop-features.js",
-          "settings.js",
-          "listen.js",
-          "settings-page.js",
-          "brain.js",
-          "heard.js",
-          "speak.js",
-          "kelik-mini.js",
-          "kelik-mini-weights.js",
-          "kelik-mini-weights-1.js",
-          "kelik-mini-weights-2.js",
-          "kelik-mini-weights-3.js",
-          "kelik-mini-weights-4.js",
-          "kelik-mini-weights-5.js",
-          "kelik-mini-weights-6.js",
-          "whisper.js",
-          "browser-page.js",
-          "web-answer.js",
-          "learning.js",
-          "learning-loop.js",
-          "image-understanding.js",
-          "image-point.js",
-          "image-generation.js",
-          "cloud-account.js",
-          "chat-history.js",
-          "work-memory.js",
-          "local-login.js",
-          "conversation.js",
-          "connectors.js",
-          "error-log.js",
-          "action-verify.js",
-          "reply-style.js"
+          "**/*.js",
+          "*.js"
         ],
-        "from": "../dist/agent",
-        "to": "kelik/dist/agent"
-      },
-      {
-        "filter": [
-          "auth.js"
-        ],
-        "from": "../dist/editor",
-        "to": "kelik/dist/editor"
+        "from": "../dist",
+        "to": "kelik/dist"
       },
       "!**/*.map"
     ],
@@ -137,5 +98,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.49"
+  "version": "3.20.50"
 }
