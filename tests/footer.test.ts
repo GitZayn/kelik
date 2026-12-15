@@ -202,9 +202,10 @@ describe("engine footer QA (spec 3.10.1)", () => {
   it("fails footer-contrast when the band text colour is unreadable", async () => {
     const generated = generateSite(BRIEF);
     const files = { ...generated.files };
+    // Make the footer band text the same colour as its background.
     files["layouts/main.kelik"] = (files["layouts/main.kelik"] ?? "").replace(
-      'BACKGROUND TOKEN "ink"\n        COLOR "#FFFFFF"\n        PADDING "48px 0 32px"',
-      'BACKGROUND TOKEN "ink"\n        COLOR "#0B4F6C"\n        PADDING "48px 0 32px"',
+      /(FOOTER[\s\S]*?BACKGROUND ")(#[0-9A-Fa-f]{6})("[\s\S]*?COLOR ")#[0-9A-Fa-f]{6}(")/,
+      (_m, a, bg, b, c) => `${a}${bg}${b}${bg}${c}`,
     );
     const report = await qaProjectFiles(files, { browser: false });
     const check = report.checks.find((c) => c.id === "footer-contrast");

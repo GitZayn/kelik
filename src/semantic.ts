@@ -3391,7 +3391,7 @@ class Analyzer {
     ) {
       this.reportError(
         "KL3042",
-        `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+447729820644"`,
+        `Invalid BUSINESS PHONE "${String(phone.value)}": expected a phone number such as "+44 7700 900123"`,
         phone.span,
       );
     }
@@ -7999,7 +7999,7 @@ class Analyzer {
           const closest = closestMatch(value, INPUT_TYPES);
           this.reportError(
             "KL3008",
-            `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE`,
+            `Invalid INPUT TYPE "${String(type.value)}": allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME`,
             type.span,
             closest === null
               ? undefined

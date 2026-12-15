@@ -39,7 +39,10 @@ describe("Windows 10/11 PC routing", () => {
     const ran: string[] = [];
     const r = await execute.executePlan({kind:"open-and-type",request:"notepad khol kar hello likh do",target:"notepad|hello"},
       {platform:"win32",typeDelayMs:0,execFile:(f:string,a:string[],_o:unknown,cb:(e:null,o:string,e2:string)=>void)=>{ran.push(f+" "+a.join(" "));cb(null,"","");}});
-    expect(r.ok).toBe(true); expect(r.message).toContain("hello");
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe("Notepad is open and I typed that in.");
     expect(ran.join(" ")).toContain("notepad");
+    const scripts = ran.map((line) => { const m = /-EncodedCommand\s+(\S+)/.exec(line); return m ? Buffer.from(m[1]!, "base64").toString("utf16le") : line; }).join(" ");
+    expect(scripts).toContain("SendWait('hello')");
   });
 });

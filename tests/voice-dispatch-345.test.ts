@@ -5,12 +5,14 @@ import { normalizeSettings } from "../src/agent/settings.js";
 import { settingsHtml } from "../src/agent/settings-page.js";
 
 describe("voice transcript dispatch (3.20.45)", () => {
-  it("step log shows heard/understood/doing and timeouts unstick busy", () => {
+  it("step log shows heard/transcript, no command log, timeouts unstick busy", () => {
     const html = voiceInterfaceHtml("3.20.45");
     expect(html).toContain('id="stepLog"');
     expect(html).toContain('step("Heard: "');
     expect(html).toContain('step("Transcript: "');
-    expect(html).toContain('step("Doing: "');
+    // No command-log "Doing:/Understood:" lines (natural style).
+    expect(html).not.toContain('step("Doing: "');
+    expect(html).not.toContain("Understood:");
     // Reply lives in its bubble only — repeating it in the
     // step log was Zain's "har bat repeat" complaint.
     expect(html).not.toContain('step("Reply: "');

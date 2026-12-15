@@ -78,12 +78,12 @@ describe("brief validation", () => {
     // and creation failed even though a phone number was given.
     const result = validateBrief({
       name: "Quote Co", type: "trades", tagline: "", description: "  ", hoursText: "",
-      contact: { phone: "07729 820644", email: "", whatsapp: "" },
+      contact: { phone: "07700 900123", email: "", whatsapp: "" },
       location: { city: "", areas: [] },
       services: [{ name: "Boiler repair", price: "", description: "" }],
     });
     expect(result.ok).toBe(true);
-    expect(result.brief?.contact?.phone).toBe("07729820644");
+    expect(result.brief?.contact?.phone).toBe("07700900123");
     expect(result.brief?.contact?.whatsapp).toBeUndefined();
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
   });
@@ -92,9 +92,9 @@ describe("brief validation", () => {
     for (const [input, expected] of [
       ["+44 7482 795329", "+447482795329"],
       ["0044 7482 795329", "+447482795329"],
-      ["(07729) 820-644", "07729820644"],
+      ["(07700) 900-123", "07700900123"],
       [447482795329, "447482795329"],
-      ["  +92 315 3289571 ", "+923153289571"],
+      ["  +92 300 0000000 ", "+923000000000"],
     ] as const) {
       const result = validateBrief({ name: "X", type: "trades", contact: { whatsapp: input } });
       expect(result.ok).toBe(true);
@@ -123,7 +123,7 @@ describe("brief validation", () => {
 });
 
 describe("generation", () => {
-  it("generates a complete 5-page project that compiles and verifies", () => {
+  it("generates a complete 6-page project (incl. 404) that compiles and verifies", () => {
     const result = generateSite(DEMO_BRIEF);
     expect(result.ok).toBe(true);
     expect(result.pages.map((p) => p.path)).toEqual([
@@ -132,6 +132,7 @@ describe("generation", () => {
       "prices.html",
       "about.html",
       "contact.html",
+      "404.html",
     ]);
     for (const expected of [
       "kelik.json",

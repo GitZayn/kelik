@@ -175,7 +175,12 @@ END PAGE
       ),
     );
     expect(html).toMatch(/\.callbar a[^{]*\{[^}]*white-space:nowrap/);
-    expect(html).toContain("body{padding-bottom:96px}");
+    // Reserve = real bar height (incl. safe area) + 24px; the flat
+    // 96px stays as the no-var()/env() fallback. See
+    // tests/reveal-callbar-qa.test.ts for the full contract.
+    expect(html).toContain(
+      "body{padding-bottom:96px;padding-bottom:calc(var(--k-callbar-h) + 24px)}",
+    );
   });
 
   it("form labels sit 8px above their field on a 16px rhythm", () => {

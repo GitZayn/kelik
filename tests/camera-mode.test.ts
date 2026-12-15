@@ -22,7 +22,10 @@ describe("camera mode — desktop", () => {
   });
 
   it("permission asked only on user action, video only, honest errors", () => {
-    expect(page).toContain('getUserMedia({video:{facingMode:"user"');
+    // Desktop webcams reject strict facingMode:"user" — ideal
+    // constraint first, then any-camera fallback (video only).
+    expect(page).toContain('gum({video:{facingMode:{ideal:"user"}');
+    expect(page).toContain("gum({video:true,audio:false})");
     expect(page).toContain("audio:false");
     expect(page).toContain("NotAllowedError");
     expect(page).toContain("Privacy and security, Camera");

@@ -106,7 +106,7 @@ describe("close Chrome command", () => {
     };
     const done = await executePlan({ kind: "close-app", request: "close Chrome", target: "Chrome" }, d);
     expect(done.ok).toBe(true);
-    expect(done.message).toContain("Closed Chrome");
+    expect(done.message).toBe("Chrome is closed.");
     expect(ran).toEqual(["taskkill /IM chrome.exe"]);
     expect(ran.join(" ")).not.toContain("/F");
   });
@@ -163,7 +163,7 @@ describe("mouse control", () => {
     const dbl = await run("double click");
     expect(dbl.r.message).toContain("Double-clicked");
     expect(dbl.script.match(/mouse_event\(0x0002/g)).toHaveLength(2);
-    expect((await run("scroll down")).r.message).toBe("Scrolled down.");
+    expect((await run("scroll down")).r.message).toBe("Scrolled down a bit.");
     const move = await run("move the mouse to the centre");
     expect(move.r.message).toContain("centre");
     expect(move.script).toContain("SetCursorPos");

@@ -31,6 +31,8 @@ describe("conversation / question / hotel routing", () => {
   it("songs and apps unchanged; UI label is friendly", () => {
     expect(parseVoiceIntent("play pasoori").kind).toBe("play-song");
     expect(parseVoiceIntent("open chrome").kind).toBe("open-app");
-    expect(voiceInterfaceHtml()).toContain('"conversation":"conversation"');
+    // No internal kind label in the UI at all (natural reply
+    // style): never "Understood: unknown/conversation".
+    expect(voiceInterfaceHtml()).not.toContain("Understood:");
   });
 });

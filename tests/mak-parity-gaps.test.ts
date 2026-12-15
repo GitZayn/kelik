@@ -210,11 +210,13 @@ describe("LIST MARKER traffic (html)", () => {
 describe("header social NAV nowrap (html)", () => {
   const html = compile(MAK, { target: "html" }).html as string;
 
-  it("header row and nav stay on one line on desktop, shrinking", () => {
+  it("header row stays one line; nav wraps instead of truncating", () => {
     expect(html).toMatch(/header \.wrap\{[^}]*display:flex[^}]*flex-wrap:nowrap/);
     expect(html).toMatch(/header \.wrap>\*\{min-width:0\}/);
+    // Nav links wrap to a second line rather than clipping long
+    // labels ("Manua…") on many-page sites.
     expect(html).toMatch(
-      /header nav\{[^}]*display:flex[^}]*flex-wrap:nowrap[^}]*min-width:0[^}]*overflow-x:auto/,
+      /header nav\{[^}]*display:flex[^}]*flex-wrap:wrap[^}]*overflow-x:visible/,
     );
     expect(html).toMatch(/header nav a\{[^}]*flex:none[^}]*white-space:nowrap/);
     // Social links grouped in a header DIV get the same treatment.

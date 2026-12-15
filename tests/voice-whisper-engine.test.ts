@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -118,7 +118,11 @@ describe("Whisper hearing engine spec (pinned, verified downloads)", () => {
     const paths = whisperPaths(dir);
     mkdirSync(join(paths.engineDir, "Release"), { recursive: true });
     writeFileSync(paths.exe, "exe");
-    writeFileSync(paths.model, Buffer.alloc(WHISPER_ENGINE.modelBytes));
+    // Sparse file at the exact model size: writing 59 MB of zeros
+    // per run leaked into /tmp (tmpfs) until it filled and this
+    // test failed with ENOSPC. Size check still sees modelBytes.
+    writeFileSync(paths.model, "");
+    truncateSync(paths.model, WHISPER_ENGINE.modelBytes);
     const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(100)]);
     const execImpl = (_f: string, args: string[], _o: unknown, cb: (e: Error | null, s: string, s2: string) => void) => {
       expect(args).toContain("--prompt");
@@ -229,10 +233,10 @@ describe("MCP generate+zip returns quickly; timeout is honest", () => {
 
 describe("Kelik Mini v6 (model upgraded again)", () => {
   it("is v6: 35 intents, honest held-out", () => {
-    expect(KELIK_MINI_META.version).toBe("6.4.0");
+    expect(KELIK_MINI_META.version).toBe("6.6.0");
     expect(KELIK_MINI_INTENTS.length).toBe(35);
-    expect(KELIK_MINI_META.datasetExamples).toBe(26_760);
-    expect(KELIK_MINI_META.parameters).toBe(866_531);
+    expect(KELIK_MINI_META.datasetExamples).toBe(34_747);
+    expect(KELIK_MINI_META.parameters).toBe(1_189_411);
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
     expect(KELIK_MINI_META.testAccuracy).toBeLessThanOrEqual(1);
   });
@@ -337,7 +341,9 @@ describe("Kelik Browser + Kelik cursor + secure card", () => {
   it("voice page has secure entry card that never sends the value", () => {
     const html = voiceInterfaceHtml("3.20.43");
     expect(html).toContain("Secure entry");
-    expect(html).toContain("never types passwords into websites");
+    // Secure-card wording: user types it on the login page themselves.
+    expect(html).toContain("you type it yourself");
+    expect(html).toContain("Kelik never types or stores it");
     expect(html).toContain("not sent anywhere");
     expect(html).not.toContain("secureInput\").value})");
   });

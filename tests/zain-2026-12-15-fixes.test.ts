@@ -177,7 +177,7 @@ describe("live talk snapshot only for visual questions", () => {
     expect(src).toContain("hideImage?null:att.previewDataUrl");
     // Realtime: 550ms silence wait (was 800), barge-in present,
     // hearing indicator, short spoken reply in live talk.
-    expect(src).toContain("silenceMs>550");
+    expect(src).toContain("silenceMs>360");
     expect(src).toContain("stopSpeakingNow()");
     expect(src).toContain("Hearing you");
     expect(src).toContain("sentences.slice(0,2)");

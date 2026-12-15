@@ -61,7 +61,7 @@ describe("talks like a person", () => {
     const bad = conversationalReply("sign in button click karo", false, "Sign in nahi mila.", "mouse");
     expect(bad).not.toContain("I could not do that");
     expect(bad).toContain("Naam bata do");
-    expect(conversationalReply("open Chrome", true, "Opening Chrome.", "open-app")).toBe("Opening Chrome. Anything else?");
+    expect(conversationalReply("open Chrome", true, "Opening Chrome.", "open-app")).not.toMatch(/^Opening/);
     expect(parseVoiceIntent("hello").summary).toContain("what shall we do today"); // English greeting by default
     expect(parseVoiceIntent("hello").summary).not.toContain("bolo");
   });

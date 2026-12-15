@@ -39,8 +39,10 @@ describe("no repeated replies — desktop", () => {
     expect(page).toContain("function isOwnEcho(text)");
     expect(page).toContain("Ignored Kelik's own voice echo");
     expect(page).toContain("Ignored a duplicate hearing of the same words.");
-    // Own speaker voice must not barge-in over Kelik itself.
-    expect(page).toContain("kelikSpeaking?Math.max(0.06,noiseFloor*6)");
+    // Own speaker voice must not barge-in over Kelik itself:
+    // energy alone never stops TTS, the transcript decides.
+    expect(page).not.toContain("kelikSpeaking?Math.max(0.06,noiseFloor*6)");
+    expect(page).toContain("if(duringSpeech&&isOwnEcho(d.text))");
   });
 
   it("same turn cannot be sent twice while in flight", () => {
@@ -70,7 +72,9 @@ describe("no repeated replies — website agent", () => {
 
   webIt("live talk ignores its own spoken voice, one greeting only", () => {
     expect(web).toContain("function isOwnEcho(text)");
-    expect(web).toContain("if(!text||liveBusy||isOwnEcho(text))return;");
+    expect(web).toContain("if(!text||isOwnEcho(text))return;");
+    // Busy live talk queues the turn instead of dropping it.
+    expect(web).toContain("if(liveBusy){liveQueued=text;return}");
     expect(web).not.toContain("Live talk started. Speak");
     expect(web).toContain("await startCamera(true)");
   });

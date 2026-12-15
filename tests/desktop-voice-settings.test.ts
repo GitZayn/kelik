@@ -154,7 +154,8 @@ describe("Settings page inside Kelik", () => {
       expect(done.needsPermission).toBe(false);
       expect(ran).toEqual(["open-app"]);
       expect(done.execution.ok).toBe(true);
-      expect(done.reply).toBe("Opening Chrome. Anything else?");
+      expect(done.reply).not.toMatch(/^Opening/);
+      expect(done.reply.toLowerCase()).toContain("chrome");
     } finally {
       server.close();
     }

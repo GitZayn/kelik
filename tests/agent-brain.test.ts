@@ -100,7 +100,8 @@ describe("agent loop", () => {
     const result = await runKelikAgent("book a table", normalizeSettings(null), host);
     expect(result.handled).toBe(false);
     expect(result.reason).toBe("no-model");
-    expect(result.message).toContain("Gemini or Groq");
+    expect(result.message).toContain("add a free model key");
+    expect(result.message).not.toMatch(/Gemini|Groq|Brain:/);
   });
 
   it("risky steps need one yes; passwords are never typed", async () => {
@@ -127,7 +128,7 @@ describe("agent loop", () => {
     );
     expect(result.ok).toBe(true);
     expect(acted).toEqual([]);
-    expect(result.steps[0]?.message).toContain("not in this task's ALLOW list");
+    expect(result.steps[0]?.message).toContain("not allowed for this task");
   });
 });
 

@@ -50,10 +50,16 @@ describe("brief defaults: nothing required", () => {
       { contact: { email: "not-an-email" } },
       { brand: { primary: "green" } },
       { services: "lots" },
-      { pages: ["moon"] },
+      { pages: "moon" },
+      { pages: [123] },
     ]) {
       expect(validateBrief(bad).ok).toBe(false);
     }
+    // Custom page slugs are valid (arbitrary page lists, Apex fix):
+    // "moon" is a custom page, not a format error.
+    const custom = validateBrief({ pages: ["home", "moon"] });
+    expect(custom.ok).toBe(true);
+    expect(custom.brief?.pages).toContain("moon");
   });
 
   it("generateSite({}) builds the full default site; pages:[home] is the blank site", () => {

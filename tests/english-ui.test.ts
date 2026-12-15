@@ -20,7 +20,7 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     for (const s of URDU_UI) expect(page, s).not.toContain(s);
     expect(page).toContain("Live talk");
     expect(page).toContain("Turn camera off");
-    expect(page).toContain('"conversation":"conversation"');
+    expect(page).not.toContain("Understood:");
   });
 
   it("website agent UI is English", () => {

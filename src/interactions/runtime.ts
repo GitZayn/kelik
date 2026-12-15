@@ -17,7 +17,11 @@
  * <dialog> (Esc/backdrop close, focus returns to the opener);
  * reveal animations are disabled under prefers-reduced-motion and
  * content is visible when JavaScript is absent (the k-js class
- * gates the hidden initial state).
+ * gates the hidden initial state). Reveal is an enhancement, never
+ * a gate: threshold 0 + rootMargin, a stuck-element check, an
+ * absolute fallback timeout, beforeprint/focus/full-height-resize
+ * instant reveals and print CSS all guarantee no section can stay
+ * blank in a screenshot, in print, or if the observer never fires.
  */
 
 import type { InteractionInventory } from "./model.js";
@@ -65,8 +69,38 @@ const ACCORDION_JS =
   "if(!multi&&!open){heads.forEach(function(o){if(o!==h){o.setAttribute('aria-expanded','false');var p=document.getElementById(o.getAttribute('aria-controls')||'');if(p)p.setAttribute('hidden','')}})}" +
   "h.setAttribute('aria-expanded',open?'false':'true');if(open)panel.setAttribute('hidden','');else panel.removeAttribute('hidden')})})});";
 
+/**
+ * Reveal runtime. The old threshold:0.12 could never fire for a
+ * section taller than ~8x the viewport (12% of it is never on
+ * screen at once), and nothing rescued content when the observer
+ * simply never ran — full-page screenshots (viewport resized to
+ * the whole document, capture before the .6s transition) and
+ * print (no scroll at all) showed blank sections. Layers, in
+ * order: threshold 0 with a rootMargin that starts the fade just
+ * before entry; a 1s stuck check for elements already in/above
+ * the viewport the observer missed; an absolute 3.5s fallback
+ * that reveals everything left (animation is polish, visible
+ * content is the contract — a section reached after that simply
+ * appears without animating); instant (transition-free) reveal
+ * on beforeprint, on keyboard focus landing inside a hidden
+ * section, and on a resize that makes the whole document fit
+ * the viewport (the full-page-screenshot shape), applied
+ * synchronously in the resize handler so the first painted
+ * frame after the resize is already opaque.
+ */
 const REVEAL_JS =
-  "var kRevealEls=kqa('[data-reveal]');if(kReduced()||!('IntersectionObserver' in window)){kRevealEls.forEach(function(el){el.classList.add('k-in')})}else{var kIO=new IntersectionObserver(function(entries){entries.forEach(function(en){if(en.isIntersecting){en.target.classList.add('k-in');kIO.unobserve(en.target)}})},{threshold:0.12});kRevealEls.forEach(function(el){kIO.observe(el)})}";
+  "var kRevealEls=kqa('[data-reveal]'),kIO=null;" +
+  "function kReveal(el,instant){if(el.classList.contains('k-in'))return;if(instant)el.classList.add('k-instant');el.classList.add('k-in');if(kIO)kIO.unobserve(el)}" +
+  "function kRevealAll(instant){kRevealEls.forEach(function(el){kReveal(el,instant)});if(kIO)kIO.disconnect()}" +
+  "if(kReduced()||!('IntersectionObserver' in window)){kRevealAll(true)}else{" +
+  "kIO=new IntersectionObserver(function(entries){entries.forEach(function(en){if(en.isIntersecting)kReveal(en.target,false)})},{threshold:0,rootMargin:'0px 0px 12% 0px'});" +
+  "kRevealEls.forEach(function(el){kIO.observe(el)});" +
+  "setTimeout(function(){var vh=window.innerHeight||document.documentElement.clientHeight;kRevealEls.forEach(function(el){if(!el.classList.contains('k-in')&&el.getBoundingClientRect().top<vh*1.12)kReveal(el,false)})},1000);" +
+  "setTimeout(function(){kRevealAll(false)},3500);" +
+  "window.addEventListener('beforeprint',function(){kRevealAll(true)});" +
+  "document.addEventListener('focusin',function(e){var el=e.target&&e.target.closest?e.target.closest('[data-reveal]'):null;if(el)kReveal(el,true)});" +
+  "window.addEventListener('resize',function(){var pending=kRevealEls.some(function(el){return !el.classList.contains('k-in')});if(pending&&document.documentElement.scrollHeight<=(window.innerHeight||0)+2)kRevealAll(true)})" +
+  "}";
 
 const COUNTDOWN_JS =
   "function kTickCountdown(){kqa('[data-countdown]').forEach(function(el){var target=el.getAttribute('data-countdown')||'';var ms=Date.parse(target.replace(' ','T'));if(isNaN(ms))return;var diff=ms-Date.now();var label=el.getAttribute('data-label')||'';var done=el.getAttribute('data-done')||'Countdown finished';" +
@@ -357,11 +391,17 @@ export const INTERACTIONS_CSS = [
   ".k-js [data-reveal=slide]{transform:translateY(24px)}",
   ".k-js [data-reveal=zoom]{transform:scale(.96)}",
   ".k-js [data-reveal].k-in{opacity:1;transform:none}",
+  // Instant reveal (print/focus/full-height resize): no transition,
+  // and !important so REVEALDURATION/DELAY rules cannot re-delay it.
+  ".k-js [data-reveal].k-instant{transition:none!important}",
   "[data-countdown]{font-variant-numeric:tabular-nums}",
   ".k-hours-badge{display:inline-block;padding:6px 12px;border-radius:999px;font-weight:700}",
   ".k-hours-badge.k-open{background:#e6f4ea;color:#137333}",
   ".k-hours-badge.k-closed{background:#fce8e6;color:#a50e0e}",
   "@media (prefers-reduced-motion: reduce){.k-js [data-reveal]{opacity:1;transform:none;transition:none}}",
+  // Print never scrolls, so unrevealed sections would print blank.
+  // !important beats the REVEALDURATION/DELAY rule appended later.
+  "@media print{.k-js [data-reveal]{opacity:1!important;transform:none!important;transition:none!important}}",
 ].join("");
 
 /**
@@ -378,6 +418,10 @@ export const FITLAB_CSS = [
   ".k-js [data-reveal=words]{opacity:1;transform:none}",
   ".k-js [data-reveal=words] .k-word{opacity:0;transform:translateY(8px);display:inline-block;transition:opacity .45s ease,transform .45s ease}",
   ".k-js [data-reveal=words].k-in .k-word{opacity:1;transform:none}",
+  // Word spans carry inline stagger transition-delays; only an
+  // !important transition:none makes instant/print reveal truly instant.
+  ".k-js [data-reveal=words].k-instant .k-word{transition:none!important}",
+  "@media print{.k-js [data-reveal=words] .k-word{opacity:1!important;transform:none!important;transition:none!important}}",
   ".k-vbg{position:absolute;inset:0;overflow:hidden;pointer-events:none}",
   ".k-vbg-poster,.k-vbg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}",
   ".k-vlight-open{position:relative;display:inline-block}",

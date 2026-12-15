@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONNECTORS, connectorStatuses, startConnect, exchangeCode,
-  parseConnectorCommand, connectorCommandReply, normalizeConnectors,
+  parseConnectorCommand, connectorCommandReply, normalizeConnectors, markBrowserConnected,
 } from "../src/agent/connectors.js";
 import { defaultSettings, normalizeSettings, redactSettings, exportSettings, mergeSettingsSave } from "../src/agent/settings.js";
 import { settingsHtml } from "../src/agent/settings-page.js";
@@ -12,14 +12,22 @@ describe("connectors framework", () => {
     for (const c of CONNECTORS) expect(c.fallbackUrl).toMatch(/^https:\/\//);
   });
 
-  it("honest placeholder: no OAuth client id = no fake connect, browser fallback offered", () => {
+  it("no OAuth client id = browser-connected flow opens Gmail, never fake OAuth", () => {
     const r = startConnect("gmail", { env: {}, redirectUri: "http://127.0.0.1/cb", state: "s" });
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
+    expect(r.ok).toBe(true);
+    if (r.ok && r.mode === "browser") {
+      expect(r.openUrl).toBe("https://mail.google.com/");
       expect(r.reason).toContain("not switched on yet");
       expect(r.reason).toContain("never sees your password");
-      expect(r.fallbackUrl).toBe("https://mail.google.com/");
-    }
+      expect(r.reason).toContain("browser-connected, not a direct account link");
+    } else throw new Error("expected browser mode");
+    const st = markBrowserConnected({}, "gmail");
+    const status = connectorStatuses(st, {}).find((x) => x.id === "gmail")!;
+    expect(status.connected).toBe(false);
+    expect(status.browserConnected).toBe(true);
+    expect(status.mode).toBe("browser");
+    expect(status.statusLabel).toContain("Browser-connected");
+    expect(normalizeConnectors(st).gmail?.mode).toBe("browser");
   });
 
   it("builds a real OAuth auth URL when a client id is configured", () => {
@@ -72,7 +80,7 @@ describe("connectors framework", () => {
     expect(parseConnectorCommand("disconnect facebook")).toEqual({ id: "facebook", action: "disconnect" });
     expect(parseConnectorCommand("play pasoori")).toBeNull();
     const r = connectorCommandReply({ id: "gmail", action: "connect" }, {}, {});
-    expect(r.reply).toContain("not switched on yet");
+    expect(r.reply).toContain("browser-connected");
     expect(r.openUrl).toBe("https://mail.google.com/");
     const open = connectorCommandReply({ id: "drive", action: "open" }, {}, {});
     expect(open.openUrl).toBe("https://drive.google.com/");
@@ -84,5 +92,7 @@ describe("connectors framework", () => {
     expect(html).toContain("/api/connectors");
     expect(html).toContain("never sees or types your password");
     expect(html).toContain("Open in browser");
+    expect(html).toContain("t.openUrl");
+    expect(html).toContain("browserConnected");
   });
 });

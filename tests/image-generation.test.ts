@@ -172,7 +172,7 @@ describe("image generation", () => {
       expect(chat?.turns[1].image?.dataUrl).toMatch(/^data:image\/png;base64,/);
       const html = voiceInterfaceHtml("test");
       expect(html).toContain("imageDataUrl");
-      expect(html).toContain('"image-generate":"image"');
+      expect(html).not.toContain("Understood:");
     } finally {
       server.close();
     }

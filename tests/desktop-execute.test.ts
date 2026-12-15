@@ -33,7 +33,13 @@ function deps(extra: Record<string, unknown> = {}) {
       cb(null, "done-output", "");
     },
     showMessage: () => {},
-    fetchImpl: async () => ({ text: async () => '{"videoId":"abc123XYZ_-"}' }),
+    // Realistic YouTube results shape: pickSongVideo requires the
+    // result TITLE to match the song (a bare videoId can be an ad /
+    // kids video — Zain got phonics instead of his song), so the
+    // mock must carry a matching title like the real page does.
+    fetchImpl: async () => ({ text: async () => JSON.stringify({ contents: [{ videoRenderer: {
+      videoId: "abc123XYZ_-", title: { runs: [{ text: "Pasoori - Official Audio" }] },
+    } }] }) }),
     trashItem: async () => {},
     ...extra,
   };
@@ -50,7 +56,8 @@ describe("approved plan execution", () => {
     expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(true);
     const played = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, d);
     expect(played.ok).toBe(true);
-    expect(played.message).toContain("Playing Pasoori");
+    // Natural reply (reply-style): "Enjoy — Pasoori … is playing."
+    expect(played.message).toMatch(/Pasoori.*(is playing|is on)/);
     expect(d.opened).toContain("https://www.youtube.com/watch?v=abc123XYZ_-&autoplay=1");
     const noLookup = deps({ fetchImpl: async () => { throw new Error("offline"); } });
     const fallback = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, noLookup);
@@ -76,11 +83,13 @@ describe("approved plan execution", () => {
     let trashed = "";
     const del = await executePlan(
       { kind: "delete-file", request: "delete notes.txt", target: "notes.txt" },
-      { ...d, trashItem: async (f: string) => { trashed = f; } },
+      { ...d, trashItem: async (f: string) => { trashed = f; const { unlinkSync } = await import("node:fs"); unlinkSync(f); } },
     );
     expect(del.ok).toBe(true);
     expect(trashed).toBe(file);
-    expect(del.message).toContain("Recycle Bin");
+    // Natural reply: "Notes.txt is in the bin — you can bring it back…"
+    expect(del.message).toContain("is in the bin");
+    expect(del.message).toContain("bring it back");
   });
 
   it("runs commands and installs with winget, showing output", async () => {
@@ -154,7 +163,7 @@ describe("approved plan execution", () => {
     const noBrowser = deps({ openExternal: async () => { throw new Error("no browser"); } });
     const site = await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, noBrowser);
     expect(site.ok).toBe(false);
-    expect(site.message).toContain("could not open");
+    expect(site.message).toContain("couldn't open https://youtube.com");
     const created = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
     expect(created.ok).toBe(true);
     expect(d.opened.some((u) => u.startsWith("file:") && u.includes("Kelik%20Websites"))).toBe(true);
