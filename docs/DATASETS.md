@@ -196,3 +196,35 @@ third-party data above keeps its own licence.
   add_page examples stay in the synthetic file for the next
   retrain, and a deterministic page+add guard covers routing
   meanwhile.
+
+## Zain dataset list audit (2026-12-15)
+
+Full table: `model/candidate-datasets-2026-12-15/AUDIT.md`.
+Kelik Mini is an intent model, not an LLM, so pretraining corpora
+(FineWeb, FineWeb-Edu, RedPajama-1T, Dolma, SlimPajama, The Stack
+v2, CodeSearchNet) and code/math SFT sets are future-LLM material
+only; none downloaded. Non-commercial sets are not used in Kelik:
+Alpaca (CC-BY-NC-4.0), No Robots (CC-BY-NC-4.0), UltraChat
+original (CC-BY-NC-4.0; the stingning copy's MIT tag conflicts
+with the original licence, so it is not relied on — the MIT
+HuggingFaceH4/ultrachat_200k sample above stays). OpenHermes-2.5
+carries no clear licence on its card and mixes GPT-4/ShareGPT
+sources; not used. LMSYS-Chat-1M is gated under a custom
+agreement (commercial training allowed, no redistribution,
+deletion on demand); not used. WildChat is ODC-BY-1.0 but real
+user chats with PII/toxicity risk; candidate only with heavy
+filtering. Eval sets are never trained on: HumanEval (164, MIT),
+MBPP test (500, CC-BY-4.0), GSM8K test (1,319, MIT), MATH test,
+APPS test — contamination warning applies to any future Kelik
+LLM benchmark claim.
+
+- **databricks-dolly-15k** — Databricks. Licence: CC-BY-SA-3.0
+  (commercial use allowed, attribution + share-alike on the
+  derived data portion).
+  https://huggingface.co/datasets/databricks/databricks-dolly-15k
+  600 short human-written instruction prompts (no context, no
+  responses) sampled across the train split into
+  `model/candidate-datasets-2026-12-15/dolly-prompts-candidate.jsonl`
+  as `conversation_chat` candidates for the next training round;
+  every 5th row to be held out when wired in, same as OASST.
+  Candidate only — shipped weights untouched.

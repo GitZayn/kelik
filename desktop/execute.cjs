@@ -11,6 +11,7 @@
 const { execFile: defaultExecFile, spawn: defaultSpawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const fsDefault = require("node:fs");
+const { cleanUserMessage } = require("./error-log.cjs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -234,7 +235,7 @@ function slug(text) {
  *   listNetworkDevices }
  * Returns { ok, message } — message is shown to the user.
  */
-async function executePlan(plan, deps = {}) {
+async function executePlanInner(plan, deps = {}) {
   const platform = deps.platform || process.platform;
   const home = deps.home || os.homedir();
   const fs = deps.fs || fsDefault;
@@ -267,7 +268,7 @@ async function executePlan(plan, deps = {}) {
       // and then we say so plainly.
       const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pakistani song";
       const direct = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{6,})/.exec(song);
-      let videoId = direct ? direct[1] : null;
+      let videoId = direct ? direct[1] : null; let videoTitle = "";
       if (!videoId) {
         try {
           const fetchImpl = deps.fetchImpl || globalThis.fetch;
@@ -275,14 +276,14 @@ async function executePlan(plan, deps = {}) {
             headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36", "accept-language": "en-US,en;q=0.9" },
           });
           const html = await res.text();
-          const m = /"videoId":"([\w-]{6,})"/.exec(html);
-          if (m) videoId = m[1];
+          const pick = pickSongVideo(html, song);
+          if (pick) { videoId = pick.id; videoTitle = pick.title; }
         } catch { /* fall through to search */ }
       }
       if (videoId) {
         const opened = await openUrl(openExternal, `https://www.youtube.com/watch?v=${videoId}&autoplay=1`);
         return opened.ok
-          ? done(`Playing ${song} on YouTube now.`)
+          ? done(`Playing ${videoTitle || song} on YouTube now.`)
           : fail(`I found ${song} but could not open your browser (${opened.error}). Nothing was played.`);
       }
       const opened = await openUrl(openExternal, `https://www.youtube.com/results?search_query=${encodeURIComponent(song)}`);
@@ -506,6 +507,45 @@ async function executePlan(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      // Mouse test / "show mouse": visible labelled cursor gliding
+      // in Kelik Browser first (Zain: claim without cursor seen).
+      // Only claim when the overlay reports visible + moved.
+      if (/\b(test (the )?mouse|mouse test|show (the )?mouse)\b/.test(want)
+        && deps.browserPage && typeof deps.browserPage.cursorTest === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function")
+          await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+          });
+        const proof = await deps.browserPage.cursorTest().catch(() => null);
+        if (proof && proof.visible && proof.moved)
+          return done("See the green Kelik cursor? It glided across Kelik Browser — that's my mouse.");
+        return fail("I tried to show my cursor in Kelik Browser but couldn't confirm it was visible. Nothing was clicked.");
+      }
+      // Generic targets: "click any video" / "first video" means
+      // the first visible thumbnail/title, never a link named
+      // "video". Same for any/first link or button.
+      const generic = /\bclick\s+(?:on\s+)?(?:any|first|a|the)\s+(video|thumbnail|link|button)\b/.exec(want)
+        || /^\s*(any|first)\s+(video|thumbnail|link|button)\s*$/.exec(String(target || "").toLowerCase());
+      if (generic && deps.browserPage) {
+        if (typeof deps.browserPage.ensureOpen === "function") {
+          const state = await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+            return null;
+          });
+          if (state && state.asked)
+            return done(`I opened Kelik Browser on the side. Which website should I click a ${generic[1]} on?`);
+        }
+        let clicked = false;
+        if ((generic[1] === "video" || generic[1] === "thumbnail")
+          && typeof deps.browserPage.clickVideo === "function")
+          clicked = await deps.browserPage.clickVideo().catch(() => false);
+        else if (typeof deps.browserPage.clickGeneric === "function")
+          clicked = await deps.browserPage.clickGeneric(generic[1]).catch(() => false);
+        else if (generic[1] === "link" && typeof deps.browserPage.clickFirstResult === "function")
+          clicked = await deps.browserPage.clickFirstResult(0).catch(() => false);
+        if (clicked) return done(`Kelik's cursor glided to the first ${generic[1]} in Kelik Browser and clicked it.`);
+        return fail(`I looked on this page but couldn't find a ${generic[1]} to click. Nothing was clicked.`);
+      }
       // Named target ("click any video", "click the login button"):
       // find the real element in Kelik Browser and glide Kelik's
       // cursor to it. Never claim a pointer-position click.
@@ -514,11 +554,25 @@ async function executePlan(plan, deps = {}) {
       // Sign in link was never searched for).
       const namedMatch = /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(String(plan.request || target).toLowerCase())
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(want);
-      const named = namedMatch && namedMatch[1].trim() && !/^(button|link)$/.test(namedMatch[1].trim()) ? namedMatch : null;
+      // Strip location/type suffixes: "click sign in button in
+      // kelik browser" -> "sign in"; "click in kelik browser"
+      // has no target at all (location only) -> ask, click nothing.
+      const cleanLabel = (raw) => String(raw || "").toLowerCase()
+        .replace(/[\\/|]+$/g, " ").replace(/\s+/g, " ").trim()
+        .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
+        .replace(/^(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
+        .replace(/\s+(button|link)$/, "").replace(/^(button|link)\s+/, "")
+        .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
+        .trim();
+      const namedLabel = namedMatch ? cleanLabel(namedMatch[1]) : "";
+      const named = namedLabel && !/^(button|link)$/.test(namedLabel) ? namedMatch : null;
       const bareClick = /^\s*(use (the )?mouse and )?((double |right )?click\s*)+$/.test(want.trim())
         || /\bclick (here|there)\b/.test(want);
+      if (!named && /\bclick\b/.test(want) && /\b(kelik browser|in the browser|on this page)\b/.test(want)) {
+        return fail("What should I click in Kelik Browser? Tell me the button or link name, like \"click sign in\". Nothing was clicked.");
+      }
       if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
-        const label = named[1].trim().replace(/\s+(button|link)$/, "").replace(/^(button|link)\s+/, "");
+        const label = namedLabel;
         if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
           // Never dead-end: open the side browser if closed; reopen
           // the last site if known; otherwise ask which website.
@@ -546,7 +600,7 @@ async function executePlan(plan, deps = {}) {
             if (clicked) return done(`Kelik's cursor glided to the ${ordinal[1]} result in Kelik Browser and clicked it.`);
             return fail(`I looked in Kelik Browser but could not find a ${ordinal[1]} result to click. Nothing was clicked.`);
           }
-          if (label === "video" || label === "thumbnail") {
+          if (/^(any\s+|first\s+)?(video|thumbnail)$/.test(label)) {
             clicked = await deps.browserPage.clickVideo().catch(() => false);
           } else {
             for (const v of variants) {
@@ -555,8 +609,8 @@ async function executePlan(plan, deps = {}) {
             }
           }
           if (clicked) return done(`Kelik's cursor glided to the ${label} in Kelik Browser and clicked it.`);
-          const where = state && state.url ? ` on ${state.url}` : "";
-          return fail(`I looked${where} but could not find a visible "${label}" link or button there. Tell me the website name and I will open it and click ${label}. Nothing was clicked.`);
+          // Never show the raw page URL; short, natural, honest.
+          return fail(`I looked on this page but couldn't find a "${label}" button. Nothing was clicked. Tell me the website name and I'll open it there.`);
         }
         return fail(`Kelik Browser is not available here, so I cannot click the ${label}. Nothing was clicked.`);
       }
@@ -658,6 +712,12 @@ async function executePlan(plan, deps = {}) {
         ? done(keyName && KEYS[keyName] ? `Pressed ${keyName}.` : "Typed it for you.")
         : fail(`Kelik could not type that. Nothing was typed.${psDetail(r)}`);
     }
+    case "edit-website": {
+      const { applyDesignEditCommand } = await import(
+        pathToFileURL(path.join(__dirname, "..", "dist", "agent", "design-edit-fs.js")).href);
+      const r = applyDesignEditCommand(plan.request, { home });
+      return r.ok ? done(r.message) : fail(r.message);
+    }
     default:
       return fail("Kelik does not know how to run that yet. Nothing was done.");
   }
@@ -667,4 +727,152 @@ async function executePlan(plan, deps = {}) {
   }
 }
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery };
+/**
+ * Phase 3 verify layer (Zain 2026-12-15 "karo 123"): every
+ * done()/claim path above returns through here. When an
+ * observable snapshot is available (Kelik Browser page, files,
+ * foreground window via deps.actionSnapshot) the claim is checked
+ * with runVerified/verifyAction from dist/agent/action-verify.js
+ * and downgraded to an honest "couldn't confirm" if nothing
+ * changed. Safe open/search kinds retry once. Without an
+ * observable snapshot, command-exit/open evidence is recorded in
+ * result.verification and the message is still cleaned — never
+ * internal model/provider wording to the user.
+ */
+let verifyModPromise = null;
+function loadVerify() {
+  if (!verifyModPromise) {
+    verifyModPromise = (async () => {
+      for (const rel of ["../dist/agent/action-verify.js", "./kelik/dist/agent/action-verify.js"]) {
+        try { return await import(pathToFileURL(path.join(__dirname, rel)).href); } catch {}
+      }
+      return null;
+    })();
+  }
+  return verifyModPromise;
+}
+// Natural reply style (Zain: "commands ki tarah bat na kary"):
+// executor messages are the factual core, spoken like a person.
+let replyModPromise = null;
+function loadReplyStyle() {
+  if (!replyModPromise) {
+    replyModPromise = (async () => {
+      for (const rel of ["../dist/agent/reply-style.js", "./kelik/dist/agent/reply-style.js"]) {
+        try { return await import(pathToFileURL(path.join(__dirname, rel)).href); } catch {}
+      }
+      return null;
+    })();
+  }
+  return replyModPromise;
+}
+async function naturalMessage(plan, result) {
+  const cleaned = cleanUserMessage(result.message);
+  try {
+    const mod = await loadReplyStyle();
+    if (mod && typeof mod.naturalReply === "function")
+      return mod.naturalReply(String(plan.request || ""), Boolean(result.ok), cleaned, plan.kind || "");
+  } catch {}
+  return cleaned;
+}
+function expectationFor(plan) {
+  const target = cleanTarget(plan);
+  switch (plan.kind) {
+    case "mouse": return /test (the )?mouse|mouse test|show (the )?mouse/i.test(`${plan.request} ${target}`)
+      ? { kind: "mouse-test", target: "mouse test" } : { kind: "click", target: target || "that" };
+    case "search-web": case "windows-search": return { kind: "search", target: cleanQuery(target) || target };
+    case "write-file": case "create-website": case "read-file":
+      return { kind: "create", target, artifact: plan.kind === "create-website" ? "index.html" : path.basename(target || "kelik-note.txt") };
+    case "open-browser": case "open-website": case "open-app": case "play-song": case "publish":
+      return { kind: "open", target: plan.kind === "play-song" ? "youtube" : target };
+    default: return { kind: "generic", target: target || plan.kind };
+  }
+}
+async function actionSnapshot(plan, deps) {
+  if (typeof deps.actionSnapshot === "function") {
+    try { const s = await deps.actionSnapshot(); if (s) return s; } catch {}
+  }
+  const snap = {};
+  let observable = false;
+  if (deps.browserPage && typeof deps.browserPage.snapshot === "function") {
+    try { const b = await deps.browserPage.snapshot(); if (b) { Object.assign(snap, b); observable = true; } } catch {}
+  }
+  if (["write-file", "create-website", "delete-file", "read-file"].includes(plan.kind)) {
+    const fs = deps.fs || fsDefault; const home = deps.home || os.homedir();
+    const artifacts = [];
+    const walk = (dir, depth) => {
+      if (depth < 0) return;
+      try { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isFile()) artifacts.push(full); else if (e.isDirectory()) walk(full, depth - 1);
+      } } catch {}
+    };
+    walk(path.join(home, "Documents"), 3);
+    snap.artifacts = artifacts; snap.domFingerprint = artifacts.join("|"); observable = true;
+  }
+  return observable ? snap : null;
+}
+async function executePlan(plan, deps = {}) {
+  const expect = expectationFor(plan);
+  const before = await actionSnapshot(plan, deps);
+  let result = null;
+  const attempt = async () => { result = await executePlanInner(plan, deps); };
+  const verify = await loadVerify();
+  if (before && verify && typeof verify.runVerified === "function") {
+    // Snapshot function must return the pre-action snapshot first,
+    // then fresh ones; runVerified calls it before attempt.
+    let first = true;
+    const snapshot = async () => {
+      if (first) { first = false; return before; }
+      if (["open-browser", "open-website", "open-app", "play-song", "search-web"].includes(plan.kind))
+        await new Promise((r) => setTimeout(r, deps.verifyDelayMs ?? 700));
+      return (await actionSnapshot(plan, deps)) || {};
+    };
+    const safeRetry = ["open-browser", "open-website", "search-web", "open-app"].includes(plan.kind);
+    const checked = await verify.runVerified({
+      expect, snapshot, attempt,
+      retry: safeRetry ? attempt : undefined,
+      log: typeof deps.verifyLog === "function" ? deps.verifyLog : undefined,
+    });
+    // Only kinds with a reliable observable enforce the downgrade;
+    // physical mouse/keyboard/close have no dependable snapshot
+    // here, so their verification is recorded, not faked either way.
+    const enforce = ["open-browser", "open-website", "search-web", "play-song", "publish",
+      "write-file", "create-website", "read-file", "delete-file", "open-app"].includes(plan.kind)
+      || (plan.kind === "mouse" && deps.browserPage && /click|test (the )?mouse|show (the )?mouse/i.test(String(plan.request || "")));
+    if (result && result.ok && !checked.verified && enforce) {
+      return { ok: false, message: await naturalMessage(plan, { ok: false, message: checked.userMessage }),
+        verification: { verified: false, evidence: checked.evidence, attempts: checked.attempts } };
+    }
+    return { ...result, message: await naturalMessage(plan, result),
+      verification: { verified: Boolean(result && result.ok && checked.verified), evidence: checked.evidence, attempts: checked.attempts } };
+  }
+  await attempt();
+  return { ...result, message: await naturalMessage(plan, result),
+    verification: { verified: Boolean(result.ok), evidence: result.ok ? "execution evidence (no observable snapshot available)" : "execution failed", attempts: 1 } };
+}
+
+
+/** Pick the YouTube result whose TITLE matches the request.
+ * First videoId in the page can be an ad/kids/recommended
+ * video (Zain: kids phonics played instead of his song). */
+function pickSongVideo(html, song) {
+  const want = String(song || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const kidsWanted = /\b(kids|children|nursery|rhyme|phonics|baby)\b/i.test(song);
+  const seen = new Set(); let best = null;
+  const re = /"videoId":"([\w-]{6,})"[\s\S]{0,400}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(String(html || ""))) && seen.size < 30) {
+    const id = m[1]; if (seen.has(id)) continue; seen.add(id);
+    let title = m[2];
+    try { title = JSON.parse(`"${title}"`); } catch {}
+    const t = title.toLowerCase();
+    let score = want.filter((w) => t.includes(w)).length;
+    if (!kidsWanted && /\b(kids|nursery|rhyme|phonics|abc song|baby shark|children)\b/.test(t)) score -= 3;
+    if (/\b(official|audio|video|song)\b/.test(t)) score += 0.5;
+    if (!best || score > best.score) best = { id, title, score };
+  }
+  // Require at least one requested word in the title.
+  return best && best.score >= 1 ? best : null;
+}
+
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, pickSongVideo };

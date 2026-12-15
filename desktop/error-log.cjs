@@ -47,6 +47,17 @@ function cleanUserError(raw) {
     return CLEAN_NETWORK_MESSAGE;
   return CLEAN_ERROR_MESSAGE;
 }
+/** Strip internal model/provider/log details from any user message (mirrors action-verify.ts). */
+function cleanUserMessage(message) {
+  return String(message || "")
+    .replace(/\bBrain:\s*[^.]+\.\s*/gi, "")
+    .replace(/\b(?:groq|openai|gemini|openrouter|cloudflare|workers ai|llama|gpt-oss)[\w./-]*\b/gi, "Kelik")
+    .replace(/\bThe model did not give a usable action[^.]*\.\s*/gi, "")
+    .replace(/\b(?:Last step|Doing|Understood):\s*[\w -]+\.\s*/gi, "")
+    .replace(/^\s*Done[.!]\s*/i, "")
+    .replace(/\b(?:search_web|open_url|play_song|click_text)\b/g, "that step")
+    .replace(/\s{2,}/g, " ").trim();
+}
 const cleanField = (v, max) => redactErrorText(v, max).replace(/[^a-zA-Z0-9 ._\/:-]/g, "").slice(0, max);
 
 function createErrorLog(file, appVersion = "") {
@@ -73,4 +84,4 @@ function createErrorLog(file, appVersion = "") {
   return { file, log, cleanUserError };
 }
 
-module.exports = { createErrorLog, cleanUserError, redactErrorText, CLEAN_ERROR_MESSAGE, CLEAN_NETWORK_MESSAGE };
+module.exports = { createErrorLog, cleanUserError, cleanUserMessage, redactErrorText, CLEAN_ERROR_MESSAGE, CLEAN_NETWORK_MESSAGE };

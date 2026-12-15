@@ -93,6 +93,9 @@ export function connectorById(id: string): ConnectorDef | undefined {
 
 export interface ConnectorState {
   connected: boolean;
+  /** "oauth" = one-tap tokens; "browser" = user logged in in Kelik Browser/Chrome, no tokens. */
+  mode?: "oauth" | "browser";
+  browserOpenedAt?: number;
   accountLabel?: string;
   connectedAt?: number;
   /** OAuth tokens — local file only, redacted everywhere else. */
@@ -110,6 +113,8 @@ export function normalizeConnectors(input: unknown): ConnectorsState {
     if (!raw || typeof raw !== "object") continue;
     out[def.id] = {
       connected: raw.connected === true,
+      mode: raw.mode === "oauth" || raw.mode === "browser" ? raw.mode : undefined,
+      browserOpenedAt: Number(raw.browserOpenedAt) || undefined,
       accountLabel: typeof raw.accountLabel === "string" ? raw.accountLabel.slice(0, 120) : undefined,
       connectedAt: Number(raw.connectedAt) || undefined,
       accessToken: typeof raw.accessToken === "string" && raw.accessToken.length >= 8 ? raw.accessToken.slice(0, 4000) : undefined,
@@ -125,9 +130,15 @@ export function connectorStatuses(state: ConnectorsState, env: Record<string, st
   return CONNECTORS.map((def) => {
     const s = state[def.id];
     const configured = Boolean(env[def.envClientId]?.trim());
+    const oauthConnected = Boolean(s?.connected && s?.accessToken);
+    const browserConnected = Boolean(!oauthConnected && s?.mode === "browser" && s?.browserOpenedAt);
     return {
       id: def.id, name: def.name, canDo: def.canDo,
-      connected: Boolean(s?.connected && s?.accessToken),
+      connected: oauthConnected,
+      browserConnected,
+      mode: oauthConnected ? "oauth" : browserConnected ? "browser" : "none",
+      statusLabel: oauthConnected ? "Connected" : browserConnected ? "Browser-connected — log in there, Kelik helps in the browser" : configured ? "Not connected" : "Opens in browser — one-tap connect not switched on yet",
+      connectLabel: configured ? `Connect ${def.name}` : `Open ${def.name} and connect in browser`,
       accountLabel: s?.connected ? s.accountLabel ?? "" : "",
       oauthConfigured: configured,
       fallbackUrl: def.fallbackUrl,
@@ -144,14 +155,16 @@ export function connectorStatuses(state: ConnectorsState, env: Record<string, st
 export function startConnect(
   id: string,
   opts: { env?: Record<string, string | undefined>; redirectUri: string; state: string; codeChallenge?: string },
-): { ok: true; authUrl: string } | { ok: false; reason: string; fallbackUrl: string } {
+): { ok: true; mode: "oauth"; authUrl: string } | { ok: true; mode: "browser"; openUrl: string; fallbackUrl: string; reason: string } | { ok: false; reason: string; fallbackUrl: string } {
   const def = connectorById(id);
   if (!def) return { ok: false, reason: "Unknown connector.", fallbackUrl: "" };
   const clientId = opts.env?.[def.envClientId]?.trim();
   if (!clientId) {
     return {
-      ok: false,
-      reason: `${def.name} one-tap connect is not switched on yet (Kelik's ${def.provider === "google" ? "Google" : "Facebook"} app registration is pending). You can still open ${def.name} in Kelik Browser and Kelik will help you there — you log in yourself, Kelik never sees your password.`,
+      ok: true,
+      mode: "browser",
+      openUrl: def.fallbackUrl,
+      reason: `Opening ${def.name} in the browser for you. Log in there yourself — Kelik never sees your password — then ask Kelik to read or help there. One-tap connect is not switched on yet because Kelik's ${def.provider === "google" ? "Google" : "Facebook"} app registration is pending, so this is browser-connected, not a direct account link.`,
       fallbackUrl: def.fallbackUrl,
     };
   }
@@ -170,7 +183,7 @@ export function startConnect(
       params.set("code_challenge_method", "S256");
     }
   }
-  return { ok: true, authUrl: `${def.authUrl}?${params.toString()}` };
+  return { ok: true, mode: "oauth", authUrl: `${def.authUrl}?${params.toString()}` };
 }
 
 /** Exchange an OAuth code for tokens (fetch injectable for tests). */
@@ -200,6 +213,7 @@ export async function exchangeCode(
   }
   return {
     connected: true,
+    mode: "oauth",
     connectedAt: Date.now(),
     accessToken: String(data.access_token),
     refreshToken: data.refresh_token ? String(data.refresh_token) : undefined,
@@ -236,13 +250,23 @@ export function connectorCommandReply(
   const def = connectorById(cmd.id)!;
   const connected = Boolean(state[cmd.id]?.connected && state[cmd.id]?.accessToken);
   if (cmd.action === "open") {
-    return { reply: `Opening ${def.name} in Kelik Browser.`, openUrl: def.fallbackUrl };
+    return { reply: `There you go — ${def.name} is open in Kelik Browser.`, openUrl: def.fallbackUrl };
   }
   if (cmd.action === "disconnect") {
-    return { reply: connected ? `${def.name} disconnected. Its tokens are deleted from this PC.` : `${def.name} is not connected.` };
+    return { reply: connected ? `${def.name} is disconnected now, and its tokens are deleted from this PC.` : `${def.name} is not connected.` };
   }
   if (connected) return { reply: `${def.name} is already connected${state[cmd.id]?.accountLabel ? ` (${state[cmd.id]!.accountLabel})` : ""}.` };
   const started = startConnect(cmd.id, { env, redirectUri: "http://127.0.0.1/api/connectors/callback", state: "chat" });
   if (!started.ok) return { reply: started.reason, openUrl: started.fallbackUrl };
-  return { reply: `Opening ${def.name} sign-in so you can approve access. Kelik never sees your password.`, openUrl: started.authUrl };
+  if (started.mode === "browser") return { reply: started.reason, openUrl: started.openUrl };
+  return { reply: `I opened the ${def.name} sign-in for you — approve access there. I never see your password.`, openUrl: started.authUrl };
+}
+
+/** Record browser-connected state (no tokens, no fake OAuth). */
+export function markBrowserConnected(state: ConnectorsState, id: string): ConnectorsState {
+  const def = connectorById(id);
+  if (!def) return state;
+  const prev = state[def.id];
+  if (prev?.connected && prev?.accessToken) return state;
+  return { ...state, [def.id]: { connected: false, mode: "browser", browserOpenedAt: Date.now() } };
 }

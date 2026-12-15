@@ -22,6 +22,9 @@
       "execute.cjs",
       "agent-host.cjs",
       "browser-control.cjs",
+      "browser-ua.cjs",
+      "click-finder.cjs",
+      "extension-bridge.cjs",
       "error-log.cjs",
       {
         "filter": [
@@ -48,13 +51,16 @@
           "learning.js",
           "learning-loop.js",
           "image-understanding.js",
+          "image-point.js",
           "image-generation.js",
           "cloud-account.js",
           "chat-history.js",
           "local-login.js",
           "conversation.js",
           "connectors.js",
-          "error-log.js"
+          "error-log.js",
+          "action-verify.js",
+          "reply-style.js"
         ],
         "from": "../dist/agent",
         "to": "kelik/dist/agent"
@@ -130,5 +136,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.47"
+  "version": "3.20.48"
 }

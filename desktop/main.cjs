@@ -28,9 +28,12 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
 const { executePlan } = require("./execute.cjs");
+const { cleanUserAgent } = require("./browser-ua.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
+const { createExtensionBridge } = require("./extension-bridge.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
+const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript } = require("./click-finder.cjs");
 
 const APP_NAME = "Kelik";
 app.setName(APP_NAME);
@@ -56,6 +59,21 @@ let browserPanelWidth = 0.65; // fraction of main window width
 let tray = null;
 let server = null;
 let localUrl = null;
+// Chrome extension bridge: paired extension in the user's own
+// Chrome (127.0.0.1 only). Started with the app; browser plans
+// route there when connected, else Kelik Browser as before.
+let extensionBridge = null;
+function getExtensionBridge() {
+  if (!extensionBridge) {
+    try {
+      extensionBridge = createExtensionBridge({
+        storePath: path.join(app.getPath("userData"), "kelik-extension-pairing.json"),
+      });
+      extensionBridge.listen().catch(() => {});
+    } catch { extensionBridge = null; }
+  }
+  return extensionBridge;
+}
 
 /** Where the built voice interface can live, in priority order. */
 function voiceModuleCandidates() {
@@ -266,13 +284,19 @@ function reflowMainContent(panelWidth) {
   if (!mainWindow) return;
   const px = panelWidth > 0 ? panelWidth + 16 : 16;
   mainWindow.webContents.executeJavaScript(
-    `document.body.style.boxSizing="border-box";document.body.style.paddingRight="${px}px";document.documentElement.style.overflowX="hidden";`,
+    `document.body.style.boxSizing="border-box";document.body.style.paddingRight="${px}px";document.documentElement.style.setProperty("--kelik-panel-w","${panelWidth}px");document.documentElement.style.overflowX="hidden";`,
   ).catch(() => {});
 }
 function layoutBrowserPanel() {
   if (!browserPanel || !mainWindow) return;
   const [w, h] = mainWindow.getContentSize();
-  const pw = Math.max(360, Math.min(w - 360, Math.round(w * browserPanelWidth)));
+  // Settings/chat must stay fully usable: the panel docks in
+  // the right portion only and never covers the main content.
+  // On the Settings page it docks narrower still.
+  let url = "";
+  try { url = mainWindow.webContents.getURL(); } catch {}
+  const frac = /\/settings\b/.test(url) ? Math.min(browserPanelWidth, 0.42) : Math.min(browserPanelWidth, 0.58);
+  const pw = Math.max(340, Math.min(w - 420, Math.round(w * frac)));
   browserPanel.setBounds({ x: w - pw, y: 0, width: pw, height: h });
   reflowMainContent(pw);
 }
@@ -312,6 +336,9 @@ function openKelikBrowser(url) {
     guardDevTools(browserPanel.webContents);
     browserPanel.webContents.on("did-attach-webview", (_event, guest) => {
       browserGuest = guest;
+      // Plain Chrome UA: Electron tokens make YouTube etc.
+      // serve degraded pages (blank thumbnails).
+      try { guest.setUserAgent(cleanUserAgent(guest.getUserAgent())); } catch {}
       guardDevTools(guest);
       guest.on("did-navigate", (_e, u) => rememberBrowserUrl(u));
       guest.on("did-navigate-in-page", (_e, u) => rememberBrowserUrl(u));
@@ -348,6 +375,18 @@ ipcMain.on("kelik:browser-panel", (_event, msg) => {
 /** Agent page access inside Kelik Browser (title/text/click/type). */
 const browserPage = {
   control: browserControl,
+  async snapshot() {
+    if (!browserGuest) return null;
+    try {
+      const out = await browserGuest.executeJavaScript(
+        "({title: document.title, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 4000), cursor: (() => { const c = document.getElementById('kelik-cursor'); if (!c || c.style.display === 'none') return null; const r = c.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), visible: true }; })()})");
+      let hash = 0; const text = String(out.text || "");
+      for (let i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+      return { url: out.url, title: out.title, visibleText: text.slice(0, 1000),
+        domFingerprint: String(hash), cursor: out.cursor || undefined,
+        resultsCount: /google\.|bing\./.test(String(out.url)) ? (text.length > 200 ? 1 : 0) : undefined };
+    } catch { return null; }
+  },
   async text() {
     return browserControl.run(async () => {
     if (!browserGuest) throw new Error("Kelik Browser is not open.");
@@ -383,48 +422,11 @@ const browserPage = {
   },
   async _clickText(want) {
     if (!browserGuest || !want) return false;
-    // Find by visible text, aria-label, title or value across
-    // links/buttons/roles, shadow DOM and iframes; scroll to it;
-    // glide Kelik's cursor; click. Google's "Sign in" is a plain
-    // <a> — text matching must catch it.
-    const script = "(async function(w){"
-      + "var norm=function(s){return String(s||'').toLowerCase().replace(/[-_]+/g,' ').replace(/\\s+/g,' ').trim()};"
-      + "var W=norm(w);"
-      + "var collect=function(root,out){try{var els=root.querySelectorAll('a,button,[role=button],[role=link],input[type=submit],input[type=button],[onclick]');"
-      + "for(var i=0;i<els.length;i++)out.push(els[i]);"
-      + "var all=root.querySelectorAll('*');for(var j=0;j<all.length;j++){if(all[j].shadowRoot)collect(all[j].shadowRoot,out);}}catch(e){}return out;};"
-      + "var nameOf=function(e){return norm(e.innerText||e.textContent||e.value||e.getAttribute('aria-label')||e.title||e.placeholder||'');};"
-      + "var ariaOf=function(e){return norm(e.getAttribute('aria-label')||e.title||'');};"
-      + "var visible=function(e){try{var r=e.getBoundingClientRect();var st=getComputedStyle(e);"
-      + "return r.width>0&&r.height>0&&st.display!=='none'&&st.visibility!=='hidden'&&st.opacity!=='0';}catch(x){return false;}};"
-      + "var find=function(){var els=collect(document,[]);var best=null,bestScore=-1;"
-      + "for(var i=0;i<els.length;i++){var e=els[i];var n=nameOf(e),a=ariaOf(e);var score=-1;"
-      + "if(n===W||a===W)score=100;else if(n.indexOf(W)===0||a.indexOf(W)===0)score=80;"
-      + "else if(n.indexOf(W)!==-1||a.indexOf(W)!==-1)score=60;"
-      + "if(score<0)continue;if(visible(e))score+=10;"
-      + "if(score>bestScore){bestScore=score;best=e;}}return best;};"
-      + "var el=find();"
-      + "if(!el){window.scrollTo(0,0);await new Promise(function(r){setTimeout(r,350)});el=find();}"
-      + "if(!el){for(var k=0;k<3&&!el;k++){window.scrollBy(0,Math.round(innerHeight*0.8));"
-      + "await new Promise(function(r){setTimeout(r,350)});el=find();}}"
-      + "if(!el)return false;"
-      + "el.scrollIntoView({block:'center'});"
-      + "await new Promise(function(r){setTimeout(r,300)});"
-      + "var r=el.getBoundingClientRect();"
-      + "var c=document.getElementById('kelik-cursor');"
-      + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
-      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
-      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
-      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
-      + "document.body.appendChild(c);}"
-      + "c.querySelector('span').textContent='Kelik: click '+((el.innerText||el.value||w)+'').trim().slice(0,40);"
-      + "c.style.display='block';"
-      + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
-      + "await new Promise(function(res){setTimeout(res,750)});"
-      + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
-      + "el.focus&&el.focus();el.click();"
-      + "setTimeout(function(){c.style.display='none'},600);"
-      + "return true;})(" + JSON.stringify(String(want)) + ")";
+    // Shared finder (desktop/click-finder.cjs): every name a
+    // control answers to (aria-label, title, nested-span text,
+    // logo alt), YouTube custom elements, shadow DOM, tolerant
+    // visibility, scroll into view, cursor glide, real click.
+    const script = buildClickScript(want);
     try {
       if (await browserGuest.executeJavaScript(script)) return true;
     } catch {}
@@ -443,23 +445,25 @@ const browserPage = {
   },
   async _clickVideo() {
     if (!browserGuest) return false;
-    const script = "(async function(){"
-      + "var el=document.querySelector('a#thumbnail[href*=\\'/watch\\'],ytd-thumbnail a,a[href*=\\'/watch?v=\\'],a[href*=\\'/shorts/\\'],video');"
-      + "if(!el)return false;"
-      + "el.scrollIntoView({block:'center'});"
-      + "var r=el.getBoundingClientRect();"
-      + "var c=document.getElementById('kelik-cursor');"
-      + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
-      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
-      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
-      + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
-      + "document.body.appendChild(c);}"
-      + "c.querySelector('span').textContent='Kelik: click video';c.style.display='block';"
-      + "requestAnimationFrame(function(){c.style.left=(r.left+r.width/2)+'px';c.style.top=(r.top+r.height/2)+'px';});"
-      + "await new Promise(function(res){setTimeout(res,750)});"
-      + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
-      + "el.click();setTimeout(function(){c.style.display='none'},600);return true;})()";
-    return Boolean(await browserGuest.executeJavaScript(script));
+    // First visible thumbnail/title link (shared finder); skips
+    // the video already playing. "click any video" lands here.
+    try { return Boolean(await browserGuest.executeJavaScript(buildVideoClickScript())); }
+    catch { return false; }
+  },
+  async cursorTest() {
+    return browserControl.run(() => this._cursorTest());
+  },
+  async _cursorTest() {
+    if (!browserGuest) return null;
+    try { return await browserGuest.executeJavaScript(buildCursorTestScript()); }
+    catch { return null; }
+  },
+  async clickGeneric(kind) {
+    return browserControl.run(async () => {
+      if (!browserGuest) return false;
+      try { return Boolean(await browserGuest.executeJavaScript(buildGenericClickScript(kind))); }
+      catch { return false; }
+    });
   },
   async clickFirstResult(nth = 0) {
     return browserControl.run(() => this._clickFirstResult(nth));
@@ -485,14 +489,14 @@ const browserPage = {
       + "var r=el.getBoundingClientRect();"
       + "var c=document.getElementById('kelik-cursor');"
       + "if(!c){c=document.createElement('div');c.id='kelik-cursor';"
-      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left .55s ease,top .55s ease';"
-      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
+      + "c.style.cssText='position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:left 1.1s ease,top 1.1s ease';"
+      + "c.innerHTML='<svg viewBox=\"0 0 24 24\" width=\"34\" height=\"34\"><path d=\"M4 2 L20 12 L12 13 L9 21 Z\" fill=\"#04aa6d\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>"
       + "<span style=\"position:absolute;left:19px;top:15px;background:#04aa6d;color:#fff;font:700 12px system-ui;padding:2px 8px;border-radius:8px;white-space:nowrap\"></span>';"
       + "document.body.appendChild(c);}"
       + "c.querySelector('span').textContent='Kelik: click result '+((el.innerText||'').trim().slice(0,40));"
       + "c.style.display='block';c.style.left='40px';c.style.top='40px';"
       + "requestAnimationFrame(function(){c.style.left=(r.left+Math.min(120,r.width/2))+'px';c.style.top=(r.top+r.height/2)+'px';});"
-      + "await new Promise(function(res){setTimeout(res,900)});"
+      + "await new Promise(function(res){setTimeout(res,1400)});"
       + "if(window.__kelikUserControl||window.__kelikStop){window.__kelikStop=false;c.style.display='none';return false;}"
       + "el.focus&&el.focus();el.click();"
       + "setTimeout(function(){c.style.display='none'},600);return true;})(" + Number(nth || 0) + ")";
@@ -573,6 +577,17 @@ async function runApprovedPlan(plan) {
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
   try {
+    // Extension first when paired+connected: work happens in the
+    // user's own Chrome (their logins, visible cursor, Stop in
+    // the popup). Not connected -> Kelik Browser below, as before.
+    const bridge = getExtensionBridge();
+    if (bridge) {
+      const routed = await bridge.routePlan(plan).catch(() => null);
+      if (routed) {
+        notify(routed.ok ? "Kelik finished" : "Kelik could not do that", routed.message);
+        return routed;
+      }
+    }
     const result = await executePlan(plan, {
       openExternal: openUrlRouted,
       trashItem: (file) => shell.trashItem(file),
@@ -582,6 +597,12 @@ async function runApprovedPlan(plan) {
       listNetworkDevices,
       browserPage,
       browserControl,
+      actionSnapshot: async () => {
+        const snap = (await browserPage.snapshot()) || {};
+        const title = await activeWindowTitle().catch(() => "");
+        if (title) snap.openWindows = [title];
+        return Object.keys(snap).length ? snap : null;
+      },
     });
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
     return result;
@@ -611,6 +632,8 @@ function createWindow() {
     },
   });
   mainWindow.on("resize", layoutBrowserPanel);
+  mainWindow.webContents.on("did-finish-load", () => layoutBrowserPanel());
+  mainWindow.webContents.on("did-navigate-in-page", () => layoutBrowserPanel());
   guardDevTools(mainWindow.webContents);
 
   // The window only ever shows the local Kelik page. Links that
@@ -746,6 +769,7 @@ if (!gotLock) {
       const chatsMod = await loadAgentModule("chat-history.js");
       const learningLoopMod = await loadAgentModule("learning-loop.js");
       const imageMod = await loadAgentModule("image-understanding.js");
+      const imagePointMod = await loadAgentModule("image-point.js");
       const imageGenMod = await loadAgentModule("image-generation.js");
       const miniMod = await loadAgentModule("kelik-mini.js");
       const connectorsMod = await loadAgentModule("connectors.js");
@@ -828,10 +852,22 @@ if (!gotLock) {
         } : undefined,
         connectors: connectorsMod ? {
           statuses: () => connectorsMod.connectorStatuses(loadNorm().connectors || {}, process.env),
-          connect: (id) => connectorsMod.startConnect(id, { env: process.env, redirectUri: "http://127.0.0.1/api/connectors/callback", state: require("node:crypto").randomBytes(16).toString("hex") }),
+          connect: (id) => {
+            const r = connectorsMod.startConnect(id, { env: process.env, redirectUri: "http://127.0.0.1/api/connectors/callback", state: require("node:crypto").randomBytes(16).toString("hex") });
+            if (r && r.ok && r.mode === "browser" && r.openUrl) {
+              const s = loadNorm();
+              s.connectors = connectorsMod.markBrowserConnected(s.connectors || {}, id);
+              saveSettings(s);
+              openUrlRouted(r.openUrl);
+              return { ...r, opened: true };
+            }
+            if (r && r.ok && r.authUrl) { openUrlRouted(r.authUrl); return { ...r, opened: true }; }
+            return r;
+          },
           disconnect: (id) => { const s = loadNorm(); if (s.connectors) delete s.connectors[id]; saveSettings(s); return { ok: true }; },
         } : undefined,
         settingsHtml: settingsPage ? settingsPage.settingsHtml : undefined,
+        extensionBridge: getExtensionBridge() || undefined,
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         settings: {
           load: loadNorm,
@@ -858,6 +894,29 @@ if (!gotLock) {
         // the HttpOnly cookie). Honest offline limit inside.
         describeImage: imageMod ? async (image, question, token) => {
           const parsed = imageMod.parseAttachedImage(image);
+          // "jahan red color hai uder mouse point karo": find the
+          // spot, chat shows the image with Kelik's cursor on it.
+          const pointAsk = imagePointMod ? imagePointMod.parsePointRequest(question) : null;
+          if (pointAsk) {
+            let point = null;
+            if (pointAsk.colour) {
+              point = imagePointMod.colourPointInImage(parsed, pointAsk.colour)
+                || imagePointMod.clientColourPoint(image && image.colourPoints && image.colourPoints[pointAsk.colour], pointAsk.colour);
+            }
+            if (!point) {
+              const vision = await imageMod.describeImage(loadNorm(), parsed,
+                imagePointMod.POINT_VISION_QUESTION(question), { accountToken: token });
+              point = vision.ok ? imagePointMod.parseVisionPoint(vision.answer) : null;
+              if (!point) return { ok: false, route: vision.route,
+                answer: pointAsk.colour
+                  ? `I looked, but I could not find any ${pointAsk.colour} spot in this image to point at.`
+                  : "I looked, but I could not find that spot in this image to point at." };
+            }
+            const urdu = /\b(uder|udhar|jahan|karo|hai|lal|hara|neela|peela)\b/i.test(question);
+            return { ok: true, route: point.route, point,
+              answer: urdu ? "Ye raha, cursor wahi rakh diya hai jahan kaha tha."
+                           : "There — my cursor is on the spot you asked for." };
+          }
           return imageMod.describeImage(loadNorm(), parsed, question, { accountToken: token });
         } : undefined,
         // "Tasveer banao ...": user's own API key first, then

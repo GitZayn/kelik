@@ -20,7 +20,7 @@
  * voice session (deny by default, Allow once / Deny, once only).
  */
 const { createServer } = require("node:http");
-const { cleanUserError } = require("./error-log.cjs");
+const { cleanUserError, cleanUserMessage } = require("./error-log.cjs");
 
 function withTimeout(promise, ms, label) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.")), ms))]);
@@ -220,6 +220,26 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       }
       json(res, 404, { ok: false, reason: "Unknown connector route." }); return;
     }
+    // Chrome extension pairing (options.extensionBridge): status,
+    // one-time code for Settings to show, disconnect, test command.
+    // The pairing token itself never passes through this API.
+    if (req.url.startsWith("/api/extension")) {
+      const bridge = options.extensionBridge;
+      if (!bridge) { json(res, 200, { paired: false, connected: false, available: false }); return; }
+      if (req.method === "GET" && req.url === "/api/extension/status") { json(res, 200, { ...bridge.status(), available: true }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/pair-code") { readBody(req, () => json(res, 200, { ok: true, ...bridge.startPairing() })); return; }
+      if (req.method === "POST" && req.url === "/api/extension/disconnect") { readBody(req, () => json(res, 200, { ok: true, ...bridge.disconnect() })); return; }
+      if (req.method === "POST" && req.url === "/api/extension/test") {
+        readBody(req, async () => {
+          const r = await bridge.act({ type: "cursor-test" }).catch(() => null);
+          json(res, 200, r && r.ok
+            ? { ok: true, message: "Cursor moved in your Chrome — you should have seen the green Kelik cursor." }
+            : { ok: false, message: (r && (r.message || r.error)) || "Chrome extension did not answer. Is Chrome open and paired?" });
+        });
+        return;
+      }
+      json(res, 404, { ok: false, error: "Unknown extension route." }); return;
+    }
     if (req.method === "GET" && req.url === "/api/settings" && options.settings) {
       json(res, 200, redactSettings(options.settings.load()));
       return;
@@ -361,7 +381,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             } catch {}
           }
           json(res, 200, {
-            ok: Boolean(result.ok), reply: result.answer, route: result.route,
+            ok: Boolean(result.ok), reply: result.answer, route: result.route, point: result.point || null,
             model: result.model || "", chatId,
             plan: { kind: "image", request: question, summary: result.answer },
           });
@@ -440,12 +460,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             try {
               const agent = await withTimeout(options.runAgent(goalWithContext(data.text.trim())), 75000, "Agent brain");
               if (agent && agent.handled) {
+                if (agent.brain) logError("agent_brain_route", new Error(String(agent.brain)), req.url);
                 json(res, 200, {
-                  reply: agent.brain ? `Brain: ${agent.brain}. ${agent.message}` : agent.message,
-                  execution: { ok: agent.ok, message: agent.message },
+                  reply: cleanUserMessage(agent.message),
+                  execution: { ok: agent.ok, message: cleanUserMessage(agent.message) },
                   needsPermission: false, readyToRun: agent.ok,
-                  plan: { kind: "agent", request: data.text.trim(), summary: agent.message },
-                  steps: agent.steps || [], card: null, chatId: recordChat(agent.brain ? `Brain: ${agent.brain}. ${agent.message}` : agent.message),
+                  plan: { kind: "agent", request: data.text.trim(), summary: cleanUserMessage(agent.message) },
+                  steps: agent.steps || [], card: null, chatId: recordChat(cleanUserMessage(agent.message)),
                 });
                 return;
               }
@@ -501,7 +522,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 : (execution.ok ? execution.message : "That didn't work — " + execution.message + " Tell me the exact name and I'll try again.");
             }
             if (turn.plan && turn.plan.kind === "unknown" && data.noModelMessage) {
-              reply = `${reply} For open-ended tasks I need a model key in Settings (Gemini/Groq free); everyday commands work without one.`;
+              reply = `${reply} For open-ended tasks I need a free model key in Settings; everyday commands work without one.`;
             }
           }
           // Clear question Kelik cannot answer -> search the
@@ -523,8 +544,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 m ? decodeURIComponent(m[1]) : null); } catch {}
           }
           json(res, 200, {
-            reply,
-            chatId: recordChat(reply),
+            reply: cleanUserMessage(reply),
+            chatId: recordChat(cleanUserMessage(reply)),
             execution,
             needsPermission: turn.needsPermission,
             readyToRun: turn.readyToRun,

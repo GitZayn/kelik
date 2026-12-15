@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.20.48] — Mini v6.6, extension, unique design, verify (2026-12-15)
+
+- Kelik Mini v6.6: 34,747 examples, external 83.18%, search
+  76.82%, Urdu 84.49% (all up from v6.4).
+- Echo suppression, faster hearing, natural replies.
+- Visible cursor clicks, camera, secure card bottom + OK.
+- Verify-before-claiming; Chrome extension with pairing.
+- Unique per-brief design, chat design edits, 12+ pages.
+- Connectors browser-connect; point-to-colour in images.
+  Install over the old version; settings and chats stay.
+
 ## [3.20.47] — App starts again, live talk without chat snapshots, Mini v6.4 (2026-12-15)
 
 - **Desktop app start fixed**: 3.20.46 could fail to open with

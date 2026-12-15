@@ -7,9 +7,15 @@
 export * from "./types.js";
 export * from "./memory.js";
 export * from "./verify.js";
+export * from "./action-verify.js";
+export * from "./reply-style.js";
+export * from "./image-point.js";
 export * from "./orchestrate.js";
 export * from "./permissions.js";
 export * from "./voice-interface.js";
+export * from "./design-edit.js";
+// design-edit-fs.js is Node/desktop-only (reads/writes the project
+// on disk); loaded directly by the executor, like whisper.js.
 export * from "./desktop-features.js";
 export * from "./settings.js";
 export * from "./settings-page.js";

@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.47",
+  "compilerVersion": "3.20.48",
   "language": "Kelik",
   "commands": [
     {
@@ -4515,6 +4515,7 @@
             "NUMBER",
             "TEL",
             "DATE",
+            "TIME",
             "SELECT",
             "TEXTAREA",
             "PILLS"
@@ -9702,6 +9703,7 @@
     "NUMBER",
     "TEL",
     "DATE",
+    "TIME",
     "SELECT",
     "TEXTAREA",
     "PILLS"
@@ -10150,7 +10152,7 @@
     },
     {
       "code": "KL3008",
-      "meaning": "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL and DATE."
+      "meaning": "Invalid INPUT TYPE: allowed types are TEXT, EMAIL, PASSWORD, NUMBER, TEL, DATE and TIME."
     },
     {
       "code": "KL3009",

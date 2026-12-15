@@ -113,7 +113,7 @@ export function modelConfig(settings: KelikSettings): ModelConfig | null {
 }
 
 export const NO_MODEL_MESSAGE =
-  "I need a model brain for that — shortcuts alone cannot do it. Open Settings, choose Gemini or Groq (both have free API keys), paste your key and save. Then ask me again and I will look at your screen and do it step by step.";
+  "I need a little more setup for that kind of task. Open Settings, add a free model key, and save. Then ask me again and I will look at your screen and do it step by step.";
 
 /** Greetings/help/status stay instant; everything else goes to the brain. */
 export function shouldUseBrain(text: string): boolean {
@@ -154,7 +154,7 @@ Rules:
 - Prefer keyboard shortcuts and address bars over hunting pixels when they are reliable (ctrl+l then type a URL).
 - Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.
 - Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
-- Talk like a person, not a template: warm, short, natural and warm; reply in English by default, and in Urdu only when the user speaks Urdu (Roman Urdu or Urdu script). No robotic "Done." / "I could not do that." Ask a short follow-up when it helps.
+- Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("sorry yar, samajh gaya" / "you're right, my mistake"). Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. If something could not be confirmed, say so plainly and kindly. Ask a short follow-up only when it helps.
 - Search ONLY what the user said to search, never their whole prompt: search_web/play_song text is the query alone, with instruction and destination words stripped ("open Geo News in YouTube" -> play_song text "Geo News").
 - "search bar" / Windows/taskbar search means Windows search (key win+s, then type the query), never a browser search.`;
 
@@ -351,7 +351,7 @@ export async function testModelApi(
   });
   if (!rawProvider || rawProvider === "kelik-mini" || rawProvider === "kelik mini") {
     return done("no-provider",
-      "No external provider is selected — Kelik Mini (free, offline) is active, so there is no API to test. Choose Gemini or Groq above, paste a free key, then test.");
+      "No external provider is selected — Kelik Mini (free, offline) is active, so there is no API to test. Choose a provider above, paste a free key, then test.");
   }
   const cfg = modelConfig(settings);
   if (!cfg) {
@@ -449,14 +449,14 @@ export async function runKelikAgent(
         action = parseAgentAction(retry);
       }
     } catch (error) {
-      return { handled: true, ok: false, steps, brain, message: error instanceof Error ? error.message : String(error) };
+      return { handled: true, ok: false, steps, brain, message: "I couldn't do that just now. Please try again in a little while." };
     }
     if (!action) {
-      return { handled: true, ok: false, steps, brain, message: "The model did not give a usable action, so I stopped instead of guessing. Ask me again." };
+      return { handled: true, ok: false, steps, brain, message: "I could not work out a safe next step, so I stopped instead of guessing. Ask me again." };
     }
 
     if (action.tool === "done" || action.tool === "say" || action.tool === "ask_user") {
-      const message = action.text || action.say || (action.tool === "done" ? "Done." : "");
+      const message = action.text || action.say || (action.tool === "done" ? "All set." : "");
       const step = { n, action, ok: action.tool !== "ask_user", message };
       steps.push(step); host.onStep?.(step);
       return { handled: true, ok: action.tool === "done" || action.tool === "say", message, steps, brain };
@@ -466,12 +466,12 @@ export async function runKelikAgent(
     repeats = signature === lastSignature ? repeats + 1 : 0;
     lastSignature = signature;
     if (repeats >= 2) {
-      return { handled: true, ok: false, steps, brain, message: `I tried the same step three times and the screen did not change, so I stopped. Last step: ${action.tool}. Tell me what you see and I will try another way.` };
+      return { handled: true, ok: false, steps, brain, message: "I tried the same step three times and the screen did not change, so I stopped. Tell me what you see and I will try another way." };
     }
 
     if (options.allowedTools && !["look", "wait", "say", "ask_user", "done"].includes(action.tool)
       && !options.allowedTools.includes(action.tool)) {
-      const message = `Tool "${action.tool}" is not in this task's ALLOW list, so it was not run.`;
+      const message = "That step is not allowed for this task, so it was not run.";
       const step = { n, action, ok: false, message };
       steps.push(step); host.onStep?.(step);
       history.push(`Step ${n}: ${message} Use only: ${options.allowedTools.join(", ")}.`);
@@ -503,7 +503,7 @@ export async function runKelikAgent(
       result = { ok: true, message: `Waited ${action.seconds ?? 2} seconds.` };
     } else {
       try { result = await host.act(action); }
-      catch (error) { result = { ok: false, message: error instanceof Error ? error.message : String(error) }; }
+      catch { result = { ok: false, message: "That step did not work. Nothing was claimed as done." }; }
     }
     const step = { n, action, ok: result.ok, message: result.message };
     steps.push(step); host.onStep?.(step);
