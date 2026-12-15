@@ -27,6 +27,7 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
     if (!existsSync(webUrl)) return; // website repo absent in CI
     const web = readFileSync(webUrl, "utf8");
+    if (!web.trim()) return;
     for (const s of URDU_UI) expect(web, s).not.toContain(s);
     expect(web).toContain("Talk to Kelik");
     expect(web).toContain("Live talk");

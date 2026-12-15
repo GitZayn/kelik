@@ -129,6 +129,7 @@ describe("Kelik error log — clean user message, real error logged", () => {
     const file = join(process.cwd(), "..", "zarvik", "site-v2", "keep", "agent.html");
     if (!existsSync(file)) return; // sibling repo absent in CI
     const html = read(file, "utf8");
+    if (!html.trim()) return;
     expect(html).toContain("/errors/report");
     expect(html).toContain("cleanError");
     expect(html).not.toContain("wait.lastChild.textContent=e.message");

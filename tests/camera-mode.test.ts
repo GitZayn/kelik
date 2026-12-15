@@ -6,6 +6,9 @@ const page = voiceInterfaceHtml("test");
 const main = readFileSync(new URL("../desktop/main.cjs", import.meta.url), "utf8");
 const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
 const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
+// Sibling website repo is absent in CI: web assertions skip
+// cleanly there and still assert locally when present.
+const webIt = web.trim() ? it : it.skip;
 
 describe("camera mode — desktop", () => {
   it("camera button + preview panel + privacy wording, off by default", () => {
@@ -50,14 +53,14 @@ describe("camera mode — desktop", () => {
 });
 
 describe("camera mode — website agent", () => {
-  it("same camera: button, preview, privacy, stop", () => {
+  webIt("same camera: button, preview, privacy, stop", () => {
     expect(web).toContain('id="cameraBtn"');
     expect(web).toContain('id="cameraVideo"');
     expect(web).toContain("never records or saves video");
     expect(web).toContain("getTracks().forEach(t=>t.stop())");
   });
 
-  it("snapshot uses the login-gated vision endpoint", () => {
+  webIt("snapshot uses the login-gated vision endpoint", () => {
     expect(web).toContain('api("/vision/describe"');
     expect(web).toContain("cameraSnapshot");
     expect(web).toContain("handleCameraCommand");
@@ -77,13 +80,13 @@ describe("live talk — continuous voice + fresh snapshot", () => {
     expect(page).toContain("if(liveTalk){stopLiveTalk(true);stopCamera(true)}");
     expect(page).toContain("video is never saved");
   });
-  it("website: live recognition loop, spoken reply, stop", () => {
+  webIt("website: live recognition loop, spoken reply, stop", () => {
     expect(web).toContain('id="liveTalkBtn"');
     expect(web).toContain("liveRec.continuous=true");
     expect(web).toContain("speakLive");
     expect(web).toContain("stopLiveTalk");
   });
-  it("website: voice reply actually speaks (Android TTS quirks)", () => {
+  webIt("website: voice reply actually speaks (Android TTS quirks)", () => {
     // Primed inside the tap, before any await, or Android
     // Chrome silently drops later replies.
     expect(web).toContain("primeSpeech");
@@ -107,6 +110,6 @@ describe("video call overlay", () => {
   it("camera floats on top, chat behind is not pushed down", () => {
     expect(page).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
     expect(page).toContain("z-index:60");
-    expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
+    if (web.trim()) expect(web).toMatch(/#cameraPanel\{display:none;position:fixed;top:14px;right:14px/);
   });
 });

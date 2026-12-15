@@ -145,6 +145,7 @@ describe("live talk snapshot only for visual questions", () => {
   it("web agent routes non-visual live speech to normal chat, thumbnail small", () => {
     if (!existsSync(agentPath)) return; // site lives outside the repo
     const html = readFileSync(agentPath, "utf8");
+    if (!html.trim()) return;
     expect(html).toContain("function isVisualQuestion");
     expect(html).toContain("if(isVisualQuestion(text))");
     expect(html).toContain("liveChat(text)");

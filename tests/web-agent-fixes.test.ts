@@ -5,6 +5,9 @@ import { handle, fallbackAnswer } from "../cloud/accounts/src/index.js";
 
 const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
 const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
+// Sibling website repo is absent in CI: web assertions skip
+// cleanly there and still assert locally when present.
+const webIt = web.trim() ? it : it.skip;
 
 function mockDb() {
   const users: any[] = [], sessions: any[] = [], codes: any[] = [];
@@ -66,7 +69,7 @@ describe("clean errors — no internal talk to user", () => {
       expect(a).not.toMatch(/big model|bara model|cloudflare|licen[cs]e|limit|busy/i);
     }
   });
-  it("page sanitizes answers and fallback is clean", () => {
+  webIt("page sanitizes answers and fallback is clean", () => {
     expect(web).toContain("cleanAnswer");
     expect(web).not.toContain("The big model is busy");
     expect(web).not.toContain("Bara model abhi busy");
@@ -102,7 +105,7 @@ describe("register verification code", () => {
     expect((await handle(req("/login", { email: "new@example.com", password: "correct horse battery" }), env)).status).toBe(200);
     vi.unstubAllGlobals();
   });
-  it("page has code entry + resend", () => {
+  webIt("page has code entry + resend", () => {
     expect(web).toContain('id="verifyCode"');
     expect(web).toContain('api("/verify"');
     expect(web).toContain('api("/verify/resend"');
@@ -130,7 +133,7 @@ describe("image send + licence agreed internally", () => {
     expect(j.model).toBe("Kelik");
     expect(calls.some((c) => c.opts.prompt === "agree")).toBe(true);
   });
-  it("page downscales phone photos before sending", () => {
+  webIt("page downscales phone photos before sending", () => {
     expect(web).toContain("createImageBitmap");
     expect(web).toContain("1024/Math.max(w,h)");
     expect(web).toContain('toDataURL("image/jpeg",0.8)');
@@ -138,13 +141,13 @@ describe("image send + licence agreed internally", () => {
 });
 
 describe("mobile browser open + camera switch", () => {
-  it("open/search commands open browser with tappable fallback link", () => {
+  webIt("open/search commands open browser with tappable fallback link", () => {
     expect(web).toContain("browserTarget");
     expect(web).toContain('window.open(target.url,"_blank","noopener")');
     expect(web).toContain("Open browser");
     expect(web).toContain("google.com/search?q=");
   });
-  it("camera can switch front/back", () => {
+  webIt("camera can switch front/back", () => {
     expect(web).toContain('id="cameraSwitch"');
     expect(web).toContain("switchCamera");
     expect(web).toContain('cameraFacing==="user"?"environment":"user"');

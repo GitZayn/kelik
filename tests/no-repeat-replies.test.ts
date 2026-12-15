@@ -5,6 +5,9 @@ import { planFromMini, voiceInterfaceHtml } from "../src/agent/voice-interface.j
 const page = voiceInterfaceHtml("test");
 const webUrl = new URL("../../zarvik/site-v2/keep/agent.html", import.meta.url);
 const web = existsSync(webUrl) ? readFileSync(webUrl, "utf8") : "";
+// Sibling website repo is absent in CI: web assertions skip
+// cleanly there and still assert locally when present.
+const webIt = web.trim() ? it : it.skip;
 
 // Zain (15 Dec, live-talk screenshot): "Es main har bat repeat
 // kyun Kar Raha hai" — every reply must appear once and be
@@ -57,7 +60,7 @@ describe("no repeated replies — desktop", () => {
 });
 
 describe("no repeated replies — website agent", () => {
-  it("bubble/speech dedupe, double-submit and snapshot guards", () => {
+  webIt("bubble/speech dedupe, double-submit and snapshot guards", () => {
     expect(web).toContain("lastBubbleKey");
     expect(web).toContain("const dedupeSentences=");
     expect(web).toContain("if(sending)return;");
@@ -65,7 +68,7 @@ describe("no repeated replies — website agent", () => {
     expect(web).toContain("history.forEach(m=>bubble(m.role,m.content,null,true))");
   });
 
-  it("live talk ignores its own spoken voice, one greeting only", () => {
+  webIt("live talk ignores its own spoken voice, one greeting only", () => {
     expect(web).toContain("function isOwnEcho(text)");
     expect(web).toContain("if(!text||liveBusy||isOwnEcho(text))return;");
     expect(web).not.toContain("Live talk started. Speak");
