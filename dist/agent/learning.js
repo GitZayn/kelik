@@ -184,16 +184,22 @@ export function alternatePlanFor(plan) {
         case "open-browser":
             return mk("open-website", "browser.use", "https://www.google.com", "Opening Google in the browser instead.");
         case "search-web": {
-            if (!target)
-                return null;
-            // Step-by-step rule: no direct results URL, ever.
-            return mk("open-website", "browser.use", "https://www.google.com/", `Opening Google instead — search for ${target} in its search bar.`);
+            // No downgrade alternate: opening Google alone is not
+            // the search the user asked for, and recording it as
+            // understood=open-website taught the wrong route.
+            return null;
         }
         case "windows-search":
             return target ? mk("search-web", "browser.use", target, `Searching the web for ${target} instead.`) : null;
         case "play-song": {
+            // Alternate is a YouTube search step flow, never
+            // open-only: opening YouTube alone did not play the
+            // song, and learning it as understood=open-website
+            // made combined commands skip the play steps.
             const song = target || request;
-            return mk("open-website", "browser.use", "https://www.youtube.com/", `Opening YouTube instead — search for ${song} in its search bar.`);
+            const alt = mk("search-web", "browser.use", song, `Searching YouTube for ${song} instead.`);
+            alt.request = `search youtube for ${song}`;
+            return alt;
         }
         case "read-file":
             // Scope lock: files/Windows search are next update.
@@ -213,7 +219,7 @@ export function shouldRetryAlternate(plan, result) {
     // Scope-lock refusals and unverified opens are never retried:
     // retrying an open that may already have launched Chrome is
     // how Chrome opened repeatedly (3.20.51 live bug).
-    if (/you have control|paused|permission|password|payment|never types|will not|not allowed|next update|couldn't confirm|could not confirm|already open/i.test(result.message ?? ""))
+    if (/you have control|paused|permission|password|payment|never types|will not|not allowed|next update|couldn't confirm|could not confirm|already open|captcha|solve it yourself|one-time code|otp/i.test(result.message ?? ""))
         return false;
     return alternatePlanFor(plan) !== null;
 }

@@ -153,7 +153,7 @@
     var hiddenParts = [];
     var canvasCount = 0, videoCount = 0, crossOriginFrames = 0, unnamedClickable = 0;
     var scanned = 0;
-    var MAX_SCAN = 12000;
+    var MAX_SCAN = 2500;
 
     var isHiddenStyle = function (el, win) {
       try {
@@ -169,7 +169,7 @@
       if (depth > 6 || scanned > MAX_SCAN) return;
       var els;
       try { els = root.querySelectorAll(SELECTOR); } catch (e) { return; }
-      for (var i = 0; i < els.length; i++) {
+      for (var i = 0; i < els.length && scanned <= MAX_SCAN; i++) {
         var el = els[i];
         scanned++;
         var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
@@ -186,7 +186,7 @@
       // wrapping a real control. Named ones join structure; unnamed
       // ones are counted as the screenshot-fallback signal.
       try {
-        var all = root.querySelectorAll("div, span, li");
+        var all = found.length < 250 ? root.querySelectorAll("div, span, li") : [];
         for (var j = 0; j < all.length && scanned <= MAX_SCAN; j++) {
           var d = all[j];
           scanned++;
@@ -205,7 +205,7 @@
       } catch (e) { /* div scan is best-effort */ }
       // Shadow DOM + canvas/video counts + hidden text.
       try {
-        var every = root.querySelectorAll("*");
+        var every = depth === 0 ? root.querySelectorAll("*") : [];
         for (var k = 0; k < every.length && scanned <= MAX_SCAN; k++) {
           var node = every[k];
           scanned++;
@@ -354,7 +354,8 @@
       elements: elements,
       totalElements: deduped.length,
       truncated: deduped.length > elements.length,
-      settled: settled,
+      video: (function () { try { var v = document.querySelector('video'); return v ? { paused: v.paused, currentTime: Math.round(v.currentTime * 10) / 10 } : undefined; } catch (e) { return undefined; } })(),
+    settled: settled,
       scrolled: window.scrollY > 40,
       scrollY: Math.round(window.scrollY),
       fingerprint: String(hash),
@@ -391,7 +392,7 @@
     var r = el.getBoundingClientRect();
     var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
     var ensure = window.__kelikEnsureCursor;
-    if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000);
+    try { if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
     await wait(1400); // cursor glide (1.1s) arrives before the click
     if (window.__kelikUserControl || window.__kelikStop) {
       window.__kelikStop = false;
@@ -453,11 +454,21 @@
       "transition:none", "will-change:transform",
       `transform:translate(${cursorPos.x}px,${cursorPos.y}px)`,
     ].join(";");
-    cursorEl.innerHTML =
-      '<svg width="34" height="34" viewBox="0 0 24 24" fill="#22c55e" stroke="#052e16" stroke-width="1.4">' +
-      '<path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z"/></svg>' +
-      '<span id="kelik-cursor-label" style="position:absolute;left:30px;top:22px;background:#052e16;color:#fff;' +
-      'font:600 12px system-ui,sans-serif;padding:3px 8px;border-radius:999px;white-space:nowrap"></span>';
+    // Trusted Types sites (YouTube/Google) block innerHTML;
+    // build with DOM APIs so the cursor never kills the click.
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", "34"); svg.setAttribute("height", "34");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "#22c55e"); svg.setAttribute("stroke", "#052e16");
+    svg.setAttribute("stroke-width", "1.4");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z");
+    svg.appendChild(path); cursorEl.appendChild(svg);
+    const tag = document.createElement("span");
+    tag.id = "kelik-cursor-label";
+    tag.style.cssText = "position:absolute;left:30px;top:22px;background:#052e16;color:#fff;"
+      + "font:600 12px system-ui,sans-serif;padding:3px 8px;border-radius:999px;white-space:nowrap";
+    cursorEl.appendChild(tag);
     document.documentElement.appendChild(cursorEl);
     return cursorEl;
   }

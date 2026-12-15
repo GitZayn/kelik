@@ -273,3 +273,29 @@ mind2web") within the audit guardrails in
   release, especially because the upstream card also carries a
   "released solely for research purposes" disclaimer. Nothing here
   is a legal clearance.
+
+## Licence-clean alternatives derived use (2026-12-15)
+
+Audit: `model/browser-agent-dataset-alternatives-2026-12-15.md`.
+Derived rows: `model/alternatives-derived-2026-12-15.jsonl`
+(`scripts/build-alternatives-derived.py`); eval
+`scripts/eval-alternatives-derived.py`. Candidate ships only if
+better on held-out; shipped weights untouched until that gate.
+
+- **AgentNet / OpenCUA** — XLANG Lab. Licence: MIT, dataset
+  explicitly included ("OpenCUA (including the model, dataset,
+  tools, and code) may be used for research, educational, and
+  commercial purposes under the MIT License").
+  https://github.com/xlang-ai/OpenCUA
+  Pinned HF revision d76ee50a63fad81cfdbe576416757d7c2091ed50.
+  Browser-website tasks only (11,806 derived instruction/action
+  label rows from meta_data; no screenshots or observations saved,
+  PII masked in instructions).
+- **WebVoyager** — MinorJerry. Licence: Apache-2.0.
+  https://github.com/MinorJerry/WebVoyager
+  643 own tasks only; bundled GAIA file excluded (no grant).
+- **AssistantBench** — Licence: Apache-2.0.
+  https://huggingface.co/datasets/AssistantBench/AssistantBench
+  Dev-33 few-shot seed only; test set never downloaded or trained.
+- Eval-only, never trained: Online-Mind2Web, AssistantBench test,
+  OSWorld, WebClick, UI-Vision.

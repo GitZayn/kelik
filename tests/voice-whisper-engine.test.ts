@@ -233,10 +233,10 @@ describe("MCP generate+zip returns quickly; timeout is honest", () => {
 
 describe("Kelik Mini v6 (model upgraded again)", () => {
   it("is v6: 35 intents, honest held-out", () => {
-    expect(KELIK_MINI_META.version).toBe("6.6.0");
+    expect(KELIK_MINI_META.version).toBe("6.7.0");
     expect(KELIK_MINI_INTENTS.length).toBe(35);
-    expect(KELIK_MINI_META.datasetExamples).toBe(34_747);
-    expect(KELIK_MINI_META.parameters).toBe(1_189_411);
+    expect(KELIK_MINI_META.datasetExamples).toBe(31_355);
+    expect(KELIK_MINI_META.parameters).toBe(1_137_571);
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
     expect(KELIK_MINI_META.testAccuracy).toBeLessThanOrEqual(1);
   });
