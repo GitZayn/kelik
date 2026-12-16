@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createVoiceSession, handleVoiceUtterance,
+  answerVoicePermission, conversationalReply, createVoiceSession, handleVoiceUtterance, pendingPermissionCard,
   isEverydayCommand, isHowToQuestion, isNegatedCommand, parseSearchBoxCommand,
   parseVoiceIntent, parseWindowsSearchQuery, voiceInterfaceHtml,
 } from "../src/agent/voice-interface.js";
@@ -16,7 +16,15 @@ const require = createRequire(import.meta.url);
 const { createTaskManager } = require("../desktop/task-manager.cjs");
 const { createExtensionBridge } = require("../desktop/extension-bridge.cjs");
 const { createKelikDesktopServer, listenLocal } = require("../desktop/server.cjs");
-const voiceMod = require("../dist/agent/voice-interface.js");
+// Use the TS source, never dist/: CI runs npm test before
+// npm run build, and the tracked dist/ can lag src/ — the
+// server then ran a stale voice module and "pay the
+// electricity bill" lost its permission card (line 275).
+const voiceMod = {
+  voiceInterfaceHtml, createVoiceSession, handleVoiceUtterance,
+  answerVoicePermission, pendingPermissionCard, isEverydayCommand,
+  conversationalReply, runWithAlternateRetry,
+};
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
