@@ -69,14 +69,24 @@ function namedSiteUrl(input) {
 /** Last gate: destination phrases never reach the search box
  * ("pasoori in kelik browser" -> "pasoori"). */
 function cleanSongQuery(song) {
-  return String(song || "")
+  let q = String(song || "").trim();
+  // Last gate, full command strip (Zain PC: search bar showed
+  // "be and play odnogo song"): destination, open clause and
+  // play verb never reach the search box, any order.
+  q = q
     .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
-    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(the\s+|your\s+|my\s+)?kelik\b/gi, " ")
+    .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
     .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
-    .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)\s+/i, "")
+    .replace(/\s+/g, " ").trim()
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
+    .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
     .replace(/\s+(chalao|lagao|sunao)\s*$/i, "")
-    .replace(/\s+/g, " ").trim() || "Pakistani song";
+    .replace(/\s+(song|music|gaana)\s*$/i, "")
+    .replace(/\s+/g, " ").trim();
+  return q || "Pakistani song";
 }
 
 /** Pure step plans (narration + order), for tests and prompts. */
@@ -464,6 +474,11 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
           message: r && r.puzzle
             ? "The captcha turned into a picture puzzle — I won't guess those. Please solve it yourself, then ask me again and I'll continue from here."
             : "I tried ticking the captcha checkbox, but it didn't verify, so I won't claim it's solved. Please complete it yourself, then ask me again and I'll continue." };
+    } else if (decision.type === "reload") {
+      ctx.reloads = (ctx.reloads || 0) + 1;
+      if (typeof adapter.reload === "function")
+        await adapter.reload().catch(() => null);
+      await sleep(1500);
     } else if (decision.type === "wait") {
       ctx.waits++;
       if (decision.ad) ctx.adWaits++;
@@ -545,9 +560,16 @@ async function playSongStepByStep(adapter, song) {
   song = cleanSongQuery(song);
   const run = makeRunner(adapter);
   const query = /\bsong\b/i.test(song) ? song : `${song} song`;
-  const opened = await run.open("https://www.youtube.com/", "Opening YouTube.");
-  if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
-    message: "I couldn't open YouTube. Nothing was played." };
+  // Current-tab context: already on YouTube -> work there,
+  // NO reload/navigation (form/video state preserved).
+  const cur = await adapter.snapshot("youtube").catch(() => null);
+  if (!cur || !/youtube\.com/.test(String(cur.url || ""))) {
+    const opened = await run.open("https://www.youtube.com/", "Opening YouTube.");
+    if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
+      message: "I couldn't open YouTube. Nothing was played." };
+  } else {
+    await run.verify("current tab", true, `Already on YouTube (${cur.title || cur.url}) — working on this tab, no reload.`);
+  }
   let resultTitle = "";
   const decide = (snap, ctx) => {
     const unexpected = unexpectedScreenDecision(snap, ctx);
@@ -557,12 +579,24 @@ async function playSongStepByStep(adapter, song) {
     const songWord = norm(song).split(" ").filter((w) => w.length > 2 && w !== "song")[0] || "";
     const onWatch = /youtube\.com\/(watch|shorts\/) /.test(url) || /youtube\.com\/watch/.test(url) || /youtube\.com\/shorts\//.test(url);
     const titleMatches = songWord && norm(title).includes(songWord);
+    // YouTube player died ("Something went wrong. Refresh or
+    // try again later." Zain PC): reload the page once/twice,
+    // then Play + verify. Never claim playing over the error.
+    if (/something went wrong/i.test(`${snap.title||""} ${snap.text||""}`) && (ctx.reloads || 0) < 2
+        && typeof adapter.reload === "function")
+      return { type: "reload",
+        reason: "Video band ho gaya hai, page reload karke phir play kar raha hun." };
     const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
     if (onWatch || ctx.clickedResult) {
-      if (titleMatches && snap.video && snap.video.paused === false)
-        return { type: "done", reason: `Screen par "${title}" chal raha hai, video playing state confirm ho gaya.`,
+      if (titleMatches && snap.video && snap.video.paused === false) {
+        const t = Number(snap.video.currentTime || 0);
+        if (ctx.playTimeAt == null || t <= ctx.playTimeAt)
+          return { type: "wait", ctx: { playTimeAt: ctx.playTimeAt == null ? t : ctx.playTimeAt },
+            reason: "Video chal raha dikh raha hai, time aage barh raha hai ya nahi confirm kar raha hun." };
+        return { type: "done", reason: `Screen par "${title}" chal raha hai, time ${ctx.playTimeAt}s se ${t}s tak aage barha — playing confirm.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
+      }
       if (titleMatches && pause)
         return { type: "done", reason: `Screen par "${title}" chal raha hai, Pause button dikh raha hai — gaana confirm ho gaya.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
@@ -600,7 +634,7 @@ async function playSongStepByStep(adapter, song) {
       || findElement(snap, [/search/], { textbox: true });
     if (box) {
       const value = norm(box.value || "");
-      if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
+      if (ctx.typed && value === norm(query)) {
         const button = findSearchButton(snap);
         if (button) return { type: "click", element: button, label: "Search button",
           ctx: { searched: true },
@@ -614,8 +648,10 @@ async function playSongStepByStep(adapter, song) {
           ctx: { boxClicked: true },
           reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
       return { type: "type", element: box, label: "search box", text: query,
-        ctx: { typed: true },
-        reason: `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+        ctx: { typed: true, typeTries: (ctx.typeTries || 0) + 1 },
+        reason: ctx.typed
+          ? `Search bar mein sahi words nahi dikhe ("${box.value || ""}"), dobara "${query}" likh raha hun.`
+          : `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
     }
     if (ctx.waits < 12)
       return { type: "wait", reason: "Search bar abhi screen par nahi dikha, page load honay ka wait karke phir parhta hun." };
@@ -640,7 +676,11 @@ async function searchStepByStep(adapter, query, opts = {}) {
   const siteName = opts.siteName || "Google";
   const siteUrl = opts.siteUrl || "https://www.google.com/";
   const host = (() => { try { return new URL(siteUrl).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-  if (!opts.currentPage) {
+  const curPage = opts.currentPage ? null : await adapter.snapshot(siteName).catch(() => null);
+  const alreadyThere = Boolean(curPage && host && String(curPage.url || "").includes(host));
+  if (alreadyThere)
+    await run.verify("current tab", true, `Already on ${siteName} — working on this tab, no reload.`);
+  if (!opts.currentPage && !alreadyThere) {
     const opened = await run.open(siteUrl, `Opening ${siteName}.`);
     if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
       message: `I couldn't open ${siteName}. Nothing was searched.` };
@@ -665,7 +705,7 @@ async function searchStepByStep(adapter, query, opts = {}) {
       || findElement(snap, [/search/], { textbox: true });
     if (box) {
       const value = norm(box.value || "");
-      if (ctx.typed && value.includes(norm(query).split(" ")[0])) {
+      if (ctx.typed && value === norm(query)) {
         const button = findSearchButton(snap);
         if (button) return { type: "click", element: button, label: "Search button",
           ctx: { searched: true },
@@ -679,8 +719,10 @@ async function searchStepByStep(adapter, query, opts = {}) {
           ctx: { boxClicked: true },
           reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
       return { type: "type", element: box, label: "search box", text: query,
-        ctx: { typed: true },
-        reason: `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+        ctx: { typed: true, typeTries: (ctx.typeTries || 0) + 1 },
+        reason: ctx.typed
+          ? `Search bar mein sahi words nahi dikhe ("${box.value || ""}"), dobara "${query}" likh raha hun.`
+          : `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
     }
     if (ctx.waits >= 2 && typeof adapter.typeLabel === "function" && !ctx.typed)
       return { type: "typeLabel", label: "search box", text: query,
@@ -1014,6 +1056,42 @@ async function googleSignInStepByStep(adapter, opts = {}) {
     message: `I filled your email and clicked Next in your Chrome, but the next page isn't the password page I expected, so I stopped. The page is on screen — tell me what you see.` };
 }
 
+/** "skip ad" on the playing page (Zain PC): read screen,
+ * click Skip when it appears (wait out countdown), recover a
+ * dead player ("Something went wrong") by reload + Play, and
+ * verify the video is playing / ad gone before claiming. */
+async function skipAdStepByStep(adapter) {
+  const run = makeRunner(adapter);
+  const decide = (snap, ctx) => {
+    const text = `${snap.title || ""} ${snap.text || ""}`;
+    if (/something went wrong/i.test(text)) {
+      if ((ctx.reloads || 0) < 2 && typeof adapter.reload === "function")
+        return { type: "reload", reason: "Video band ho gaya hai, reload karke phir play kar raha hun." };
+      return { type: "fail", reason: "Reload ke baad bhi video error hai.",
+        message: "The video player still shows an error after reloading, so I couldn't recover it. Try pressing Play yourself, or ask me to play it again." };
+    }
+    const unexpected = unexpectedScreenDecision(snap, ctx);
+    if (unexpected && unexpected.type !== "wait") return unexpected;
+    if (unexpected && unexpected.type === "wait" && unexpected.ad) return unexpected;
+    const playing = snap.video && snap.video.paused === false;
+    const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
+    const play = findElement(snap, [/^play( video)?$/], { clickable: true });
+    if (playing || pause)
+      return { type: "done", reason: "Ad nahi hai, video chal raha hai — screen se confirm.",
+        message: "Ad skipped — your video is playing now." };
+    if (play)
+      return { type: "click", element: play, label: "Play",
+        reason: "Video ruka hua hai, Play click kar raha hun." };
+    if (ctx.waits < 8) return { type: "wait", reason: "Screen phir parh raha hun." };
+    return { type: "fail", reason: "Ad ya video screen par confirm nahi hua.",
+      message: "I looked at the page but couldn't see an ad to skip or a playing video. Open the video first, then say skip ad." };
+  };
+  const out = await runDecisionLoop(run, adapter, decide,
+    { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40 });
+  return { ok: out.ok, steps: run.steps, decisions: out.decisions, message: out.message,
+    verification: { verified: out.ok, evidence: out.ok ? "skip/recovery verified on screen: video playing" : "skip not verified on screen" } };
+}
+
 module.exports = {
   isShortcutUrl, namedSiteUrl,
   songSteps, searchSteps, cleanSongQuery, gmailSteps, subscribeSteps, registrationSteps,
@@ -1021,5 +1099,5 @@ module.exports = {
   findElement, bestVideoElement, titleScore, looksLikeLogin,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep,
   runDecisionLoop, unexpectedScreenDecision, screenSummary,
-  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep,
+  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep, skipAdStepByStep,
 };

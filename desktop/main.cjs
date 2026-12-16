@@ -20,9 +20,9 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, net, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, screen, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, net, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
-const { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, copyFileSync, statSync } = require("node:fs");
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -67,7 +67,32 @@ let localUrl = null;
 // Chrome (127.0.0.1 only). Started with the app; browser plans
 // route there when connected, else Kelik Browser as before.
 let extensionBridge = null;
+/** Extension folder: shipped in installer (extraResources),
+ * copied to a STABLE userData path on every start so Chrome's
+ * Load-unpacked folder always gets the new version; user only
+ * presses Reload in chrome://extensions once. Before this the
+ * extension was not in the installer at all — Chrome kept an
+ * old folder forever and the cursor never arrived. */
+function syncExtensionFolder() {
+  try {
+    const src = [path.join(process.resourcesPath || "", "kelik-extension"),
+      path.join(__dirname, "..", "extension")].find((d) => existsSync(path.join(d, "manifest.json")));
+    if (!src) return "";
+    const dest = path.join(app.getPath("userData"), "kelik-extension");
+    const copy = (from, to) => {
+      mkdirSync(to, { recursive: true });
+      for (const name of readdirSync(from)) {
+        const a = path.join(from, name), b = path.join(to, name);
+        if (statSync(a).isDirectory()) copy(a, b); else copyFileSync(a, b);
+      }
+    };
+    copy(src, dest);
+    return dest;
+  } catch { return ""; }
+}
+let extensionFolder = "";
 function getExtensionBridge() {
+  if (!extensionFolder) extensionFolder = syncExtensionFolder();
   if (!extensionBridge) {
     try {
       extensionBridge = createExtensionBridge({
@@ -325,7 +350,13 @@ let lastCursorPos = null;
 function injectCursorOverlay(guest) {
   if (!guest || browserControl.userHasControl()) return;
   try {
-    guest.executeJavaScript(buildCursorOverlayScript(lastCursorPos, "Kelik"))
+    guest.executeJavaScript(buildCursorOverlayScript(lastCursorPos, "Kelik")
+      + ";(function(){if(document.getElementById('kelik-working-host'))return;"
+      + "var h=document.createElement('div');h.id='kelik-working-host';"
+      + "h.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483646;border:4px solid #ff7a59;box-shadow:inset 0 0 24px rgba(255,122,89,.55);border-radius:10px;box-sizing:border-box';"
+      + "var p=document.createElement('div');p.textContent='● Kelik is working here — Take control to pause';"
+      + "p.style.cssText='position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#17352b;color:#fff;font:700 13px system-ui,sans-serif;padding:7px 14px;border-radius:999px';"
+      + "h.appendChild(p);(document.body||document.documentElement).appendChild(h);})()")
       .then((r) => { if (r && r.visible && !lastCursorPos) lastCursorPos = { x: 40, y: 40 }; })
       .catch(() => {});
   } catch {}
@@ -377,7 +408,8 @@ function openKelikBrowser(url) {
     try { current = browserGuest ? browserGuest.getURL() : ""; } catch {}
     // Same open, max once: already on this page -> reuse it,
     // never reload/reopen in a loop (fill-form on current page).
-    if (browserGuest && current && current === target) { /* reuse current page */ }
+    const sameHost = (() => { try { return current && new URL(current).hostname === new URL(target).hostname; } catch { return false; } })();
+    if (browserGuest && current && (current === target || sameHost)) { /* current tab: no reload/navigation */ }
     else if (browserGuest) browserGuest.loadURL(target).catch(() => {});
     else if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   }
@@ -661,6 +693,15 @@ const browserPage = {
       }
     });
   },
+  async reload() {
+    return browserControl.run(async () => {
+      if (!browserGuest) return { ok: false };
+      try { browserGuest.reload(); } catch { return { ok: false }; }
+      await new Promise((r) => setTimeout(r, 1800));
+      injectCursorOverlay(browserGuest);
+      return { ok: true, reloaded: true };
+    });
+  },
   async scroll(direction) {
     return browserControl.run(async () => {
       if (!browserGuest) return { ok: false, verified: false };
@@ -843,6 +884,28 @@ function startScreenLearning() {
   screenLearnTimer = setInterval(screenLearnTick, 30000);
 }
 
+/** Chrome-front docking (Zain: "Kelik upar rehta hai, Chrome
+ * dab jata hai"): while Kelik works in user's Chrome, Kelik
+ * docks small bottom-right, never covering the tab; Chrome
+ * window is focused by the extension. Restore on ask/fail;
+ * on playing video stay docked so the tab stays visible. */
+let dockedBounds = null;
+function dockForChrome() {
+  if (!mainWindow || dockedBounds) return;
+  try {
+    dockedBounds = mainWindow.getBounds();
+    const area = screen.getPrimaryDisplay().workArea;
+    const w = 420, h = 560;
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setBounds({ x: area.x + area.width - w - 12, y: area.y + area.height - h - 12, width: w, height: h });
+  } catch {}
+}
+function undock(focus = true) {
+  if (!mainWindow || !dockedBounds) return;
+  try { mainWindow.setBounds(dockedBounds); } catch {}
+  dockedBounds = null;
+  if (focus) { mainWindow.show(); mainWindow.focus(); }
+}
 async function runApprovedPlan(plan) {
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
@@ -868,6 +931,7 @@ async function runApprovedPlan(plan) {
         googleService: googleNeed.service.id, message,
         verification: { verified: false, evidence: "Google sign-in needs user Chrome extension; pairing card shown, Kelik Browser not attempted" } };
     }
+    if (bridge && bridge.status && bridge.status().connected) dockForChrome();
     if (bridge) {
       const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
       const routed = await bridge.routePlan(plan, account, {
@@ -884,8 +948,12 @@ async function runApprovedPlan(plan) {
       }).catch(() => null);
       if (routed) {
         notify(routed.ok ? "Kelik finished" : "Kelik could not do that", routed.message);
+        // Video playing / work done in Chrome: stay docked so
+        // the tab stays visible. Ask/fail: Kelik front again.
+        if (!routed.ok || routed.askUser) undock(true);
         return routed;
       }
+      undock(false);
     }
     const result = await executePlan(plan, {
       // Extension off/unpaired -> Kelik Browser, never external
@@ -919,6 +987,8 @@ async function runApprovedPlan(plan) {
       },
     });
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
+    try { if (browserGuest) browserGuest.executeJavaScript(
+      "var h=document.getElementById('kelik-working-host');if(h)h.remove();").catch(() => {}); } catch {}
     return result;
   } catch (error) {
     const message = String((error && error.message) || error);
@@ -1082,6 +1152,7 @@ if (!gotLock) {
       const accountMod = await loadAgentModule("cloud-account.js");
       const chatsMod = await loadAgentModule("chat-history.js");
       const workMod = await loadAgentModule("work-memory.js");
+      const leadsMod = await loadAgentModule("leads-search.js");
       const learningLoopMod = await loadAgentModule("learning-loop.js");
       const learningChatsMod = await loadAgentModule("learning-chats.js");
       const imageMod = await loadAgentModule("image-understanding.js");
@@ -1258,7 +1329,9 @@ if (!gotLock) {
           disconnect: (id) => { const s = loadNorm(); if (s.connectors) delete s.connectors[id]; saveSettings(s); return { ok: true }; },
         } : undefined,
         settingsHtml: settingsPage ? settingsPage.settingsHtml : undefined,
-        extensionBridge: getExtensionBridge() || undefined,
+        extensionBridge: getExtensionBridge() || undefined, extensionFolder,
+        mcpStorePath: path.join(app.getPath("userData"), "kelik-mcp-servers.json"),
+        mcpClient: await loadAgentModule("mcp-client.js").catch(() => null),
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         settings: {
           load: loadNorm,
@@ -1339,6 +1412,16 @@ if (!gotLock) {
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
         webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined }) : null : undefined,
+        // Leads research: desktop search + live-check wiring
+        // (leads-search.ts). Memory (given/rejected/replied/
+        // do-not-contact) lives only in this PC's userData.
+        // Nothing sends without the user approving that exact
+        // lead; sending stays the user's own tap.
+        leads: leadsMod ? leadsMod.createLeadsHandler({
+          memoryPath: path.join(app.getPath("userData"), "kelik-leads.json"),
+          fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined,
+          draftOpts: { senderName: (loadNorm().account || {}).name || undefined },
+        }) : undefined,
         // Attached image: configured brain vision first, then
         // Kelik Accounts vision on Cloudflare (login token from
         // the HttpOnly cookie). Honest offline limit inside.

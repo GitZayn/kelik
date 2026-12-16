@@ -122,6 +122,36 @@ describe("image understanding", () => {
     expect(s.get(c2.id)?.turns[0].image).toBeUndefined();
   });
 
+  it("attached image preview is large (320px), filename small, click enlarges", () => {
+    const html = voiceInterfaceHtml("test");
+    // Pre-send chip: was a 52x52 thumbnail with a 14px filename.
+    expect(html).not.toContain("#attachPreview img{width:52px;height:52px");
+    expect(html).toContain(
+      "#attachPreview img{width:auto;height:auto;max-width:min(320px,100%);max-height:min(320px,50vh);object-fit:contain");
+    expect(html).toContain("#attachPreview .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px");
+    expect(html).toContain('class="attachMeta"');
+    // Sent bubble: was capped at 180x135 and cropped with cover.
+    expect(html).not.toContain("max-width:180px;max-height:135px");
+    expect(html).toContain(
+      ".bubble img.attached{display:block;max-width:min(320px,100%);max-height:320px;object-fit:contain");
+    expect(html).toContain(".bubble .attachedName{display:block;font-size:12px");
+    // Click-to-enlarge lightbox for chip + bubble images.
+    expect(html).toContain('id="imageLightbox"');
+    expect(html).toContain('id="imageLightboxClose"');
+    expect(html).toContain("function openImageLightbox(src)");
+    expect(html).toContain('im.title="Click to enlarge"');
+    expect(html).toContain('title="Click to enlarge"');
+    // Bubble shows the full image + small filename; the vision
+    // request still carries the full dataUrl (not the preview).
+    expect(html).toContain("hideImage?null:(att.dataUrl||att.previewDataUrl),false,null,hideImage?null:(att.name||null)");
+    expect(html).toContain("image:{name:att.name,mimeType:att.mimeType,dataUrl:att.dataUrl,previewDataUrl:att.previewDataUrl");
+    // History replay: "[Image: image.png]" becomes the small
+    // filename caption, not big bubble text.
+    expect(html).toContain("/^\\[Image: ([^\\]]+)\\]$/");
+    const script = html.split("<script>")[1].split("</script>")[0];
+    expect(() => new Function(script)).not.toThrow();
+  });
+
   it("desktop server /api/image records chat with preview", async () => {
     const chats = new ChatHistoryStore(join(mkdtempSync(join(tmpdir(), "kelik-img-")), "kelik-chats.json"));
     const voice = {
@@ -131,9 +161,13 @@ describe("image understanding", () => {
       answerVoicePermission: () => ({}),
       pendingPermissionCard: () => null,
     };
+    let seenImage: any = null, seenQuestion = "";
     const server = serverMod.createKelikDesktopServer(voice, "test", null, {
       chats,
-      describeImage: async (_image: any, q: string) => ({ ok: true, answer: `Parh liya: ${q}`, route: "brain", model: "gemini test" }),
+      describeImage: async (image: any, q: string) => {
+        seenImage = image; seenQuestion = q;
+        return { ok: true, answer: `Parh liya: ${q}`, route: "brain", model: "gemini test" };
+      },
     });
     const url: string = await serverMod.listenLocal(server);
     try {
@@ -146,6 +180,11 @@ describe("image understanding", () => {
       })).json();
       expect(r.ok).toBe(true);
       expect(r.reply).toContain("Parh liya");
+      // Vision route receives the full image + question, while
+      // only the small preview is kept in chat history.
+      expect(seenQuestion).toBe("es mein kya likha hai?");
+      expect(seenImage.name).toBe("sign.png");
+      expect(seenImage.dataUrl).toBe(`data:image/png;base64,${PNG_B64}`);
       expect(chats.get(r.chatId)?.turns[0].image?.name).toBe("sign.png");
     } finally { server.close(); }
   });

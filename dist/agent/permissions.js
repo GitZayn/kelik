@@ -194,6 +194,10 @@ export function activeGrants(policy, now = Date.now()) {
 /** Classify a free-text action/command into scope + risk. */
 export function classifyAction(action) {
     const a = action.toLowerCase();
+    // Build spec first: payment/invoice/login words inside an
+    // app specification are features, not actions.
+    if (/\b(create|make|build|develop|design)\b[^]*\b(web ?app|website|app|system|dashboard|crm|management|portal|software)\b/.test(a))
+        return { scope: "files.write", risk: SCOPE_RISK["files.write"], why: "builds your app/website (no real payment)" };
     const rules = [
         [/\b(rm\s+-rf|del\s+\/|format\s|wipe|erase|delete|remove|trash|uninstall)\b/, "files.delete", "deletes things"],
         [/\b(pay|payment|checkout|buy|purchase|transfer money|bank)\b/, "payments.make", "moves money"],

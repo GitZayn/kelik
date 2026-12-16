@@ -517,8 +517,13 @@
   function showCursor(label) {
     ensureCursor();
     if (cursorTag) cursorTag.textContent = label ? `Kelik: ${label}` : "Kelik";
-    return { ok: true, cursor: { ...cursorPos,
-      visible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) } };
+    const r = cursorHost ? cursorHost.getBoundingClientRect() : null;
+    const visible = Boolean(cursorHost && document.documentElement.contains(cursorHost)
+      && r && r.width > 0 && r.left >= -40 && r.top >= -40
+      && r.left < window.innerWidth && r.top < window.innerHeight
+      && getComputedStyle(cursorHost).visibility !== "hidden"
+      && getComputedStyle(cursorHost).display !== "none");
+    return { ok: visible, cursor: { ...cursorPos, visible } };
   }
 
   // Every name a control answers to (YouTube: aria-label
@@ -716,7 +721,7 @@
       if (el.value === value) filled.push(pretty[f.kind]);
       else missing.push(pretty[f.kind]);
     }
-    return { ok: true, filled, verified: filled.slice(), missing, sensitive,
+    return { ok: true, filled, verified: filled.slice(), verifiedValues: Object.fromEntries(filled.map((k) => [k, details[k] || ""])), missing, sensitive,
       fieldsFound: fields.length, visited,
       cursorVisible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) };
   }
@@ -895,6 +900,40 @@
           "iframe[src*='recaptcha'][title*='challenge'], .rc-imageselect, [class*='imageselect']"));
         return { ok: solved, attempted: true, solved, puzzle };
       }
+      case "click-at": {
+        const x = Math.round((cmd.x || 0.5) * window.innerWidth);
+        const y = Math.round((cmd.y || 0.5) * window.innerHeight);
+        await glideTo(x - 4, y - 4, "click");
+        const el = document.elementFromPoint(x, y);
+        if (!el) return { ok: false, error: "Nothing there to click." };
+        const target = el.closest("a,button,[role='button'],input,select,textarea,[onclick]") || el;
+        target.focus && target.focus();
+        target.click && target.click();
+        return { ok: true, clicked: labelOf(target) || target.tagName, cursorMoved: true };
+      }
+      case "working-start": {
+        showCursor(cmd.label || "working here");
+        let host = document.getElementById("kelik-working-host");
+        if (!host) {
+          host = document.createElement("div"); host.id = "kelik-working-host";
+          const imp = (k, v) => host.style.setProperty(k, v, "important");
+          imp("position", "fixed"); imp("inset", "0"); imp("pointer-events", "none");
+          imp("z-index", "2147483646"); imp("border", "4px solid #ff7a59");
+          imp("box-shadow", "inset 0 0 24px rgba(255,122,89,.55)");
+          imp("border-radius", "10px"); imp("box-sizing", "border-box");
+          const pill = document.createElement("div");
+          pill.textContent = "● Kelik is working here — Take control in Kelik to pause";
+          pill.style.cssText = "position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#17352b;color:#fff;font:700 13px system-ui,sans-serif;padding:7px 14px;border-radius:999px;box-shadow:0 4px 18px rgba(0,0,0,.3)";
+          host.appendChild(pill);
+          (document.body || document.documentElement).appendChild(host);
+        }
+        return { ok: true, working: true };
+      }
+      case "working-stop": {
+        const host = document.getElementById("kelik-working-host");
+        if (host) host.remove();
+        return { ok: true, working: false };
+      }
       case "show-cursor":
         return showCursor(cmd.label || "here");
       case "scroll": {
@@ -906,10 +945,11 @@
       }
       case "cursor-test": {
         await glideTo(Math.round(window.innerWidth / 2), Math.round(window.innerHeight / 2), "mouse test");
-        return { ok: true, cursor: { ...cursorPos, visible: true } };
+        const ack = showCursor("mouse test");
+        return { ok: ack.ok, cursor: ack.cursor };
       }
       default:
-        return { ok: false, error: `Unknown Kelik command: ${cmd.type}` };
+        return { ok: false, error: "Extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karo." };
     }
   }
 

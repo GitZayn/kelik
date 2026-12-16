@@ -276,7 +276,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     if (req.url.startsWith("/api/extension")) {
       const bridge = options.extensionBridge;
       if (!bridge) { json(res, 200, { paired: false, connected: false, available: false }); return; }
-      if (req.method === "GET" && req.url === "/api/extension/status") { json(res, 200, { ...bridge.status(), available: true }); return; }
+      if (req.method === "GET" && req.url === "/api/extension/status") { json(res, 200, { ...bridge.status(), available: true, extensionFolder: options.extensionFolder || "" }); return; }
       if (req.method === "POST" && req.url === "/api/extension/pair-code") { readBody(req, () => json(res, 200, { ok: true, ...bridge.startPairing() })); return; }
       if (req.method === "POST" && req.url === "/api/extension/disconnect") { readBody(req, () => json(res, 200, { ok: true, ...bridge.disconnect() })); return; }
       if (req.method === "POST" && req.url === "/api/extension/repair") {
@@ -297,7 +297,54 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         });
         return;
       }
+      if (req.method === "GET" && req.url === "/api/extension/mirror") {
+        json(res, 200, typeof bridge.getMirror === "function" ? bridge.getMirror() : { ok: false }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/mirror-wanted") {
+        readBody(req, (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          json(res, 200, bridge.setMirrorWanted ? bridge.setMirrorWanted(d.wanted) : { ok: false }); }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/mirror-click") {
+        readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          const r = bridge.mirrorClick ? await bridge.mirrorClick(Number(d.x), Number(d.y)).catch(() => null) : null;
+          json(res, 200, r || { ok: false }); }); return; }
       json(res, 404, { ok: false, error: "Unknown extension route." }); return;
+    }
+    if (req.url.startsWith("/api/mcp")) {
+      const fsx = require("node:fs");
+      const storePath = options.mcpStorePath;
+      const load = () => { try { return JSON.parse(fsx.readFileSync(storePath, "utf8")); } catch { return []; } };
+      const save = (list) => { fsx.mkdirSync(require("node:path").dirname(storePath), { recursive: true });
+        fsx.writeFileSync(storePath, JSON.stringify(list), { mode: 0o600 }); };
+      const pub = (c) => { const { secrets, ...r } = c; return { ...r, hasSecrets: Boolean(secrets && Object.keys(secrets).length) }; };
+      if (!storePath || !options.mcpClient) { json(res, 200, { available: false, servers: [] }); return; }
+      if (req.method === "GET" && req.url === "/api/mcp/servers") { json(res, 200, { available: true, servers: load().map(pub) }); return; }
+      readBody(req, async (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        const list = load();
+        try {
+          if (req.url === "/api/mcp/add") {
+            const cfg = { id: String(d.id || Date.now()), name: String(d.name || "MCP server"),
+              url: d.url ? String(d.url) : undefined, command: d.command ? String(d.command) : undefined,
+              args: Array.isArray(d.args) ? d.args.map(String) : undefined,
+              secrets: d.secrets && typeof d.secrets === "object" ? d.secrets : undefined,
+              approvedTools: [], enabled: true };
+            if (!cfg.url && !cfg.command) throw new Error("Give a remote URL or a local command.");
+            list.push(cfg); save(list); json(res, 200, { ok: true, server: pub(cfg) });
+          } else if (req.url === "/api/mcp/discover") {
+            const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
+            json(res, 200, { ok: true, tools: await options.mcpClient.discoverMcpTools(cfg) });
+          } else if (req.url === "/api/mcp/approve") {
+            const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
+            cfg.approvedTools = [...new Set([...(cfg.approvedTools || []), String(d.tool)])]; save(list);
+            json(res, 200, { ok: true, server: pub(cfg) });
+          } else if (req.url === "/api/mcp/call") {
+            const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
+            json(res, 200, { ok: true, result: await options.mcpClient.callMcpTool(cfg, String(d.tool), d.args || {}) });
+          } else if (req.url === "/api/mcp/remove") {
+            save(list.filter((c) => c.id !== d.id)); json(res, 200, { ok: true });
+          } else json(res, 404, { ok: false, error: "Unknown MCP route." });
+        } catch (e) { json(res, 200, { ok: false, error: String((e && e.message) || e) }); }
+      });
+      return;
     }
     if (req.method === "GET" && req.url === "/api/settings" && options.settings) {
       json(res, 200, redactSettings(options.settings.load()));
@@ -619,6 +666,29 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               : "Learning details live in Settings — open the Learning section there.";
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             return;
+          }
+          // Leads research (options.leads): search + live-check
+          // each business, WhatsApp-evidence / major-flaw gates,
+          // dedupe memory on this PC, draft for approval.
+          // "approve lead 1" etc. act on the last list. The
+          // handler returns null for non-leads text and NEVER
+          // sends — approval only unlocks the tap-to-send link.
+          if (typeof options.leads === "function"
+            && typeof data.text === "string" && data.text.trim()
+            && ((typeof voice.parseLeadsCommand === "function" && voice.parseLeadsCommand(data.text.trim()))
+              || /\blead\s*(?:number\s*)?\d{1,2}\b/i.test(data.text))) {
+            try {
+              const reply = await withTimeout(options.leads(data.text.trim()), 150000, "Leads research");
+              if (reply) {
+                json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: reply }, card: null });
+                return;
+              }
+            } catch (e) {
+              logError("leads_research_failed", e, "/api/voice");
+              const reply = "Leads research could not finish just now — nothing was sent and no lead was marked. Check your internet connection and ask again.";
+              json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: reply }, card: null });
+              return;
+            }
           }
           // Kaam yaad rakhna: reminders + project resume, run
           // against the PC-only work store (options.work). The

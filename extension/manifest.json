@@ -27,7 +27,9 @@
   ],
   "description": "Lets the Kelik app on this computer work in your Chrome \u2014 visible cursor, Google sign-in in your Chrome, Stop any time. Local only.",
   "host_permissions": [
-    "http://127.0.0.1:47653/*"
+    "http://127.0.0.1:47653/*",
+    "http://*/*",
+    "https://*/*"
   ],
   "icons": {
     "128": "icons/icon128.png",
@@ -37,10 +39,6 @@
   },
   "manifest_version": 3,
   "name": "Kelik for Chrome",
-  "optional_host_permissions": [
-    "http://*/*",
-    "https://*/*"
-  ],
   "permissions": [
     "storage",
     "tabs",
@@ -48,5 +46,5 @@
     "alarms",
     "activeTab"
   ],
-  "version": "1.2.0"
+  "version": "1.3.0"
 }

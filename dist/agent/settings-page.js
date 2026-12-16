@@ -160,7 +160,17 @@ export function settingsHtml(version = "") {
     <button type="button" id="extensionDisconnectBtn">Disconnect Chrome</button>
   </div>
   <p class="hint" id="extensionPairCode" role="status"></p>
-  <p class="hint">First time: in Chrome open chrome://extensions, turn on Developer mode, press Load unpacked and choose the Kelik extension folder. Then press Make pairing code here and type the 6 digits into the Kelik extension popup in Chrome. The code lasts 5 minutes and works once.</p>
+  <p class="hint">First time: in Chrome open chrome://extensions, turn on Developer mode, press Load unpacked and choose the extension folder shown in the status line above. Then press Make pairing code here and type the 6 digits into the Kelik extension popup in Chrome. The code lasts 5 minutes and works once.</p>
+</section>
+
+<section><h2>MCP Servers</h2>
+  <p class="hint">Connect Kelik to other agents' MCP servers (remote URL or local command). Tools are discovered first; Kelik can only call tools you approve here, per server and per tool. Secrets stay in a local file on this computer — never in chat or logs.</p>
+  <div id="mcpList"><p class="hint">Loading MCP servers…</p></div>
+  <div class="row"><input id="mcpName" placeholder="Name" style="flex:1">
+  <input id="mcpUrl" placeholder="Remote URL (https://…/mcp)" style="flex:2">
+  <input id="mcpCommand" placeholder="or local command" style="flex:2">
+  <button type="button" id="mcpAddBtn">Add server</button></div>
+  <p class="hint" id="mcpMsg" role="status"></p>
 </section>
 
 <section><h2>Connectors</h2>
@@ -423,10 +433,49 @@ function loadConnectors(){
   }).catch(function(){el("connectorList").innerHTML='<p class="hint">Could not load connectors. Is Kelik running on this computer?</p>'});
 }
 loadConnectors();
+function loadMcp(){
+  fetch("/api/mcp/servers").then(function(r){return r.json()}).then(function(d){
+    var box=el("mcpList");
+    if(!d||d.available===false){box.innerHTML='<p class="hint">MCP client is not available in this build.</p>';return;}
+    if(!d.servers.length){box.innerHTML='<p class="hint">No MCP servers yet. Add one below.</p>';return;}
+    box.innerHTML=d.servers.map(function(s){
+      return '<div class="row"><strong>'+s.name+'</strong><span class="hint">'+(s.url||s.command||"")+'</span>'
+      +'<span class="hint">Approved: '+((s.approvedTools||[]).join(", ")||"none")+'</span>'
+      +'<button type="button" data-mcp-discover="'+s.id+'">Discover tools</button>'
+      +'<button type="button" data-mcp-remove="'+s.id+'">Remove</button></div>'
+      +'<div id="mcpTools-'+s.id+'"></div>';}).join("");
+    box.querySelectorAll("[data-mcp-discover]").forEach(function(b){b.addEventListener("click",function(){
+      var id=b.getAttribute("data-mcp-discover");
+      fetch("/api/mcp/discover",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:id})})
+      .then(function(r){return r.json()}).then(function(d){
+        el("mcpTools-"+id).innerHTML=d.ok?d.tools.map(function(t){
+          return '<div class="row"><span>'+t.name+'</span><span class="hint">'+(t.description||"")+'</span>'
+          +'<button type="button" data-mcp-approve="'+id+"|"+t.name+'">Approve tool</button></div>';}).join("")
+          :'<p class="hint">'+(d.error||"Discover failed.")+'</p>';
+        el("mcpTools-"+id).querySelectorAll("[data-mcp-approve]").forEach(function(ab){
+          ab.addEventListener("click",function(){var parts=ab.getAttribute("data-mcp-approve").split("|");
+            fetch("/api/mcp/approve",{method:"POST",headers:{"content-type":"application/json"},
+              body:JSON.stringify({id:parts[0],tool:parts[1]})}).then(function(){loadMcp()});});});
+      });});});
+    box.querySelectorAll("[data-mcp-remove]").forEach(function(b){b.addEventListener("click",function(){
+      fetch("/api/mcp/remove",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({id:b.getAttribute("data-mcp-remove")})}).then(function(){loadMcp()});});});
+  }).catch(function(){el("mcpList").innerHTML='<p class="hint">Could not load MCP servers.</p>'});
+}
+loadMcp();
+el("mcpAddBtn").addEventListener("click",function(){
+  fetch("/api/mcp/add",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+    name:el("mcpName").value,url:el("mcpUrl").value,command:el("mcpCommand").value})})
+  .then(function(r){return r.json()}).then(function(d){
+    el("mcpMsg").textContent=d.ok?"Server added. Press Discover tools, then approve the tools Kelik may call.":(d.error||"Could not add.");
+    loadMcp();});
+});
 function loadExtension(){
   fetch("/api/extension/status").then(function(r){return r.json()}).then(function(d){
     el("extensionStatus").textContent=!d||d.available===false?"Chrome extension bridge is not available in this Kelik build."
-      :(d.statusLabel||(d.connected?"Chrome connected.":d.paired?"Chrome paired — open Chrome to reconnect.":"Chrome not paired yet."));
+      :((d.statusLabel||(d.connected?"Chrome connected.":d.paired?"Chrome paired — open Chrome to reconnect.":"Chrome not paired yet."))
+        +(d.extensionVersion?(" Extension v"+d.extensionVersion+"."):"")
+        +(d.extensionFolder?(" Extension folder: "+d.extensionFolder+" — in chrome://extensions press Load unpacked and choose this folder once; after Kelik updates, press Reload there."):""));
   }).catch(function(){el("extensionStatus").textContent="Could not check the Chrome extension. Is Kelik running on this computer?"});
 }
 el("extensionPairBtn").addEventListener("click",function(){

@@ -1,4 +1,39 @@
+## 3.20.56 — TEST (Zain PC fixes, 2026-12-16)
+- Search fragment leak fixed every gate ("open youtube in kelik browser and play odnogo" -> "odnogo song").
+- Chrome cursor root cause: extension was not bundled in installer; now bundled, synced to stable folder, v1.3.0 host access, version handshake + reload prompt, cursor visible ack (never claim unseen).
+- Kelik docks small while working in Chrome; Chrome tab front, working glow + pill + badge, current tab no reload.
+- Skip ad / video error recovery (reload + play, playing time advancing verified); step ticks in chat.
+- Fill-form variants current page, no internal command names; auto destination (Google/login Chrome, else connected Chrome or Kelik Browser).
+- Chrome tab live mirror in side panel (click to control).
+- Attached image large preview + lightbox.
+- Leads research wired; MCP client (Settings, approved tools only, secrets local).
+
 # Changelog
+
+## [Unreleased] — leads research (started 2026-12-16)
+
+- Leads research system core: "find me 4 driving school leads
+  in Leeds" (English or Roman Urdu) states a plan first, then
+  searches, live-checks each business, and returns a short list
+  with number, reason and a short draft message. WhatsApp
+  numbers need positive evidence (advertised by the business
+  itself — a mobile or directory badge alone never counts);
+  website flaws must be major and seen live the same day;
+  booking/builder pages are never pitched as "no website".
+  Every lead given, rejected, replied or marked do-not-contact
+  is remembered on the user's PC and never offered again.
+  Nothing sends without the user approving that exact lead.
+- Desktop wiring: the Kelik desktop app now runs the search
+  (own site / own social page only — directory results never
+  become candidates) and live-checks each page the same day.
+  Only flaws a live fetch proves are quoted (placeholder/fake
+  details, no working HTTPS, missing phone+prices); broken
+  mobile, missing booking and dead contact routes are not
+  claimed until a visible-browser check exists. "Approve
+  lead 1" / "reject lead 2" / "do not contact lead 3" act on
+  the last list; approval unlocks the draft + tap-to-send
+  link, sending stays the user's tap. Memory lives in the
+  desktop app's own folder on the user's PC.
 
 ## [3.20.55] — release build (2026-12-16)
 

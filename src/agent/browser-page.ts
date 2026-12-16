@@ -64,11 +64,13 @@ export function kelikBrowserHtml(version = "", startUrl = ""): string {
   <button id="reload" type="button">Reload</button>
   <input id="addr" type="text" autocomplete="off" spellcheck="false" placeholder="Type a website, then Enter">
   <button id="go" type="button">Go</button>
+  <button id="chromeTab" type="button" title="Show your real Chrome tab here (live mirror, click to control)">Chrome tab</button>
   <button id="controlToggle" type="button" aria-pressed="false" title="Pause Kelik in this browser and take control yourself">Take control</button>
   <button id="closePanel" type="button" aria-label="Close browser panel">✕ Close</button>
 </div>
 <div id="controlBanner" role="status">You have control — Kelik is paused in this browser and will not click, type or navigate. Press “Give control to Kelik” and it continues from this same page.</div>
 <div id="title">Loading…</div>
+<div id="mirror" style="display:none;flex:1;overflow:auto;background:#111;position:relative"><img id="mirrorImg" alt="Your Chrome tab, live" style="width:100%;display:block;cursor:pointer"><div id="mirrorMsg" style="color:#fff;padding:14px;font-size:14px">Connecting to your Chrome tab… pair the Kelik extension in Settings if this stays blank.</div></div>
 <webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
 <div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#ff7a59;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
 <div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
@@ -125,6 +127,28 @@ controlToggle.addEventListener("click",function(){
     window.kelikDesktop.browserPanel({action:taking?"take-control":"give-control"});
   }
   if(!taking)title.textContent="Kelik has control again — continuing from this same page.";
+});
+var mirrorOn=false,mirrorTimer=null;
+document.getElementById("chromeTab").addEventListener("click",function(){
+  mirrorOn=!mirrorOn;
+  document.getElementById("chromeTab").textContent=mirrorOn?"Kelik Browser":"Chrome tab";
+  document.getElementById("mirror").style.display=mirrorOn?"block":"none";
+  page.style.display=mirrorOn?"none":"flex";
+  fetch("/api/extension/mirror-wanted",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wanted:mirrorOn})}).catch(function(){});
+  if(mirrorOn){title.textContent="Your Chrome tab (live mirror) — click in the picture to click in Chrome. Video plays in Chrome itself.";
+    var tick=function(){if(!mirrorOn)return;
+      fetch("/api/extension/mirror").then(function(r){return r.json()}).then(function(d){
+        if(d&&d.frame&&d.frame.image){var img=document.getElementById("mirrorImg");img.src=d.frame.image;
+          document.getElementById("mirrorMsg").style.display="none";
+          if(d.frame.title)title.textContent="Chrome: "+d.frame.title;}
+      }).catch(function(){}).finally(function(){mirrorTimer=setTimeout(tick,900)});};
+    tick();
+  } else if(mirrorTimer)clearTimeout(mirrorTimer);
+});
+document.getElementById("mirrorImg").addEventListener("click",function(e){
+  var r=e.target.getBoundingClientRect();
+  fetch("/api/extension/mirror-click",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height})}).catch(function(){});
 });
 window.__kelikCursorGlide=function(x,y,label){
   if(kelikStopped)return false;

@@ -43,7 +43,8 @@ const hash = (s) => createHash("sha256").update(String(s)).digest("hex");
 function cleanDestinationQuery(text) {
   return String(text || "")
     .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
-    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(the\s+|your\s+|my\s+)?kelik\b/gi, " ")
+    .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
@@ -63,7 +64,7 @@ function combinedPlayQuery(request) {
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
   const q = cleanDestinationQuery(t)
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify)\s+(and|aur|phir|then)\s+/i, "")
-    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
     .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
     .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
     .replace(/\s+(song|music|gaana)\s*$/i, "")
@@ -99,6 +100,7 @@ function cleanCombinedQuery(t) {
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
     .replace(/^(search|google|find|look up|play|watch|chalao|lagao)(\s+(song|music|gaana))?(\s+for|\s+karo|\s+kar do)?\s+/i, "")
     .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
+    .replace(/\s+(song|music|gaana)\s*$/i, "")
     .replace(/\s+/g, " ").trim();
 }
 /** General combined site+action gate for Chrome route. */
@@ -141,6 +143,14 @@ function combinedActionPlan(plan) {
   return null;
 }
 
+/** Verified step ticks for chat: only steps the screen
+ * confirmed get a tick; unverified steps are named. */
+function stepTicks(result) {
+  const steps = (result && result.steps) || [];
+  const ticks = steps.filter((s) => s.verified && ["open", "type", "cursor+click", "verify"].includes(s.action))
+    .map((s) => `✓ ${s.narration || s.action}`);
+  return ticks.length ? `\n${[...new Set(ticks)].slice(-6).join("\n")}` : "";
+}
 function createExtensionBridge(options = {}) {
   const storePath = options.storePath || null;
   let tokenHash = null;
@@ -185,6 +195,8 @@ function createExtensionBridge(options = {}) {
   // still in flight) reuses the tab already opened — one
   // command never opens Chrome/tabs repeatedly.
   let lastOpen = { url: "", at: 0, inFlight: null };
+  let extVersion = ""; let extHostAccess = null;
+  let mirrorWanted = false; let mirrorFrame = null;
 
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 45000;
 
@@ -199,7 +211,11 @@ function createExtensionBridge(options = {}) {
       connected: isConnected,
       paused,
       state,
-      statusLabel: state === "connected" ? "Chrome connected — Kelik works in your Chrome"
+      statusLabel: state === "connected" && extVersion && extVersion < "1.3.0"
+        ? "Chrome connected but the Kelik extension is old — reload it in chrome://extensions (Developer mode → Reload), then the cursor will show"
+        : state === "connected" && extHostAccess === false
+        ? "Chrome connected but site access is off — extension popup → Allow site access, then reload the page"
+        : state === "connected" ? "Chrome connected — Kelik works in your Chrome"
         : state === "paused" ? "Chrome connected but paused — press Resume in the extension popup"
         : state === "paired-offline" ? "Chrome paired — open Chrome to reconnect (pairing is saved)"
         : "Chrome not paired yet",
@@ -209,6 +225,10 @@ function createExtensionBridge(options = {}) {
       listenError: listenError || undefined,
       port: EXTENSION_PORT,
       pairCodeActive: Boolean(pairCode && pairCode.expiresAt > Date.now()),
+      extensionVersion: extVersion || undefined,
+      hostAccess: extHostAccess,
+      needsExtensionUpdate: Boolean(tokenHash && extVersion && extVersion < "1.3.0"),
+      cursorReady: Boolean(isConnected && extVersion >= "1.3.0" && extHostAccess !== false),
     };
   }
 
@@ -256,7 +276,7 @@ function createExtensionBridge(options = {}) {
       const res = pollers.shift();
       const entry = queue.shift();
       waiting.set(entry.id, entry);
-      json(res, 200, { id: entry.id, command: entry.command });
+      json(res, 200, { id: entry.id, command: entry.command, mirrorWanted });
     }
   }
 
@@ -314,13 +334,22 @@ function createExtensionBridge(options = {}) {
           message: `Already open in your Chrome — reusing the same tab: ${cmd.url}` };
       if (lastOpen.inFlight && lastOpen.url === cmd.url) return lastOpen.inFlight;
       const run = (async () => {
+      // Current tab: same host already open -> act there,
+      // never refresh/navigate away (state preserved).
+      const cur = await snapshot().catch(() => null);
+      const wantHost = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
+      if (cur && wantHost && String(cur.url || "").includes(wantHost))
+        return { ok: true, verified: true, layer: "structure", reused: true, page: cur,
+          message: `Already on ${cur.title || cmd.url} in your Chrome — working on this tab, no reload.` };
       const r = await command(cmd);
       if (!r.ok) return r;
       const page = await snapshot();
       const host = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
       const verified = Boolean(page && host && page.url.includes(host));
       const out = verified
-        ? { ok: true, verified: true, layer: "structure", message: `Opened ${cmd.url} in your Chrome.`, page }
+        ? { ok: true, verified: true, layer: "structure", cursorVisible: Boolean(r.cursorShown),
+            message: `Opened ${cmd.url} in your Chrome (title: ${(page && page.title) || "?"}).`
+              + (r.cursorShown ? " Cursor visible in Chrome ✓" : " Cursor NOT confirmed visible — chrome://extensions mein Kelik Reload karo, phir page reload karo."), page }
         : { ok: false, verified: false, layer: "structure", message: `I asked Chrome to open ${cmd.url} but couldn't confirm it opened. Nothing is being claimed as done.` };
       if (out.ok) lastOpen = { url: cmd.url, at: Date.now(), inFlight: null };
       return out;
@@ -359,7 +388,9 @@ function createExtensionBridge(options = {}) {
       const r = await command(cmd, 60000);
       if (!r || r.ok === false && !r.fieldsFound)
         return { ok: false, verified: false, ...(r || {}),
-          message: (r && r.error) || "I could not fill that form in your Chrome. Nothing was typed." };
+          message: /unknown kelik command/i.test(String((r && r.error) || ""))
+            ? "Chrome extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karke dobara bolo. Kuch type nahi kiya."
+            : ((r && r.error) || "I could not fill that form in your Chrome. Nothing was typed.") };
       const filled = Array.isArray(r.filled) ? r.filled : [];
       const missing = Array.isArray(r.missing) ? r.missing : [];
       const sensitive = Array.isArray(r.sensitive) ? r.sensitive : [];
@@ -379,9 +410,11 @@ function createExtensionBridge(options = {}) {
             : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
           : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
             : "I found the form but there was nothing I could fill. Nothing was typed.") };
+      const vv = r.verifiedValues || {};
+      const shown = filled.map((k) => vv[k] ? `${k} (${vv[k]})` : k).join(", ");
       let message = urdu
-        ? `Tumhare Chrome mein form bhar diya hai — ${filled.join(", ")} likh kar check bhi kar liya hai.`
-        : `Filled your ${filled.join(", ")} in your Chrome — checked in the form.`;
+        ? `Tumhare Chrome mein form bhar diya hai — ${shown} box mein check bhi kar liya hai ✓`
+        : `Filled ${shown} in your Chrome — verified in the box ✓`;
       if (missing.length) message += urdu
         ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
         : ` I still need your ${missing[0]} — tell me and I'll add it.`;
@@ -403,7 +436,10 @@ function createExtensionBridge(options = {}) {
           : "Password field mein bhar diya hai in your Chrome. Login nahi dabaya." };
     }
     const r = await command(cmd);
-    return r.ok ? { ...r, message: r.message || "Done in your Chrome." } : { ...r, message: r.error || "That did not work in Chrome." };
+    const cleanErr = /unknown kelik command/i.test(String((r && r.error) || ""))
+      ? "Chrome extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karke dobara bolo. Kuch type nahi kiya."
+      : (r && r.error);
+    return r.ok ? { ...r, message: r.message || "Done in your Chrome." } : { ...r, message: cleanErr || "That did not work in Chrome." };
   }
 
   /**
@@ -450,6 +486,7 @@ function createExtensionBridge(options = {}) {
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
       scroll: async (direction) => act({ type: "scroll", direction }),
+      reload: async () => act({ type: "reload" }),
       tryCaptchaCheckbox: async () => {
         const r = await command({ type: "captcha-checkbox" }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };
@@ -458,7 +495,8 @@ function createExtensionBridge(options = {}) {
       askApproval: options2.askApproval || options.askApproval,
     };
     const stepOut = (result) => ({ ok: result.ok,
-      message: result.ok ? `${result.message} (in your Chrome)` : result.message,
+      message: (result.ok ? `${result.message} (in your Chrome)` : result.message)
+        + stepTicks(result),
       steps: result.steps, askUser: result.askUser,
       secureCard: Boolean(result.secureCard), sensitive: result.sensitive,
       stoppedBeforeSend: result.stoppedBeforeSend,
@@ -542,6 +580,8 @@ function createExtensionBridge(options = {}) {
     if (plan.kind === "mouse") {
       const siteUrl = namedSiteFromRequest(request);
       if (siteUrl) await act({ type: "open-url", url: siteUrl });
+      if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
+        return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
       if (/\bsubscribe\b/i.test(request) || /\bsubscribe\b/i.test(target))
         return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);
@@ -577,7 +617,7 @@ function createExtensionBridge(options = {}) {
   }
   function readBody(req, done) {
     let body = "";
-    req.on("data", (c) => { body += c; if (body.length > 262144) req.destroy(); });
+    req.on("data", (c) => { body += c; if (body.length > 4500000) req.destroy(); });
     req.on("end", () => done(body));
   }
 
@@ -594,7 +634,19 @@ function createExtensionBridge(options = {}) {
     }
     if (!authed(req)) { json(res, 401, { ok: false, error: "Not paired. Open Kelik Settings for a pairing code." }); return; }
     lastSeenAt = Date.now();
-    if (req.method === "GET" && url.pathname === "/ping") { json(res, 200, { ok: true, paused }); return; }
+    extVersion = String(req.headers["x-kelik-extension-version"] || extVersion || "");
+    if (req.headers["x-kelik-host-access"] != null)
+      extHostAccess = req.headers["x-kelik-host-access"] === "1";
+    if (req.method === "GET" && url.pathname === "/ping") { json(res, 200, { ok: true, paused, mirrorWanted }); return; }
+    if (req.method === "POST" && url.pathname === "/mirror") {
+      readBody(req, (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        if (typeof d.image === "string" && d.image.startsWith("data:image/") && d.image.length < 4000000)
+          mirrorFrame = { image: d.image, url: String(d.url || ""), title: String(d.title || ""), at: Date.now() };
+        json(res, 200, { ok: true, mirrorWanted });
+      });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/pause") {
       readBody(req, (body) => {
         let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
@@ -604,11 +656,11 @@ function createExtensionBridge(options = {}) {
       return;
     }
     if (req.method === "GET" && url.pathname === "/next") {
-      if (queue.length) { flushPollers(); const entry = queue.shift(); if (entry) { waiting.set(entry.id, entry); json(res, 200, { id: entry.id, command: entry.command }); } return; }
+      if (queue.length) { flushPollers(); const entry = queue.shift(); if (entry) { waiting.set(entry.id, entry); json(res, 200, { id: entry.id, command: entry.command, mirrorWanted }); } return; }
       pollers.push(res);
       const timer = setTimeout(() => {
         const i = pollers.indexOf(res); if (i >= 0) pollers.splice(i, 1);
-        json(res, 200, { id: null, command: null });
+        json(res, 200, { id: null, command: null, mirrorWanted });
       }, LONG_POLL_MS);
       res.on("close", () => { clearTimeout(timer); const i = pollers.indexOf(res); if (i >= 0) pollers.splice(i, 1); });
       return;
@@ -650,6 +702,7 @@ function createExtensionBridge(options = {}) {
     return { ...st, ok: listening,
       message: !listening
         ? "Kelik could not start the Chrome bridge (port busy). Close any other Kelik window, then press Repair again."
+        : st.needsExtensionUpdate ? "Extension purani hai: Chrome mein chrome://extensions kholo, Developer mode on, Kelik extension par Reload dabao, phir page reload karo — cursor aa jayega. Pairing saved hai, naya code nahi chahiye."
         : st.connected ? "Chrome is connected. Pairing is saved — it survives restart and update."
         : st.paired ? "Pairing is saved. Open your Chrome (Kelik extension enabled) and it reconnects by itself — no new code needed."
         : "Chrome is not paired yet. Make a pairing code and type it into the Kelik extension popup in Chrome." };
@@ -661,7 +714,12 @@ function createExtensionBridge(options = {}) {
     return act({ type: "secure-password", password: String(password || ""), submit: Boolean(submit) });
   }
 
-  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword, setPaused: (p) => { paused = Boolean(p); } };
+  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword,
+    setPaused: (p) => { paused = Boolean(p); },
+    setMirrorWanted: (w) => { mirrorWanted = Boolean(w); if (!mirrorWanted) mirrorFrame = null; return { ok: true, mirrorWanted }; },
+    getMirror: () => ({ ok: Boolean(mirrorFrame), mirrorWanted, frame: mirrorFrame,
+      stale: mirrorFrame ? Date.now() - mirrorFrame.at > 4000 : true }),
+    mirrorClick: (x, y) => act({ type: "click-at", x, y }) };
 }
 
 module.exports = { createExtensionBridge, EXTENSION_PORT, cleanDestinationQuery, cleanCombinedQuery, combinedPlayQuery };

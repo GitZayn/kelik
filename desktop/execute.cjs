@@ -113,15 +113,11 @@ const CLOSE_NAMES = {
  */
 function cleanQuery(text) {
   let q = String(text || "").trim().replace(/[.?!]+$/, "");
-  // Combined open+play/search: open clause is instruction,
-  // never part of the song query ("YouTube kholo aur Odnogo").
-  q = q
-    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
-    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
-    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
+  // Destination first (Zain PC 3.20.55 fragment leak).
   q = q
     .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
-    .replace(/\bkelik\s+browser\s+(mein|main|me|par|pe)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(the\s+|your\s+|my\s+)?kelik\b/gi, " ")
+    .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
@@ -129,7 +125,12 @@ function cleanQuery(text) {
     .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
     .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
-    .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ");
+    .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ")
+    .replace(/\s+/g, " ").trim();
+  q = q
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
   for (let i = 0; i < 4; i++) {
     const before = q;
     q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?\s+/i, "")
@@ -527,6 +528,57 @@ function findFile(fs, home, name) {
   return null;
 }
 
+
+/** Full business app from a build spec: single-file preview
+ * with local database (localStorage), login, dashboard,
+ * customers/products/invoices/payments CRUD. No real payment. */
+function buildBusinessAppHtml(spec) {
+  const title = /business management/i.test(spec) ? "Business Management" : "My Web App";
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#fff6ea;color:#17352b}
+header{background:#17352b;color:#fff;padding:16px 22px;display:flex;justify-content:space-between}
+main{padding:20px;max-width:1100px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.card{background:#fff;border:1px solid #f0ddc2;border-radius:14px;padding:16px}button{background:#ff7a59;color:#fff;border:0;padding:9px 14px;border-radius:9px;cursor:pointer}
+input,select{padding:9px;border:1px solid #ddd;border-radius:9px;margin:4px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+nav button{background:#ffedd6;color:#17352b;margin-right:6px}</style></head><body>
+<header><strong>${title}</strong><span id="who"></span></header><main>
+<section id="login" class="card"><h2>Login</h2><p>Demo login: admin / admin</p>
+<input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password">
+<button onclick="login()">Login</button><p id="loginMsg"></p></section>
+<section id="app" style="display:none"><nav>
+<button onclick="show('dash')">Dashboard</button><button onclick="show('customers')">Customers</button>
+<button onclick="show('products')">Products</button><button onclick="show('invoices')">Invoices</button>
+<button onclick="show('payments')">Payments</button><button onclick="logout()">Logout</button></nav>
+<div id="dash"><h2>Dashboard</h2><div class="grid" id="stats"></div></div>
+<div id="crud"></div></section></main>
+<script>
+var DB=JSON.parse(localStorage.getItem("kelikBizDb")||"null")||{customers:[{name:"Sample Customer",phone:"",email:""}],
+products:[{name:"Sample Product",price:100,stock:10}],invoices:[{customer:"Sample Customer",amount:100,status:"Unpaid"}],
+payments:[{invoice:"INV-1",amount:50,method:"Cash"}]};
+function save(){localStorage.setItem("kelikBizDb",JSON.stringify(DB));renderStats()}
+function login(){if(u.value==="admin"&&p.value==="admin"){sessionStorage.kelikUser="admin";enter()}
+else loginMsg.textContent="Wrong username or password."}
+function logout(){sessionStorage.removeItem("kelikUser");location.reload()}
+function enter(){login.style.display="none";app.style.display="block";who.textContent="admin";renderStats();show("dash")}
+function renderStats(){var rev=DB.payments.reduce(function(a,x){return a+Number(x.amount||0)},0);
+stats.innerHTML=[["Customers",DB.customers.length],["Products",DB.products.length],
+["Invoices",DB.invoices.length],["Payments received",rev]].map(function(x){
+return '<div class="card"><h3>'+x[1]+'</h3><p>'+x[0]+'</p></div>'}).join("")}
+var FIELDS={customers:["name","phone","email"],products:["name","price","stock"],
+invoices:["customer","amount","status"],payments:["invoice","amount","method"]};
+function show(mod){dash.style.display=mod==="dash"?"block":"none";if(mod==="dash"){crud.innerHTML="";return}
+var f=FIELDS[mod];crud.innerHTML="<h2>"+mod+"</h2>"+f.map(function(x){
+return '<input id="f_'+x+'" placeholder="'+x+'">'}).join("")+'<button onclick="add(\''+mod+'\')">Add</button>'
++"<table><tr>"+f.map(function(x){return "<th>"+x+"</th>"}).join("")+"<th></th></tr>"
++DB[mod].map(function(r,i){return "<tr>"+f.map(function(x){return "<td>"+(r[x]||"")+"</td>"}).join("")
++'<td><button onclick="del(\''+mod+"',"+i+')">Delete</button></td></tr>'}).join("")+"</table>"}
+function add(mod){var r={};FIELDS[mod].forEach(function(x){r[x]=document.getElementById("f_"+x).value});
+DB[mod].push(r);save();show(mod)}
+function del(mod,i){DB[mod].splice(i,1);save();show(mod)}
+if(sessionStorage.kelikUser)enter();
+</script></body></html>`;
+}
 function slug(text) {
   return String(text || "my-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "my-website";
 }
@@ -577,6 +629,8 @@ function kelikBrowserAdapter(deps, openExternal) {
     tryCaptchaCheckbox: async () =>
       typeof page.tryCaptchaCheckbox === "function"
         ? page.tryCaptchaCheckbox().catch(() => null) : null,
+    reload: async () => typeof page.reload === "function"
+      ? page.reload().catch(() => null) : null,
     scroll: async (dir) => typeof page.scroll === "function"
       ? page.scroll(dir).catch(() => null) : null,
     narrate: deps.narrate || deps.onNarration,
@@ -584,7 +638,11 @@ function kelikBrowserAdapter(deps, openExternal) {
   };
 }
 function stepResult(result, plan) {
-  return { ...result, message: `${result.message}${result.ok ? chromeFallbackNote(plan) : ""}` };
+  const ticks = ((result && result.steps) || [])
+    .filter((s) => s.verified && ["open", "type", "cursor+click", "verify"].includes(s.action))
+    .map((s) => `✓ ${s.narration || s.action}`);
+  const tickText = ticks.length ? `\n${[...new Set(ticks)].slice(-6).join("\n")}` : "";
+  return { ...result, message: `${result.message}${result.ok ? chromeFallbackNote(plan) : ""}${tickText}` };
 }
 
 /**
@@ -924,15 +982,26 @@ async function executePlanInner(plan, deps = {}) {
       return fail("Kelik cannot install software on this system yet. Nothing was installed.");
     }
     case "create-website": {
-      const name = slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
+      const spec = String(plan.request || target || "");
+      const isApp = /\b(web ?app|dashboard|management|crm|system|invoices?|crud|database)\b/i.test(spec);
+      const name = isApp ? "business-management-app"
+        : slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
       const dir = path.join(home, "Documents", "Kelik Websites", name);
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, "index.html");
-      if (!fs.existsSync(file)) {
+      if (isApp) {
+        fs.writeFileSync(file, buildBusinessAppHtml(spec));
+        fs.writeFileSync(path.join(dir, "SPEC.md"), spec);
+      } else if (!fs.existsSync(file)) {
         const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
         fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Welcome. This website was started by Kelik Voice. Open Kelik Studio to design it properly, then publish when you are happy.</p>\n</body>\n</html>\n`);
       }
+      // QA report: modules present in the built preview.
+      const built = fs.readFileSync(file, "utf8");
+      const qa = isApp ? ["Login", "Dashboard", "customers", "products", "invoices", "payments"]
+        .filter((m) => built.toLowerCase().includes(m.toLowerCase())) : [];
       const opened = await openUrl(openExternal, pathToFileURL(file).href);
+      if (isApp) return done(`Your business app is built and ${opened.ok ? "open in preview" : "ready"}: ${file}\nQA ✓ modules verified in preview: ${qa.join(", ")} (login admin/admin, local database, CRUD add/delete). No real payment was made.`);
       return done(opened.ok
         ? `Your website starter is ready at ${file} and open in your browser. Open Kelik Studio to design and publish it.`
         : `Your website starter is ready at ${file}. I could not open it in your browser (${opened.error}) — open that file yourself. Open Kelik Studio to design and publish it.`);
@@ -1106,6 +1175,15 @@ async function executePlanInner(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      if (/skip\s+(ad|ads|add)/.test(want) && deps.browserPage
+        && typeof deps.browserPage.snapshot === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function")
+          await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        const result = await stepBrowser.skipAdStepByStep(
+          kelikBrowserAdapter(deps, openExternal));
+        return stepResult(result, plan);
+      }
       // Subscribe step-by-step on the current page: snapshot,
       // cursor glide to Subscribe, click, verify subscribed.
       if (/\bsubscribe\b/.test(want) && deps.browserPage

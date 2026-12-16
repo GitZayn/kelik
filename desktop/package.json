@@ -80,7 +80,16 @@
       "target": [
         "nsis"
       ]
-    }
+    },
+    "extraResources": [
+      {
+        "from": "../extension",
+        "to": "kelik-extension",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
   },
   "description": "Kelik desktop app \u2014 tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
   "devDependencies": {
@@ -103,5 +112,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.55"
+  "version": "3.20.56"
 }

@@ -11,6 +11,8 @@ export * from "./knowledge-corpus.js";
 export * from "./knowledge-routing.js";
 export * from "./long-memory.js";
 export * from "./work-memory.js";
+export * from "./leads-research.js";
+export * from "./leads-search.js";
 export * from "./self-knowledge.js";
 export * from "./provider-adapter.js";
 export * from "./verify.js";

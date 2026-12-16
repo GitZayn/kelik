@@ -38,6 +38,10 @@ async function getState() {
 
 async function bridgeFetch(path, options = {}) {
   const { token } = await getState();
+  let hostAccess = false;
+  try { hostAccess = await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] }); } catch {}
+  options.headers = { "x-kelik-extension-version": chrome.runtime.getManifest().version,
+    "x-kelik-host-access": hostAccess ? "1" : "0", ...(options.headers || {}) };
   const res = await fetch(BRIDGE + path, {
     ...options,
     headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(options.headers || {}) },
@@ -62,7 +66,41 @@ async function activeTab() {
   return web[0] || tabs[0] || null;
 }
 
+async function captureMirror() {
+  try {
+    const tab = await activeTab();
+    if (!tab || tab.windowId == null) return;
+    const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 55 });
+    await bridgeFetch("/mirror", { method: "POST",
+      body: JSON.stringify({ image, url: tab.url || "", title: tab.title || "" }) });
+  } catch { /* mirror is best-effort; commands still work */ }
+}
+let workingTimer = null;
+async function setWorking(tabId, on) {
+  try {
+    await chrome.action.setBadgeText({ tabId, text: on ? "●" : "" });
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: "#ff7a59" });
+  } catch {}
+  if (tabId != null) {
+    try { await chrome.tabs.sendMessage(tabId, { kelikCommand: true,
+      command: { type: on ? "working-start" : "working-stop", label: "working here" } }); } catch {}
+  }
+}
 async function runInTab(command) {
+  const wt = await activeTab().catch(() => null);
+  if (wt && wt.id != null && command.type !== "working-stop") {
+    if (workingTimer) clearTimeout(workingTimer);
+    setWorking(wt.id, true);
+    workingTimer = setTimeout(() => setWorking(wt.id, false), 4000);
+  }
+  if (command.type === "reload") {
+    const tab = await activeTab();
+    if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab to reload." };
+    await chrome.tabs.reload(tab.id);
+    await new Promise((r) => setTimeout(r, 1800));
+    try { await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command: { type: "show-cursor", label: "reloaded" } }); } catch {}
+    return { ok: true, reloaded: true };
+  }
   if (command.type === "open-url") {
     const tab = await activeTab();
     // Reuse the existing tab/window (even a new-tab page):
@@ -72,8 +110,10 @@ async function runInTab(command) {
     if (tab && tab.id != null) {
       if (tab.url !== command.url)
         await chrome.tabs.update(tab.id, { url: command.url, active: true });
-      else if (tab.windowId != null)
-        await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      // Chrome FRONT (Zain: Kelik upar rehta hai, tab dab jata
+      // hai): focus Chrome window on every open.
+      if (tab.windowId != null)
+        await chrome.windows.update(tab.windowId, { focused: true, state: "normal" }).catch(() => {});
     } else {
       await chrome.tabs.create({ url: command.url, active: true });
     }
@@ -87,19 +127,22 @@ async function runInTab(command) {
         if (!t || t.status === "complete") break;
         await new Promise((r) => setTimeout(r, 400));
       }
+      let ack = null;
       try {
-        await chrome.tabs.sendMessage(opened.id,
+        ack = await chrome.tabs.sendMessage(opened.id,
           { kelikCommand: true, command: { type: "show-cursor", label: "here" } });
       } catch {
         try {
           await chrome.scripting.executeScript(
             { target: { tabId: opened.id, allFrames: true }, files: ["content.js"] });
-          await chrome.tabs.sendMessage(opened.id,
+          ack = await chrome.tabs.sendMessage(opened.id,
             { kelikCommand: true, command: { type: "show-cursor", label: "here" } });
         } catch { /* page still loading / restricted; next command retries */ }
       }
+      return { ok: true, cursorShown: Boolean(ack && ack.cursor && ack.cursor.visible),
+        cursorAck: ack && ack.cursor ? ack.cursor : null };
     }
-    return { ok: true, cursorShown: true };
+    return { ok: true, cursorShown: false };
   }
   const tab = await activeTab();
   if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab is open. Open a website first, then ask Kelik again." };
@@ -152,11 +195,13 @@ async function pollLoop() {
     if (!token || needsRepair) { await new Promise((r) => setTimeout(r, 3000)); continue; }
     try {
       const next = await bridgeFetch("/next");
+      if (next && next.mirrorWanted && !(next.id && next.command)) captureMirror();
       if (next && next.id && next.command) {
         const result = paused
           ? { ok: false, paused: true, error: "You pressed Stop in the Kelik extension, so Kelik is paused in Chrome. Press Resume in the extension popup, then ask again." }
           : await runInTab(next.command);
         await bridgeFetch("/result", { method: "POST", body: JSON.stringify({ id: next.id, result }) });
+        if (next.mirrorWanted) captureMirror();
       }
     } catch {
       // Kelik app not running: wait quietly, retry. Nothing leaves the PC.

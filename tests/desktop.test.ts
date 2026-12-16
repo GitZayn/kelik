@@ -62,9 +62,12 @@ describe("desktop app package", () => {
     // Anti-copy hardening (Zain, 2026-12-15): the agent build must
     // not sit as readable JS in resources/ where anyone can copy
     // the install folder. It ships inside app.asar via "files";
-    // extraResources (plain copy next to the app) stays empty.
+    // extraResources: only the Chrome extension folder ships
+    // plain (Chrome must load it unpacked); agent stays in asar.
     expect(desktopPkg.build.asar).toBe(true);
-    expect(desktopPkg.build.extraResources ?? []).toEqual([]);
+    expect(desktopPkg.build.extraResources ?? []).toEqual([
+      { from: "../extension", to: "kelik-extension", filter: ["**/*"] },
+    ]);
     const entries = desktopPkg.build.files.filter(
       (f): f is { from: string; to: string; filter?: string[] } => typeof f !== "string",
     );
@@ -90,7 +93,9 @@ describe("desktop app package", () => {
     // not from a plain resources/kelik folder.
     const main = read("desktop/main.cjs");
     expect(main).toContain('path.join(__dirname, "kelik", "dist", "agent", "voice-interface.js")');
-    expect(main).not.toContain("process.resourcesPath");
+    // resourcesPath only for the plain extension folder sync.
+    expect(main).toContain('path.join(process.resourcesPath || "", "kelik-extension")');
+    expect(main).not.toContain('resourcesPath, "kelik", "dist"');
   });
 
   it("packaged voice build is marked as ES modules (no import-outside-module crash)", async () => {
