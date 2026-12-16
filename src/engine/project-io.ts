@@ -319,10 +319,11 @@ export function buildProject(files: ProjectFiles): ProjectBuild {
     if (source === undefined) continue;
     const result = compile(source, {
       target: config.target ?? undefined,
-      sourceName: path.posix.basename(page.file),
+      // Full project-relative path: INCLUDE resolves relative to the page's folder (src/partials/...), basename broke that.
+      sourceName: page.file,
       defaultBudget: config.budget,
       defaultRequestBudget: config.requestBudget,
-      expand: expandOptionsFromFiles(files, config, page.path),
+      expand: { ...expandOptionsFromFiles(files, config, page.path), sourceFile: page.file },
       live: config.live,
       dataRepos: config.dataRepos,
     });

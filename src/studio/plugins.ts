@@ -657,7 +657,7 @@ function installedPluginInfo(store: EditorStore, name: string): InstalledPlugin 
           description: record.description ?? "",
           category: record.category ?? "Other",
           minKelik: "3.15",
-          license: "MIT",
+          license: "Not stated",
           components: [],
           settings: [],
           data: [],

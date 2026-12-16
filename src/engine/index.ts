@@ -77,6 +77,16 @@ export {
   type DeployTarget,
 } from "./deploy.js";
 export { buildToolManifest, type EngineTool, type EngineToolManifest } from "./manifest.js";
+export {
+  DESIGN_PALETTES,
+  DESIGN_PAGE_FOCUS,
+  DESIGN_STYLES,
+  UK_DESIGN_PRIORS,
+  parseDesignDirection,
+  ukPriorSectionOrder,
+  type DesignDirection,
+  type DesignStyleDirection,
+} from "./design.js";
 
 /** Validate a brief against the known industry packs. */
 export function validateBrief(input: unknown): BriefValidation {

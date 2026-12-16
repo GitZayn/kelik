@@ -168,6 +168,10 @@ export type { Token, TokenKind } from "./tokens.js";
 export {
   buildProject,
   buildToolManifest,
+  DESIGN_PALETTES,
+  DESIGN_PAGE_FOCUS,
+  DESIGN_STYLES,
+  UK_DESIGN_PRIORS,
   chunkColumns,
   deployPlan,
   deployProject,

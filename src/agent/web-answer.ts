@@ -219,12 +219,27 @@ export function localTimeAnswer(raw: string, now = new Date()): string | null {
 /** Search the web (no key) and answer in simple words + source. */
 export async function answerFromWeb(
   query: string,
-  options: { fetchImpl?: FetchImpl; timeoutMs?: number } = {},
+  options: { fetchImpl?: FetchImpl; timeoutMs?: number;
+    /** Approved Exa MCP search (Zain: Exa, not Google). When it
+     * returns an answer it wins over every other web route;
+     * null = not configured, normal routes below. */
+    mcpSearch?: (q: string) => Promise<WebAnswer | null> } = {},
 ): Promise<WebAnswer> {
   const q = cleanWebQuery(query);
   if (!q) return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
   const timeAnswer = localTimeAnswer(query);
   if (timeAnswer) return { ok: true, answer: timeAnswer };
+  if (options.mcpSearch) {
+    try {
+      const exa = await options.mcpSearch(q);
+      if (exa && exa.answer) return exa;
+    } catch (e) {
+      // Exa is configured and approved but failed: say so
+      // honestly instead of silently searching elsewhere.
+      return { ok: false, answer: String((e as Error)?.message || e) +
+        " Say \"search on Google\" if you want me to use Google instead." };
+    }
+  }
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as FetchImpl);
   const timeoutMs = options.timeoutMs ?? 12_000;
   const withTimeout = <T,>(p: Promise<T>): Promise<T> => Promise.race([

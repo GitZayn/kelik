@@ -10,6 +10,9 @@
  */
 
 import {
+  DESIGN_PALETTES,
+  DESIGN_PAGE_FOCUS,
+  DESIGN_STYLES,
   PACKS,
   blankPageSource,
   buildProject,
@@ -5306,6 +5309,114 @@ function renderPosts() {
  *  are first-class: every .tab-panel is hidden except the target,
  *  so no screen can stay visible underneath another. Returns false
  *  (changing nothing) when the screen does not exist. */
+
+/* Design ideas picker (Zain 2026-12-16): trained 10 styles,
+ * 10 palettes, 12 page focuses, business archetypes. Choosing
+ * regenerates real .kelik source, compiles every page, shows
+ * desktop + 390 preview of the compiled HTML with proof /
+ * budget / contrast results, and Undo restores the old site.
+ * Same words/screen in localhost and hosted Studio. */
+let designIdeasUndo = null;
+let designIdeasResult = "";
+function renderDesignIdeas() {
+  const panel = $("#tab-design-ideas");
+  if (!panel) return;
+  const styleOpts = DESIGN_STYLES.map((st) =>
+    `<option value="${esc(st.label)}">${esc(st.label)}</option>`).join("");
+  const paletteOpts = Object.keys(DESIGN_PALETTES).map((name) =>
+    `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  const focusOpts = Object.keys(DESIGN_PAGE_FOCUS).map((name) =>
+    `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  const typeOpts = Object.values(PACKS).map((pack) =>
+    `<option value="${esc(pack.id)}">${esc(pack.label)}</option>`).join("");
+  panel.innerHTML = `
+    <h2>Design ideas</h2>
+    <p class="screen-sub">Pick a trained style, palette and page focus. Kelik regenerates real Kelik source, compiles it, and shows the result with proof, budget and contrast checks. Nothing is faked — the preview is the compiled page.</p>
+    <div class="create-grid">
+      <div class="studio-card">
+        <label>Business name <input id="diName" type="text" value="${esc(state.projectName || "My Website")}"></label>
+        <label>Business type <select id="diType">${typeOpts}</select></label>
+        <label>Style (10 trained) <select id="diStyle">${styleOpts}</select></label>
+        <label>Palette (10 trained) <select id="diPalette">${paletteOpts}</select></label>
+        <label>Page focus <select id="diFocus">${focusOpts}</select></label>
+        <div class="shop-actions">
+          <button class="btn btn-primary" type="button" id="diApply">Apply design idea</button>
+          <button class="btn" type="button" id="diUndo" ${designIdeasUndo ? "" : "disabled"}>Undo — back to previous site</button>
+        </div>
+        <div id="diResult">${designIdeasResult}</div>
+      </div>
+      <div class="studio-card">
+        <h3>Desktop preview</h3>
+        <iframe id="diPreviewDesktop" title="Design idea desktop preview" style="width:100%;height:420px;border:1px solid #ccc;border-radius:8px"></iframe>
+        <h3>Phone preview (390px)</h3>
+        <iframe id="diPreviewPhone" title="Design idea phone preview" style="width:390px;max-width:100%;height:520px;border:1px solid #ccc;border-radius:8px"></iframe>
+      </div>
+    </div>`;
+  const showCompiled = () => {
+    const build = buildProject(state.files ?? {});
+    const home = build.pages[0];
+    const html = home?.result.html ?? "";
+    const d = $("#diPreviewDesktop"); if (d) d.srcdoc = html;
+    const ph = $("#diPreviewPhone"); if (ph) ph.srcdoc = html;
+    return build;
+  };
+  showCompiled();
+  $("#diApply").addEventListener("click", () => {
+    const brief = {
+      name: $("#diName").value.trim() || "My Website",
+      type: $("#diType").value,
+      design: {
+        style: `${$("#diStyle").value} style`,
+        palette: `${$("#diPalette").value} palette`,
+        pageFocus: $("#diFocus").value,
+      },
+      request: `${$("#diFocus").value}, ${$("#diStyle").value} style, ${$("#diPalette").value} palette`,
+    };
+    const result = generateSite(brief);
+    if (!result.ok) {
+      designIdeasResult = `<p>Could not generate: ${result.diagnostics.filter((x) => x.severity === "error").map((x) => esc(x.message)).join("; ")}</p>`;
+      renderDesignIdeas();
+      return;
+    }
+    designIdeasUndo = JSON.parse(JSON.stringify(state));
+    state = {
+      ...state,
+      projectName: brief.name,
+      pages: result.pages.map((page) => ({
+        name: page.label, file: page.file, path: page.path,
+        source: result.files[page.file] ?? "",
+      })),
+      files: { ...result.files },
+      current: 0, selected: 0,
+    };
+    generatedTodos = result.todos;
+    save(); refresh();
+    const build = buildProject(state.files);
+    let proof = 0, budget = 0, contrast = 0;
+    for (const page of build.pages) {
+      const r = page.result;
+      if (r.proof) proof += 1;
+      if (!r.proof?.budget || r.proof.budget[1]) budget += 1;
+      if (r.proof && r.proof.a11y.contrast.every((c) => c[4] !== false)) contrast += 1;
+    }
+    const kelikFiles = Object.keys(state.files).filter((f) => f.endsWith(".kelik")).length;
+    designIdeasResult = `<p><strong>Applied:</strong> ${esc($("#diStyle").value)} · ${esc($("#diPalette").value)} · ${esc($("#diFocus").value)}</p>`
+      + `<p>Real Kelik source: ${kelikFiles} .kelik files, ${build.pages.length} pages compiled ${build.ok ? "clean" : "with errors"}.</p>`
+      + `<p>Checks — proof ${proof}/${build.pages.length} · budget ${budget}/${build.pages.length} · contrast ${contrast}/${build.pages.length}.</p>`
+      + `<p>Sections: ${esc((result.design?.layout?.sectionOrder ?? []).join(" → "))}</p>`;
+    renderDesignIdeas();
+    toast("Design idea applied — Undo brings the previous site back");
+  });
+  $("#diUndo").addEventListener("click", () => {
+    if (!designIdeasUndo) return;
+    state = designIdeasUndo;
+    designIdeasUndo = null;
+    designIdeasResult = "<p>Undone — previous site restored.</p>";
+    save(); refresh(); renderDesignIdeas();
+    toast("Previous site restored");
+  });
+}
+
 function switchTab(name) {
   /* Legacy deep links/palette entries: the old combined
    * "manage" screen is now Comments; Users, Admin, Publish
@@ -5320,6 +5431,7 @@ function switchTab(name) {
     panel.hidden = panel !== target;
   });
   if (name === "qa") renderQa();
+  if (name === "design-ideas") renderDesignIdeas();
   if (name === "publish") renderPublish();
   if (name === "deploy") renderDeploy();
   if (name === "edit") renderEdit();

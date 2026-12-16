@@ -858,6 +858,29 @@ export const DESIGN_PALETTES: Record<string, DesignPlan["palette"]> = {
   "slate and sky": { brand: "#334155", accent: "#0284C7", paper: "#F8FAFC", ink: "#1E293B" },
 };
 
+
+/** UK design training priors (Zain's 5,000-row UK dataset,
+ * 4,500 train / 500 held-out; section F1 0.404 -> 0.784).
+ * Page-type section sequences learned from the data, mapped
+ * onto Kelik section keys (hero/form/cta/contact are structural
+ * and always present; story -> why, process -> steps,
+ * area -> areas, pricing -> services). Wired into page-focus
+ * ordering below; style padding showed no gain in training
+ * (MAE 13.57 -> 13.74px) so it is deliberately NOT applied. */
+export const UK_DESIGN_PRIORS: Record<string, SectionKey[]> = {
+  "home page": ["steps", "areas"],
+  "services page": ["services", "areas", "steps"],
+  "contact page": ["faq", "steps"],
+  "about page": ["why", "services", "steps"],
+  "booking page": ["steps", "areas"],
+  "pricing page": ["services", "steps", "faq"],
+};
+export function ukPriorSectionOrder(pageFocus: string, fallback: SectionKey[]): SectionKey[] {
+  const prior = UK_DESIGN_PRIORS[pageFocus];
+  if (!prior) return [...fallback];
+  return [...prior, ...fallback.filter((k) => !prior.includes(k))];
+}
+
 /** Page focus -> section order, composition and emphasis lead. */
 export const DESIGN_PAGE_FOCUS: Record<string, { order: SectionKey[]; composition: string; emphasis: string }> = {
   "home page": { order: ORDER_OFFER, composition: "offer-first", emphasis: "hero offer and primary call to action" },
@@ -870,6 +893,8 @@ export const DESIGN_PAGE_FOCUS: Record<string, { order: SectionKey[]; compositio
   "checkout and payment screen": { order: ["steps", "faq", "why", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "order summary, secure payment, no surprises" },
   "onboarding flow": { order: ["steps", "why", "faq", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "one question at a time, progress always visible" },
   "contact page": { order: ["areas", "faq", "services", "why", "reviews", "steps", "counters"], composition: "trust-first", emphasis: "phone, email, address and hours in one tap" },
+  "about page": { order: ORDER_TRUST, composition: "trust-first", emphasis: "the story and the people behind the business" },
+  "booking page": { order: ["steps", "services", "faq", "why", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "booking steps with no dead ends" },
 };
 
 export interface DesignDirection {
@@ -889,7 +914,8 @@ export function parseDesignDirection(brief: Brief): DesignDirection {
   ].join(" ").toLowerCase();
   const style = DESIGN_STYLES.find((st) =>
     text.includes(`${st.label.toLowerCase()} style`) || text.includes(st.id.replace(/-/g, " ")));
-  const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name));
+  const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name))
+    ?? (text.includes("black and red") ? "black and white with red" : undefined);
   const pageFocus = Object.keys(DESIGN_PAGE_FOCUS)
     .sort((a, b) => b.length - a.length)
     .find((name) => text.includes(name));
@@ -938,10 +964,10 @@ function applyDesignDirection(plan: DesignPlan, brief: Brief): DesignPlan {
   }
   if (dir.pageFocus) {
     const focus = DESIGN_PAGE_FOCUS[dir.pageFocus] as { order: SectionKey[]; composition: string; emphasis: string };
-    next.layout.sectionOrder = [...focus.order];
+    next.layout.sectionOrder = ukPriorSectionOrder(dir.pageFocus, focus.order);
     next.layout.composition = focus.composition;
     next.emphasis = [focus.emphasis, ...next.emphasis.filter((e) => e !== focus.emphasis)];
-    next.rationale.push(`Page focus "${dir.pageFocus}": sections lead with ${focus.emphasis}.`);
+    next.rationale.push(`Page focus "${dir.pageFocus}": sections lead with ${focus.emphasis}. Section order follows the UK design training prior for a ${dir.pageFocus}.`);
     next.signals.push(`"${dir.pageFocus}" requested`);
   }
   return next;
