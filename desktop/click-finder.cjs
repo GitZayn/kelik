@@ -122,8 +122,12 @@ async function kelikClickByLabel(want) {
     live: ["live", "live now", "watch live", "live streams"],
     "google play": ["google play", "play"],
     play: ["play", "google play"],
-    "sign up": ["sign up", "register", "create account", "join"],
-    register: ["register", "sign up", "create account"],
+    // Signup aliases never include bare "join" (join a group
+    // is not registration) and login aliases never include
+    // sign up — the two flows are not interchangeable.
+    "sign up": ["sign up", "register", "create account", "create new account"],
+    register: ["register", "sign up", "create account", "create new account"],
+    "create account": ["create account", "create new account", "sign up", "register"],
     video: ["video"],
     "search button": ["search", "search button", "search icon"],
     "search icon": ["search", "search icon", "search button"],
@@ -301,7 +305,9 @@ async function kelikClickByLabel(want) {
   var before = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
   var stateBefore = [target.innerText || "", target.getAttribute("aria-label") || "",
     target.getAttribute("aria-pressed") || "", target.getAttribute("aria-checked") || "",
-    target.className || ""].join("|");
+    target.getAttribute("aria-expanded") || "", target.getAttribute("aria-selected") || "",
+    target.checked ? "checked" : "", target.className || "",
+    "value" in target ? String(target.value || "") : ""].join("|");
   // Click what is actually at the point (nested span/svg), falling
   // back to the control itself; full pointer sequence for Polymer.
   var hit = document.elementFromPoint(cx, cy);
@@ -323,7 +329,9 @@ async function kelikClickByLabel(want) {
   try {
     stateAfter = [target.innerText || "", target.getAttribute("aria-label") || "",
       target.getAttribute("aria-pressed") || "", target.getAttribute("aria-checked") || "",
-      target.className || ""].join("|");
+      target.getAttribute("aria-expanded") || "", target.getAttribute("aria-selected") || "",
+      target.checked ? "checked" : "", target.className || "",
+      "value" in target ? String(target.value || "") : ""].join("|");
   } catch (e) { stateAfter = "gone"; }
   var verified = before.url !== after.url || before.title !== after.title
     || before.hash !== after.hash || stateBefore !== stateAfter;
@@ -724,7 +732,7 @@ async function kelikUnifiedSnapshot(opts) {
     } catch (e) { /* div scan is best-effort */ }
     // Shadow DOM + canvas/video counts + hidden text.
     try {
-      var every = depth === 0 ? root.querySelectorAll("*") : [];
+      var every = root.querySelectorAll("*");
       for (var k = 0; k < every.length && scanned <= MAX_SCAN; k++) {
         var node = every[k];
         scanned++;
@@ -823,9 +831,20 @@ async function kelikUnifiedSnapshot(opts) {
       frame: item.frame,
     };
     if (out.tag === "input") out.type = type || "text";
+    // Autocomplete distinguishes login (current-password)
+    // from signup (new-password) — never the value itself.
+    var ac = el.getAttribute && el.getAttribute("autocomplete");
+    if (ac) out.autocomplete = String(ac).slice(0, 40);
     if (el.href) out.href = String(el.href).slice(0, 500);
     if ((out.tag === "input" || out.tag === "textarea") && type !== "password") {
       out.valueLength = String(el.value || "").length; out.value = String(el.value || "").slice(0, 120);
+    }
+    if (out.tag === "select") {
+      out.value = String(el.value || "").slice(0, 120);
+      out.options = Array.prototype.slice.call(el.options || []).slice(0, 40)
+        .map(function (o) { return String(o.textContent || o.value || "").trim().slice(0, 80); });
+      var sel = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+      out.selectedText = sel ? String(sel.textContent || "").trim().slice(0, 80) : "";
     }
     return out;
   });
@@ -834,14 +853,18 @@ async function kelikUnifiedSnapshot(opts) {
   // --- blockers ---
   var bodyText = "";
   try { bodyText = clean(document.body ? document.body.innerText : "").slice(0, 4000); } catch (e) {}
+  var cookieChoiceRe = /^(reject( all)?|decline( all)?|refuse( all)?|accept( all)?( cookies)?|allow( all)?( cookies)?|manage( cookies| preferences| choices)?|cookie settings|customi[sz]e|only (necessary|essential)|(necessary|essential) only|continue without accepting|dismiss|got it|no thanks)$/i;
   var cookieChoices = elements
     .map(function (e) { return e.name; })
-    .filter(function (n) {
-      return /^(reject( all)?|decline( all)?|accept( all)?( cookies)?|allow( all)?( cookies)?|manage( cookies| preferences| choices)?|cookie settings|only (necessary|essential)|dismiss|got it)$/i.test(n.trim());
-    });
+    .filter(function (n) { return cookieChoiceRe.test(n.trim()); });
   var cookie = null;
-  if (/\b(cookies?|consent|we value your privacy)\b/i.test(bodyText) && cookieChoices.length) {
-    // Blocking = a fixed/dialog overlay covering much of the viewport.
+  var cookieText = /\b(cookies?|consent|we value your privacy)\b/i.test(bodyText);
+  var hasReject = cookieChoices.some(function (n) { return /^(reject|decline|refuse|only|necessary|essential|continue without)/i.test(n.trim()); });
+  var hasAccept = cookieChoices.some(function (n) { return /^(accept|allow)/i.test(n.trim()); });
+  if ((cookieText && cookieChoices.length) || (hasReject && hasAccept)) {
+    // Blocking = a dialog overlay OR a fixed bottom/top cookie
+    // BAR (full-width strip anchored to an edge): both cover
+    // controls and intercept clicks, so both dismiss first.
     var blocking = false;
     try {
       var overlays = document.querySelectorAll("[role='dialog'], [aria-modal='true']");
@@ -850,6 +873,19 @@ async function kelikUnifiedSnapshot(opts) {
         if (or.width > innerWidth * 0.5 && or.height > innerHeight * 0.3
           && /\b(cookies?|consent|privacy)\b/i.test(overlays[o].innerText || "")) blocking = true;
       }
+      deduped.forEach(function (item) {
+        if (!cookieChoiceRe.test(String(item.name || "").trim())) return;
+        var node = item.el;
+        for (var up = 0; node && up < 7; up++) {
+          var nr = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+          var pos = "";
+          try { pos = getComputedStyle(node).position; } catch (e) {}
+          if (nr && (pos === "fixed" || pos === "sticky")
+            && nr.width > innerWidth * 0.5 && nr.height >= 36
+            && (nr.bottom >= innerHeight - 4 || nr.top <= 4)) blocking = true;
+          node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+        }
+      });
     } catch (e) {}
     cookie = { blocking: blocking, choices: cookieChoices.slice(0, 8) };
   }
@@ -936,7 +972,11 @@ async function kelikClickById(id) {
   var before = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
   var stateBefore = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
     el.getAttribute && el.getAttribute("aria-checked") || "",
-    el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+    el.getAttribute && el.getAttribute("aria-expanded") || "",
+    el.getAttribute && el.getAttribute("aria-selected") || "",
+    el.checked ? "checked" : "", el.className || "",
+    "value" in el ? String(el.value || "") : "",
+    typeof el.selectedIndex === "number" ? el.selectedIndex : ""].join("|");
   try { el.focus && el.focus(); } catch (e) {}
   // Coordinate click (Zain PC: YouTube search icon ignored a
   // bare el.click()): full pointer sequence at the element
@@ -956,7 +996,11 @@ async function kelikClickById(id) {
   try {
     stateAfter = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
       el.getAttribute && el.getAttribute("aria-checked") || "",
-      el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+      el.getAttribute && el.getAttribute("aria-expanded") || "",
+      el.getAttribute && el.getAttribute("aria-selected") || "",
+      el.checked ? "checked" : "", el.className || "",
+      "value" in el ? String(el.value || "") : "",
+      typeof el.selectedIndex === "number" ? el.selectedIndex : ""].join("|");
   } catch (e) { stateAfter = "gone"; }
   var verified = before.url !== after.url || before.title !== after.title
     || before.hash !== after.hash || stateBefore !== stateAfter;
@@ -1085,4 +1129,66 @@ function mergeSnapshots(snapshots, cap) {
   };
 }
 
-module.exports = { buildGenericClickScript, kelikClickGeneric, buildClickScript, kelikClickByLabel, buildVideoClickScript, kelikClickFirstVideo, buildCursorTestScript, kelikCursorTest, buildCursorOverlayScript, kelikEnsureCursor, kelikPageSnapshot, withCursorHelpers, buildTypeInSearchScript, kelikTypeInSearch, kelikUnifiedSnapshot, buildSnapshotScript, kelikClickById, buildClickByIdScript, kelikTypeById, buildTypeByIdScript, mergeSnapshots };
+/**
+ * Scroll the page — nested containers included. App-shell
+ * pages (Spotify/Gmail/Facebook/YouTube sidebar) do not move
+ * window.scrollY at all; the real scroller is an inner
+ * overflow:auto element. Window first when it can move, else
+ * the largest inner container that can move in the direction.
+ * Verified by the actual position change, either way.
+ */
+async function kelikScrollPage(direction) {
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var dir = direction === "up" ? -1 : 1;
+  var amount = Math.round(innerHeight * 0.8) * dir;
+  var doc = document.scrollingElement || document.documentElement;
+  var winBefore = window.scrollY;
+  var winRoom = dir > 0
+    ? doc.scrollHeight - innerHeight - winBefore
+    : winBefore;
+  if (winRoom > 20) {
+    window.scrollBy(0, amount);
+    await wait(350);
+    return { ok: true, verified: Math.abs(window.scrollY - winBefore) > 20,
+      scrollYBefore: Math.round(winBefore), scrollYAfter: Math.round(window.scrollY),
+      nested: false };
+  }
+  var best = null; var bestArea = 0;
+  var all = document.querySelectorAll("*");
+  for (var i = 0; i < all.length && i < 4000; i++) {
+    var el = all[i];
+    try {
+      if (el === doc || el === document.body) continue;
+      if (el.scrollHeight - el.clientHeight < 40) continue;
+      var room = dir > 0
+        ? el.scrollHeight - el.clientHeight - el.scrollTop
+        : el.scrollTop;
+      if (room <= 20) continue;
+      var st = getComputedStyle(el);
+      if (!/auto|scroll|overlay/.test(st.overflowY)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 120 || r.height < 80 || r.bottom <= 0 || r.top >= innerHeight) continue;
+      var area = Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight);
+      if (area > bestArea) { bestArea = area; best = el; }
+    } catch (e) { /* skip */ }
+  }
+  if (!best) {
+    window.scrollBy(0, amount);
+    await wait(350);
+    return { ok: true, verified: Math.abs(window.scrollY - winBefore) > 20,
+      scrollYBefore: Math.round(winBefore), scrollYAfter: Math.round(window.scrollY),
+      nested: false };
+  }
+  var before = best.scrollTop;
+  best.scrollBy(0, amount);
+  await wait(350);
+  return { ok: true, verified: Math.abs(best.scrollTop - before) > 20,
+    scrollYBefore: Math.round(before), scrollYAfter: Math.round(best.scrollTop),
+    nested: true };
+}
+function buildScrollScript(direction) {
+  return "(" + kelikScrollPage.toString() + ")("
+    + JSON.stringify(direction === "up" ? "up" : "down") + ")";
+}
+
+module.exports = { buildGenericClickScript, kelikClickGeneric, buildClickScript, kelikClickByLabel, buildVideoClickScript, kelikClickFirstVideo, buildCursorTestScript, kelikCursorTest, buildCursorOverlayScript, kelikEnsureCursor, kelikPageSnapshot, withCursorHelpers, buildTypeInSearchScript, kelikTypeInSearch, kelikUnifiedSnapshot, buildSnapshotScript, kelikClickById, buildClickByIdScript, kelikTypeById, buildTypeByIdScript, mergeSnapshots, kelikScrollPage, buildScrollScript };

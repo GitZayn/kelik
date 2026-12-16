@@ -47,15 +47,15 @@ function cleanDestinationQuery(text) {
     .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
-    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|facebook|chrome|google)\b/gi, " ")
     .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
-    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|facebook|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
     .replace(/\s+/g, " ").trim();
 }
 
 function combinedPlayQuery(request) {
   const t = String(request || "").trim();
-  if (!/\b(youtube|you tube|spotify)\b/i.test(t)) return null;
+  if (!/\b(youtube|you tube|spotify|facebook)\b/i.test(t)) return null;
   if (/\b(kaise|kese|how (do|to|can)|kyun|why|kya hota)\b/i.test(t)) return null;
   const play = /\b(play|put on|listen to|watch|chalao|chala do|lagao|laga do|sunao|suna do)\b/i.test(t);
   const searchSong = /\b(search|searh|dhundo|dhund)\b/i.test(t)
@@ -63,7 +63,7 @@ function combinedPlayQuery(request) {
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
   const q = cleanDestinationQuery(t)
-    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify)\s+(and|aur|phir|then)\s+/i, "")
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|facebook)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
     .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
     .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
@@ -107,10 +107,27 @@ function cleanCombinedQuery(t) {
 function combinedActionPlan(plan) {
   const req = String(plan.request || "");
   const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+  // Signup before sign-in: "open gmail and sign up" registers.
+  if (googleNeed && googleNeed.reason === "sign-up") {
+    return { ...plan, kind: "register-account", destination: "chrome",
+      target: JSON.stringify({ siteName: googleNeed.service.name,
+        siteUrl: "https://www.google.com/" }) };
+  }
   if (googleNeed && ["sign-in","plan-target"].includes(googleNeed.reason)) {
     return { ...plan, kind: "google-sign-in", destination: "chrome",
       target: JSON.stringify({ service: googleNeed.service.id,
-        email: googleNeed.email || "", submit: true, googleSignIn: true }) };
+        email: googleNeed.email || "", submit: googleNeed.submit === true,
+        googleSignIn: true }) };
+  }
+  const siteMatch = NAMED_SITES.find(([re]) =>
+    re.test(req.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")));
+  if (siteMatch && googleRouting.isSignInRequest(req) && !/\bclick\b/i.test(req)) {
+    const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(req);
+    const name = (req.match(/facebook|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp/i) || ["the site"])[0];
+    return { ...plan, kind: "fill-form",
+      target: JSON.stringify({ loginSite: name, siteUrl: siteMatch[1],
+        email: email ? email[0] : "",
+        submit: !/\b(dont|do not|mat)\b[^.,;]*\b(submit|press|click)\b|\b(just|only|sirf)\b[^.,;]*\b(fill|type|bhar)\b/i.test(req) }) };
   }
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
@@ -354,12 +371,28 @@ function createExtensionBridge(options = {}) {
     if (!tokenHash) return Promise.resolve({ ok: false, error: "Chrome extension is not paired.", notPaired: true });
     if (paused && cmd.type !== "ping") return Promise.resolve({ ok: false, error: "You pressed Stop / took control in Chrome, so Kelik is paused there. Press Resume in the Kelik extension popup, then ask again.", paused: true });
     return new Promise((resolve) => {
-      const entry = { id: nextId++, command: wire, taskId: wire.taskId, resolve, timer: null };
-      entry.timer = setTimeout(() => {
+      const entry = { id: nextId++, command: wire, taskId: wire.taskId, resolve, timer: null, signal };
+      const settle = (value) => {
+        clearTimeout(entry.timer);
         const qi = queue.indexOf(entry); if (qi >= 0) queue.splice(qi, 1);
         waiting.delete(entry.id);
-        resolve({ ok: false, error: "Chrome extension did not answer. Is Chrome open with the Kelik extension enabled?" });
+        if (signal && entry.onAbort) signal.removeEventListener("abort", entry.onAbort);
+        resolve(value);
+      };
+      entry.settle = settle;
+      entry.timer = setTimeout(() => {
+        // Timed out != not done: Chrome may still be executing
+        // it. Mark timedOut so callers never retry the same
+        // click/type and do it twice.
+        settle({ ok: false, timedOut: true, error: "Chrome extension did not answer in time. The step may still have happened, so Kelik will not repeat it — check the page." });
       }, timeoutMs);
+      // Stop actually cancels: aborting the task drops this
+      // command from the queue (or stops waiting on the one
+      // already sent) instead of letting it act later.
+      if (signal && typeof signal.addEventListener === "function") {
+        entry.onAbort = () => settle({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+        signal.addEventListener("abort", entry.onAbort, { once: true });
+      }
       queue.push(entry);
       flushPollers();
     });
@@ -368,12 +401,20 @@ function createExtensionBridge(options = {}) {
   /** Drop every queued (not yet sent) command of a cancelled
    * task so the old task can never act after the new one. */
   function cancelTask(taskId) {
+    // Queued AND already-sent (waiting) commands of this task:
+    // queued ones never reach Chrome; waiting ones stop being
+    // awaited so the step loop ends now, not at its timeout.
     let dropped = 0;
-    for (let i = queue.length - 1; i >= 0; i -= 1) {
-      if (queue[i].taskId === taskId) {
-        const [entry] = queue.splice(i, 1);
-        clearTimeout(entry.timer); dropped += 1;
-        entry.resolve({ ok: false, cancelled: true, error: "Task cancelled — naya kaam shuru hai." });
+    for (const entry of [...queue, ...waiting.values()]) {
+      if (entry.taskId === taskId) {
+        dropped += 1;
+        if (typeof entry.settle === "function")
+          entry.settle({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+        else {
+          const qi = queue.indexOf(entry); if (qi >= 0) queue.splice(qi, 1);
+          waiting.delete(entry.id); clearTimeout(entry.timer);
+          entry.resolve({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+        }
       }
     }
     return dropped;
@@ -387,7 +428,10 @@ function createExtensionBridge(options = {}) {
     return r && r.ok ? r.page : null;
   };
   const hostMatches=(u,w)=>{try{const h=new URL(u).hostname.replace(/^www\./,"");return h===w||h.endsWith("."+w);}catch{return false;}};
-  const changed = (a, b) => Boolean(a && b) && (a.url !== b.url || a.title !== b.title || a.fingerprint !== b.fingerprint);
+  // Hash-only navigation and toggle clicks (aria-pressed/
+  // checked/expanded/selected flips, no text change) ARE
+  // verified changes.
+  const changed = (a, b) => Boolean(a && b) && stepBrowser.screenChanged(a, b);
 
   /**
    * Verified actions. Success wording only after an observable
@@ -420,11 +464,17 @@ function createExtensionBridge(options = {}) {
           message: `Already open in your Chrome — reusing the same tab: ${cmd.url}` };
       if (!cmd.freshTab && lastOpen.inFlight && lastOpen.url === cmd.url) return lastOpen.inFlight;
       const run = (async () => {
-      // Current tab: same host already open -> act there,
-      // never refresh/navigate away (state preserved).
-      const cur = cmd.freshTab ? null : await snapshot(cmd).catch(() => null);
+      // Same host already open deeper than its home page (a
+      // playing video, a filled form, a captcha the user just
+      // solved): act there, never refresh/navigate away and
+      // throw the state away. A task-scoped snapshot returns
+      // null for a brand-new parallel task, so this cannot
+      // steal another task's tab.
+      const cur = await snapshot(cmd).catch(() => null);
       const wantHost = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-      if (!cmd.freshTab && cur && wantHost && hostMatches(cur.url,wantHost))
+      const curPath = (() => { try { return new URL(cur.url).pathname; } catch { return "/"; } })();
+      if (cur && wantHost && hostMatches(cur.url,wantHost)
+          && (!cmd.freshTab || curPath !== "/"))
         return { ok: true, verified: true, layer: "structure", reused: true, page: cur,
           message: `Already on ${cur.title || cmd.url} in your Chrome — working on this tab, no reload.` };
       const r = await command(cmd);
@@ -449,7 +499,7 @@ function createExtensionBridge(options = {}) {
       if (!r.ok) return { ...r, message: r.error || `I could not find "${cmd.label}" in your Chrome tab. Nothing was clicked.` };
       await new Promise((res) => setTimeout(res, 700));
       const after = await snapshot(cmd);
-      const verified = changed(before, after) || Boolean(r.stateChanged);
+      const verified = changed(before, after) || Boolean(r.stateChanged) || Boolean(r.verified);
       return verified
         ? { ok: true, clicked: true, verified: true, layer: "structure", message: `Clicked ${cmd.label} in your Chrome.`, page: after, cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible) }
         : { ok: false, clicked: true, verified: false, layer: "structure", message: `I clicked ${cmd.label} in your Chrome but the page did not change, so I couldn't confirm it worked.`, cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible) };
@@ -467,7 +517,7 @@ function createExtensionBridge(options = {}) {
       if (!r.ok) return { ...r, message: r.error || "I could not scroll." };
       const verified = Math.abs((r.scrollYAfter || 0) - (r.scrollYBefore || 0)) > 20;
       return verified
-        ? { ok: true, verified: true, layer: "structure", message: `Scrolled ${cmd.direction || "down"} in your Chrome.` }
+        ? { ok: true, verified: true, layer: "structure", nested: Boolean(r.nested), message: `Scrolled ${cmd.direction || "down"} in your Chrome${r.nested ? " (inner panel)" : ""}.` }
         : { ok: false, verified: false, layer: "structure", message: "The page did not scroll — it may already be at the end." };
     }
     if (cmd.type === "fill-form") {
@@ -489,11 +539,20 @@ function createExtensionBridge(options = {}) {
         return { ok: false, verified: false, ...r, message: urdu
           ? `Form mil gaya, lekin mujhe tumhara ${missing[0]} nahi pata. Wo bata do, main bhar dunga. Password tum khud likhoge.`
           : `I found the form in your Chrome, but I don't have your ${missing[0]}. Tell me that one detail and I'll fill it in.` };
+      if (!filled.length && sensitive.length && r.authForm === "signup")
+        return { ok: true, verified: true, ...r, secureCard: false,
+          message: urdu
+            ? "Ye sign-up form hai — naya password tum khud site par likhoge (confirm wala bhi), secure card se nahi ayega. Field highlight kar diya hai."
+            : "This is a sign-up form — type your new password yourself on the site (and confirm it if asked); a new password never goes through the secure card. I highlighted it in your Chrome." };
       if (!filled.length)
         return { ok: false, verified: false, ...r, message: sensitive.length
-          ? (urdu
-            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
-            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
+          ? (r.secureCard
+            ? (urdu
+              ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
+              : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
+            : (urdu
+              ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai.`
+              : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it in your Chrome.`))
           : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
             : "I found the form but there was nothing I could fill. Nothing was typed.") };
       const vv = r.verifiedValues || {};
@@ -504,22 +563,62 @@ function createExtensionBridge(options = {}) {
       if (missing.length) message += urdu
         ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
         : ` I still need your ${missing[0]} — tell me and I'll add it.`;
-      if (sensitive.length) message += urdu
+      if (sensitive.length && r.authForm === "signup") message += urdu
+        ? " Ab naya password tum khud site par likhoge (confirm wala bhi) — secure card se nahi ayega."
+        : " Now type your new password yourself on the site (and confirm it if asked) — it never goes through the secure card.";
+      else if (sensitive.length && r.secureCard) message += urdu
         ? ` Ab ${sensitive[0]} neeche secure card mein likh kar OK dabao — main highlight wale field mein bhar dunga, store kabhi nahi karunga.`
         : ` Now type your ${sensitive[0]} in the secure card below and press OK — I will fill the highlighted field and never store it.`;
+      else if (sensitive.length) message += urdu
+        ? ` Ab ${sensitive[0]} tum khud likhoge — field highlight kar diya hai.`
+        : ` Now the ${sensitive[0]} is yours to type — I highlighted it.`;
       return { ok: true, verified: true, layer: "structure", ...r, message };
     }
     if (cmd.type === "secure-password") {
       // Password only from the secure card; booleans back.
+      // expectedOrigin is the nonce binding: the content
+      // script fills nothing on any other origin.
       const r = await command(cmd, 60000);
       if (!r || !r.filled) return { ok: false, filled: false, submitted: false,
         found: Boolean(r && r.found), verified: false,
-        message: (r && r.error) || "Password field nahi mila your Chrome mein. Login page khula ho to dobara bhejo." };
+        originMismatch: Boolean(r && r.originMismatch),
+        signupForm: Boolean(r && r.signupForm),
+        ambiguous: Boolean(r && r.ambiguous),
+        message: r && r.originMismatch
+          ? "Page badal gaya hai — secure card jis site ke liye tha, ye wo site nahi hai, is liye password kahin nahi bhara. Login page par wapas ja kar dobara bolo."
+          : r && r.signupForm
+          ? "Ye sign-up form hai — naya password secure card se nahi bharta, tum khud site par likho. Kuch nahi bhara."
+          : r && r.ambiguous
+          ? "Page par ek se zyada password field hain aur highlight wala confirm nahi hua, is liye main ne kahin password nahi bhara. Login field par click karke dobara bolo."
+          : (r && r.error) || "Password field nahi mila your Chrome mein. Login page khula ho to dobara bhejo." };
+      let nextStep = "";
+      let resumeState;
+      if (r.submitted) {
+        await new Promise((res) => setTimeout(res, 1200));
+        const snap = await snapshot(cmd).catch(() => null);
+        const cls = snap ? stepBrowser.classifyAuthScreen(snap) : { kind: "unknown" };
+        if (["two-factor", "passkey", "captcha", "chooser"].includes(cls.kind)) {
+          nextStep = cls.kind;
+          resumeState = { flow: "login", type: cls.kind, stage: cls.kind,
+            origin: cls.origin, destination: "chrome", submit: true };
+        } else if (cls.kind === "password") nextStep = "password-again";
+        else if (snap && !stepBrowser.looksLikeLogin(snap)) nextStep = "signed-in";
+      }
+      const nextMessages = {
+        "two-factor": "Password bhar kar sign in kar diya hai — ab two-factor verification aa gayi hai. Code tum khud likho ya phone par Yes dabao, phir continue kehna, main wahin se resume karunga.",
+        passkey: "Password bhar kar sign in kar diya hai — ab passkey screen hai, ye step tumhara hai. Complete karke continue kehna, main wahin se resume karunga.",
+        captcha: "Password bhar kar sign in kar diya hai — ab captcha aa gaya hai. Puzzle tum khud solve karo, phir continue kehna, main wahin page se resume karunga.",
+        chooser: "Password bhar kar sign in kar diya hai — ab account chooser hai. Kaunsa account use karun, email bata do.",
+        "password-again": "Password bhar kar sign in try kiya, lekin password page phir aa gaya hai — site ne password qabool nahi kiya lagta hai. Screen par jo likha hai wo dekho, phir dobara bolo.",
+        "signed-in": "Password bhar kar sign in kar diya hai in your Chrome — login page chala gaya hai, tum sign in lag rahe ho.",
+      };
       return { ok: true, filled: true, submitted: Boolean(r.submitted),
-        found: true, verified: true,
-        message: r.submitted
-          ? "Password bhar kar sign in try kar diya hai in your Chrome — result screen par dekho."
-          : "Password field mein bhar diya hai in your Chrome. Login nahi dabaya." };
+        found: true, verified: true, nextStep: nextStep || undefined,
+        resumeState, askUser: Boolean(resumeState),
+        message: nextMessages[nextStep]
+          || (r.submitted
+            ? "Password bhar kar sign in try kar diya hai in your Chrome — result screen par dekho."
+            : "Password field mein bhar diya hai in your Chrome. Login nahi dabaya.") };
     }
     const r = await command(cmd);
     const cleanErr = /unknown kelik command/i.test(String((r && r.error) || ""))
@@ -542,7 +641,8 @@ function createExtensionBridge(options = {}) {
     }
     // Zain rule: Kelik works in its OWN tab (Kelik group);
     // user tabs untouched unless explicitly "current/this tab".
-    const explicitCurrentTab = /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
+    const explicitCurrentTab = Boolean(plan.resumeState)
+      || /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
     // One task at a time: this plan's task signal cancels every
     // step when a newer command arrives. First site-open of a
     // task uses a FRESH Kelik tab — never the previous task's
@@ -597,6 +697,10 @@ function createExtensionBridge(options = {}) {
         const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox", taskId: task ? task.id : undefined, __signal: signal }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };
       },
+      fillForm: async (details) => {
+        const r = await actOwn({ type: "fill-form", details: details || {} });
+        return r && typeof r === "object" ? r : null;
+      },
       narrate: options2.narrate || options.narrate,
       askApproval: options2.askApproval || options.askApproval,
     };
@@ -605,8 +709,23 @@ function createExtensionBridge(options = {}) {
         + stepTicks(result),
       steps: result.steps, askUser: result.askUser,
       secureCard: Boolean(result.secureCard), sensitive: result.sensitive,
+      secureOrigin: result.secureOrigin, secureDestination: result.secureDestination,
+      secureSubmit: result.secureSubmit, secureService: result.secureService,
+      authForm: result.authForm, resumeState: result.resumeState,
+      pairingCard: result.pairingCard, stoppedBeforeSubmit: result.stoppedBeforeSubmit,
       stoppedBeforeSend: result.stoppedBeforeSend,
       verification: result.verification });
+    if (plan.kind === "close-app") {
+      const name = target.toLowerCase()
+        .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
+        .replace(/\s+(tab|band karo|band kar do|band kro)$/, "").trim();
+      if (["youtube", "you tube", "song", "music"].includes(name)) {
+        const r = await actOwn({ type: "close-tab", host: "youtube.com" });
+        return { ok: Boolean(r.ok), message: r.message || "Closed the YouTube tab only — Chrome is untouched.",
+          verification: { verified: Boolean(r.ok), evidence: "only the youtube.com tab was closed; Chrome process untouched" } };
+      }
+      return null; // explicit close Chrome etc.: executor path
+    }
     if (plan.kind === "open-website" || plan.kind === "open-browser") {
       const url = /^https?:\/\//i.test(target) ? target
         : target && /\./.test(target) ? `https://${target}`
@@ -625,7 +744,10 @@ function createExtensionBridge(options = {}) {
           .replace(/^(play|put on|listen to|watch|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
           .replace(/\s+(chalao|lagao|sunao)\s*$/i, "").trim();
       const song = cleanedSong && !/^(a|some|the)?\s*(song|music)?$/i.test(cleanedSong) ? cleanedSong : "Pasoori Ali Sethi Shae Gill";
-      return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song));
+      // Named site wins: Spotify/Facebook play never becomes YouTube.
+      const site = stepBrowser.playSiteFromRequest(request);
+      return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song,
+        { site: site ? site.key : undefined, request }));
     }
     if (plan.kind === "google-sign-in"
         || (plan.kind === "fill-form" && ["sign-in","plan-target"].includes(googleRouting.detectGoogleSignInNeed(plan)?.reason))) {
@@ -635,8 +757,10 @@ function createExtensionBridge(options = {}) {
       const svc = googleRouting.SERVICES[info.service] || (need && need.service)
         || googleRouting.SERVICES.google;
       return stepOut(await stepBrowser.googleSignInStepByStep(stepAdapter, {
-        serviceName: svc.name, homeUrl: svc.homeUrl,
+        serviceName: svc.name, service: svc.id, homeUrl: svc.homeUrl,
         email: info.email || (need && need.email) || formDetails.email || "",
+        submit: info.submit === true || Boolean(need && need.submit),
+        resume: plan.resumeState || undefined,
       }));
     }
     if (plan.kind === "gmail-compose") {
@@ -651,12 +775,13 @@ function createExtensionBridge(options = {}) {
         siteName: info.siteName || info.site || "the site",
         siteUrl: info.siteUrl || info.url || "",
         details: { ...formDetails, ...(info.details || {}) },
+        resume: plan.resumeState || undefined, destination: "chrome",
       }));
     }
     if (plan.kind === "search-web") {
       const q = cleanCombinedQuery(target || request) || cleanDestinationQuery(target || request);
-      const typeInPage = /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(request)
-        || /^search\s+(box|bar)\s+(mein|main|me)\b/i.test(request);
+      const typeInPage = /\bsearch\s+(box|bar)\b/i.test(request)
+        || /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(request);
       const onYouTube = /\byoutube\b/i.test(request) && !typeInPage;
       return stepOut(await stepBrowser.searchStepByStep(stepAdapter, q,
         typeInPage
@@ -674,18 +799,40 @@ function createExtensionBridge(options = {}) {
       let dictated = {};
       try { dictated = JSON.parse(target || "{}"); } catch {}
       const details = {};
-      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message"]) {
+      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message", "country", "language", "gender"]) {
         const v = dictated[k] ?? formDetails[k];
         if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
       }
       const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(request);
+      const resume = plan.resumeState || null;
+      if (dictated.loginSite || (resume && resume.flow === "login")) {
+        return stepOut(await stepBrowser.loginStepByStep(stepAdapter, {
+          siteName: dictated.loginSite || (resume && resume.siteName) || "the site",
+          siteUrl: dictated.siteUrl || (resume && resume.siteUrl) || "",
+          email: details.email || (resume && resume.email) || "",
+          details, submit: dictated.submit === true || Boolean(resume && resume.submit),
+          resume: resume || undefined, destination: "chrome",
+        }));
+      }
       const r = await actOwn({ type: "fill-form", details, urdu });
-      return { ok: r.ok, message: r.message, verification: { verified: Boolean(r.verified),
-        evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
+      const secureEligible = Boolean(r && r.secureCard);
+      return { ok: r.ok, message: r.message,
+        secureCard: secureEligible,
+        sensitive: r.sensitive, authForm: r.authForm,
+        secureOrigin: secureEligible ? (r.origin || "") : undefined,
+        secureDestination: secureEligible ? "chrome" : undefined,
+        secureSubmit: secureEligible
+          ? googleRouting.isSignInRequest(request) : undefined,
+        verification: { verified: Boolean(r.verified),
+          evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
     }
     if (plan.kind === "mouse") {
       const siteUrl = namedSiteFromRequest(request);
-      if (siteUrl) await actOwn({ type: "open-url", url: siteUrl });
+      if (siteUrl) {
+        const opened = await actOwn({ type: "open-url", url: siteUrl });
+        if (!opened.ok) return { ok: false, siteOpenFailed: true,
+          message: `That site didn't open in your Chrome, so I didn't click or scroll on the previous tab. ${opened.message || ""}`.trim() };
+      }
       if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
         return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
       if ((/\bsubscribe\b/i.test(request)||/\bsubscribe\b/i.test(target)) && !/\bunsubscribe\b/i.test(request+" "+target))
@@ -883,12 +1030,16 @@ function createExtensionBridge(options = {}) {
   }
 
   /** Secure-card password into the user's Chrome tab. */
-  async function fillSecurePassword(password, submit) {
+  async function fillSecurePassword(password, binding) {
     if (!connected() && typeof options.sendCommand !== "function") return null;
-    return act({ type: "secure-password", password: String(password || ""), submit: Boolean(submit) });
+    const b = binding && typeof binding === "object" ? binding
+      : { submit: Boolean(binding) };
+    return act({ type: "secure-password", password: String(password || ""),
+      submit: b.submit === true, expectedOrigin: b.origin || "" });
   }
 
   return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword, cancelTask,
+    snapshotCurrent: async () => snapshot({}),
     setPaused: (p) => { paused = Boolean(p); },
     setMirrorWanted: (w) => {
       mirrorWanted = Boolean(w);

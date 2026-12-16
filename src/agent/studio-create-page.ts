@@ -29,7 +29,7 @@ main{flex:1;display:flex;min-height:0}
 #previewWrap{flex:1;display:flex;flex-direction:column;min-width:0}
 #previewBar{padding:8px 12px;font-size:12px;font-weight:700;color:#6f7d72;background:#fffdf8;border-bottom:1px solid #f0ddc2}
 #preview{flex:1;border:0;background:#fff;width:100%}
-@media(max-width:760px){main{flex-direction:column}#form{width:100%;max-width:none;border-right:0;border-bottom:1px solid #f0ddc2}}
+@media(max-width:760px){body{height:100dvh}header{flex-wrap:wrap}header span{display:none}main{flex-direction:column}#form{width:100%;max-width:none;flex:0 1 54%;min-height:0;border-right:0;border-bottom:1px solid #f0ddc2}#previewWrap{flex:1 1 46%;min-height:220px}#preview{min-height:0}}
 </style></head><body>
 <header><b>Kelik Studio</b><span>Create Website — brief left, live preview right. Inside Kelik, no browser search.</span>
 <button id="close" type="button">✕ Close</button></header>
@@ -66,18 +66,29 @@ function siteHtml(){
   var svc=services.length?services.map(function(s){return "<article><h3>"+esc(s)+"</h3><p>Quality "+esc(s.toLowerCase())+(area?" in "+esc(area):"")+".</p></article>"}).join("")
     :"<article><h3>Our services</h3><p>Tell Kelik your services and they appear here.</p></article>";
   var price=prices.length?"<section><h2>Prices</h2><ul>"+prices.map(function(p){return "<li>"+esc(p)+"</li>"}).join("")+"</ul></section>":"";
-  var booking=$("booking").checked?"<section><h2>Book now</h2><p>Pick a time that suits you"+(phone?" — call or WhatsApp "+esc(phone):"")+".</p><a class=btn href='#contact'>Book</a></section>":"";
+  var bookingBtn=$("contact").checked?"<a class=btn href='#contact'>Book</a>":(phone?"<a class=btn href='tel:"+esc(phone.replace(/\\s/g,""))+"'>Call to book</a>":"");
+  var booking=$("booking").checked?"<section><h2>Book now</h2><p>Pick a time that suits you"+(phone?" — call or WhatsApp "+esc(phone):"")+".</p>"+bookingBtn+"</section>":"";
   var gallery=$("gallery").checked?"<section><h2>Gallery</h2><p>Your photos will appear here.</p></section>":"";
-  var contact=$("contact").checked?"<section id=contact><h2>Contact</h2>"+(phone?"<p>Phone: "+esc(phone)+"</p>":"")+(email?"<p>Email: "+esc(email)+"</p>":"")
-    +"<form onsubmit='return false'><input placeholder='Your name' style='display:block;width:100%;padding:10px;margin:8px 0'><input placeholder='Your phone' style='display:block;width:100%;padding:10px;margin:8px 0'><textarea placeholder='How can we help?' style='display:block;width:100%;padding:10px;margin:8px 0'></textarea><button class=btn>Send enquiry</button></form></section>":"";
+  var contactScript="<script>function kelikContact(f){var n=f.elements.name.value.trim(),ph=f.elements.phone.value.trim(),m=f.elements.message.value.trim();"
+    +"var to="+JSON.stringify(email).replace(/</g,"\\u003c")+";"
+    +"if(to){location.href='mailto:'+to+'?subject='+encodeURIComponent('Enquiry from '+n)+'&body='+encodeURIComponent(m+'\\\\n\\\\nFrom: '+n+(ph?'\\\\nPhone: '+ph:''));"
+    +"document.getElementById('contactStatus').textContent='Your email app should open with the enquiry ready to send.';}"
+    +"else{document.getElementById('contactStatus').textContent='Online enquiries are not switched on yet"+(phone?" — please call "+esc(phone):"")+".';}"
+    +"return false}<\\/script>";
+  var contact=$("contact").checked?"<section id=contact><h2>Contact</h2>"+(phone?"<p>Phone: <a href='tel:"+esc(phone.replace(/\\s/g,""))+"'>"+esc(phone)+"</a></p>":"")+(email?"<p>Email: <a href='mailto:"+esc(email)+"'>"+esc(email)+"</a></p>":"")
+    +"<form onsubmit='return kelikContact(this)'><label>Your name<input name=name required autocomplete=name placeholder='Your name'></label>"
+    +"<label>Your phone<input name=phone type=tel autocomplete=tel placeholder='Your phone'></label>"
+    +"<label>How can we help?<textarea name=message required placeholder='How can we help?'></textarea></label>"
+    +"<button class=btn type=submit>Send enquiry</button><p id=contactStatus role=status></p></form>"+contactScript+"</section>":"";
   return "<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>"+esc(name)+"</title>"
-   +"<style>body{margin:0;font-family:system-ui,sans-serif;color:#17352b}header{background:"+colour+";color:#fff;padding:56px 24px;text-align:center}"
-   +"h1{font-size:42px;margin:0 0 10px}section{max-width:960px;margin:auto;padding:36px 24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}"
+   +"<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;color:#17352b}a{overflow-wrap:anywhere}header{background:"+colour+";color:#fff;padding:56px 24px;text-align:center}"
+   +"h1{font-size:clamp(30px,7vw,42px);margin:0 0 10px;overflow-wrap:anywhere}section{max-width:960px;margin:auto;padding:36px 24px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px}"
+   +"#contact label{display:block;font-weight:600;margin:10px 0}#contact input,#contact textarea{display:block;width:100%;padding:10px;margin-top:5px;border:1px solid #ddd;border-radius:8px;font:inherit}"
    +"article{background:#fff6ea;border-radius:16px;padding:20px}.btn{display:inline-block;background:"+colour+";color:#fff;border:0;padding:12px 22px;border-radius:999px;font-weight:700;text-decoration:none;cursor:pointer}"
    +"footer{text-align:center;padding:28px;color:#6f7d72}</style></head><body>"
    +"<header><h1>"+esc(name)+"</h1><p>"+esc(type||"Welcome")+(area?" in "+esc(area):"")+"</p>"
    +(phone?"<a class=btn href='tel:"+esc(phone.replace(/\\s/g,""))+"'>Call "+esc(phone)+"</a>":"")+"</header>"
-   +"<section><h2>Services</h2><div class=grid>"+svc+"</div></section>"+price+booking+gallery+contact
+   +"<section id=services><h2>Services</h2><div class=grid>"+svc+"</div></section>"+price+booking+gallery+contact
    +"<footer>"+esc(name)+(area?" · "+esc(area):"")+"</footer></body></html>";
 }
 function render(){$("preview").srcdoc=siteHtml()}

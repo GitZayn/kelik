@@ -266,8 +266,12 @@ export function alternatePlanFor(plan: LearnedPlan): LearnedPlan | null {
  * (browser handover), a permission refusal, or a safety refusal
  * (password/payment) — those are decisions, not failures.
  */
-export function shouldRetryAlternate(plan: LearnedPlan, result: { ok: boolean; message?: string }): boolean {
+export function shouldRetryAlternate(plan: LearnedPlan, result: { ok: boolean; message?: string; timedOut?: boolean; cancelled?: boolean }): boolean {
   if (result.ok) return false;
+  // Timed out / cancelled: the first attempt may still have
+  // acted in the background. An alternate run would duplicate
+  // the same action, so it never retries past a timeout.
+  if (result.timedOut || result.cancelled) return false;
   // Scope-lock refusals and unverified opens are never retried:
   // retrying an open that may already have launched Chrome is
   // how Chrome opened repeatedly (3.20.51 live bug).
@@ -289,14 +293,14 @@ export interface RetryOutcome<R extends { ok: boolean; message?: string }> {
  * fail, the alternate's honest failure is returned with the first
  * failure kept for the note/reply. No loop, no second retry.
  */
-export async function runWithAlternateRetry<R extends { ok: boolean; message?: string; cancelled?: boolean }>(
+export async function runWithAlternateRetry<R extends { ok: boolean; message?: string; cancelled?: boolean; timedOut?: boolean }>(
   plan: LearnedPlan,
   execute: (plan: LearnedPlan) => Promise<R>,
 ): Promise<RetryOutcome<R>> {
   const first = await execute(plan);
   // Cancelled (new command / Stop): never alternate-retry the
   // old task — that was the loop Zain saw.
-  if (first && first.cancelled) return { result: first, retried: false };
+  if (first && (first.cancelled || first.timedOut)) return { result: first, retried: false };
   if (!shouldRetryAlternate(plan, first)) return { result: first, retried: false };
   const alternatePlan = alternatePlanFor(plan) as LearnedPlan;
   (alternatePlan as unknown as Record<string, unknown>).__task =

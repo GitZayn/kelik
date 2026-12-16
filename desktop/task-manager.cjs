@@ -35,11 +35,15 @@ function createTaskManager() {
     };
   }
 
-  function begin(label) {
+  function begin(label, chatId, key) {
     seq += 1;
     const controller = new AbortController();
     const task = {
       id: seq,
+      // Per-chat identity: Stop and the duplicate guard act on
+      // this chat's task, never another chat's running work.
+      chatId: chatId || null,
+      key: key || "",
       label: String(label || "").slice(0, 120),
       controller,
       signal: controller.signal,
@@ -60,11 +64,39 @@ function createTaskManager() {
     return task;
   }
 
-  /** Stop button: cancels the most recent running task only. */
-  function cancelCurrent(reason) {
-    const ids = [...active.keys()].filter((id) => !active.get(id).controller.signal.aborted);
+  /** Stop button: cancels the most recent running task only
+   * (of the given chat, when one is named). */
+  function cancelCurrent(reason, chatId) {
+    const ids = [...active.keys()].filter((id) => {
+      const t = active.get(id);
+      return !t.controller.signal.aborted && (!chatId || t.chatId === chatId);
+    });
     if (!ids.length) return null;
     return cancel(Math.max(...ids), reason || "stop");
+  }
+
+  /** A spoken/typed "stop" cancels every OTHER running task. */
+  function cancelOthers(exceptId, reason) {
+    const stopped = [];
+    for (const t of [...active.values()]) {
+      if (t.id !== exceptId && !t.controller.signal.aborted) {
+        const c = cancel(t.id, reason || "stop");
+        if (c) stopped.push(c);
+      }
+    }
+    return stopped;
+  }
+
+  /** Same chat + same command already running (duplicate guard).
+   * A timed-out-but-still-settling task counts too: it stays
+   * registered until its background work actually ends, so a
+   * repeat cannot run the same action twice. */
+  function findRunning(chatId, key) {
+    if (!key) return null;
+    for (const t of active.values()) {
+      if (t.key === key && (t.chatId || null) === (chatId || null)) return t;
+    }
+    return null;
   }
 
   function finish(task) {
@@ -73,7 +105,7 @@ function createTaskManager() {
 
   function status() {
     return [...active.values()].map((t) => ({
-      id: t.id, label: t.label, startedAt: t.startedAt,
+      id: t.id, label: t.label, chatId: t.chatId, startedAt: t.startedAt,
       cancelled: t.controller.signal.aborted, cancelReason: t.cancelReason || undefined,
     }));
   }
@@ -82,10 +114,13 @@ function createTaskManager() {
     begin,
     cancel,
     cancelCurrent,
+    cancelOthers,
+    findRunning,
     finish,
     status,
-    current: () => {
-      const ids = [...active.keys()];
+    current: (chatId) => {
+      const ids = [...active.keys()].filter((id) =>
+        !chatId || active.get(id).chatId === chatId);
       return ids.length ? active.get(Math.max(...ids)) : null;
     },
     get: (id) => active.get(id) || null,

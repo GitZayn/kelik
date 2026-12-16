@@ -72,6 +72,8 @@ export interface AgentResult {
   /** Why not handled: "no-model" | "talk" */
   reason?: string;
   brain?: string;
+  /** User pressed Stop: never fall through to another route. */
+  cancelled?: boolean;
 }
 
 export interface ModelConfig { provider: string; name: string; apiKey: string; baseUrl: string }
@@ -291,17 +293,17 @@ export function extractModelText(provider: string, data: unknown): string {
   return "";
 }
 
-type FetchImpl = (url: string, init: { method: string; headers: Record<string, string>; body: string }) =>
+type FetchImpl = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) =>
   Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
 
-async function askModel(cfg: ModelConfig, turn: ModelTurn, fetchImpl: FetchImpl): Promise<string> {
+async function askModel(cfg: ModelConfig, turn: ModelTurn, fetchImpl: FetchImpl, signal?: AbortSignal): Promise<string> {
   const req = buildModelRequest(cfg, turn);
-  let res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
-  if (!res.ok && turn.screenshot) {
+  let res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal });
+  if (!res.ok && turn.screenshot && !signal?.aborted) {
     // Text-only model chosen: retry once without the picture,
     // plainly, instead of dying on the first step.
     const retry = buildModelRequest(cfg, { ...turn, screenshot: null });
-    res = await fetchImpl(retry.url, { method: "POST", headers: retry.headers, body: JSON.stringify(retry.body) });
+    res = await fetchImpl(retry.url, { method: "POST", headers: retry.headers, body: JSON.stringify(retry.body), signal });
   }
   if (!res.ok) {
     const detail = (await res.text().catch(() => "")).slice(0, 300);
@@ -425,8 +427,9 @@ export async function runKelikAgent(
   goal: string,
   settings: KelikSettings,
   host: AgentHost,
-  options: { maxSteps?: number; fetchImpl?: FetchImpl; allowedTools?: string[]; confirmAlways?: boolean } = {},
+  options: { maxSteps?: number; fetchImpl?: FetchImpl; allowedTools?: string[]; confirmAlways?: boolean; signal?: AbortSignal } = {},
 ): Promise<AgentResult> {
+  const signal = options.signal;
   const cfg = modelConfig(settings);
   if (!cfg) return { handled: false, ok: false, message: NO_MODEL_MESSAGE, steps: [], reason: "no-model" };
   const brain = `${cfg.provider} ${cfg.name}`;
@@ -436,28 +439,34 @@ export async function runKelikAgent(
   const maxSteps = Math.min(40, Math.max(1, options.maxSteps ?? 25));
   const history: string[] = [];
   const steps: AgentStep[] = [];
+  const cancelled = (): AgentResult => ({ handled: true, ok: false, cancelled: true, steps, brain, message: "Rok diya — ye kaam band kar diya hai." });
+  if (signal?.aborted) return cancelled();
   let lastSignature = "";
   let repeats = 0;
 
   for (let n = 1; n <= maxSteps; n++) {
+    if (signal?.aborted) return cancelled();
     let screenshot: AgentScreenshot | null = null;
     try { screenshot = await host.screenshot(); } catch { screenshot = null; }
 
     let action: AgentAction | null = null;
     try {
-      const text = await askModel(cfg, { goal, history, screenshot }, fetchImpl);
+      const text = await askModel(cfg, { goal, history, screenshot }, fetchImpl, signal);
       action = parseAgentAction(text);
       if (!action) {
         // One repair chance: tell the model its reply was unusable.
+        if (signal?.aborted) return cancelled();
         const retry = await askModel(cfg, {
           goal, screenshot,
           history: [...history, `Your last reply was not one valid JSON action: ${text.slice(0, 200)}. Reply with ONLY the JSON object.`],
-        }, fetchImpl);
+        }, fetchImpl, signal);
         action = parseAgentAction(retry);
       }
     } catch (error) {
+      if (signal?.aborted) return cancelled();
       return { handled: true, ok: false, steps, brain, message: "I couldn't do that just now. Please try again in a little while." };
     }
+    if (signal?.aborted) return cancelled();
     if (!action) {
       return { handled: true, ok: false, steps, brain, message: "I could not work out a safe next step, so I stopped instead of guessing. Ask me again." };
     }
@@ -494,6 +503,7 @@ export async function runKelikAgent(
 
     if (RISKY_TOOLS.has(action.tool) || options.confirmAlways) {
       const allowed = host.confirmRisky ? await host.confirmRisky(action).catch(() => false) : false;
+      if (signal?.aborted) return cancelled();
       if (!allowed) {
         const message = `I did not ${action.tool.replace(/_/g, " ")} — that needs your one-time yes, and it was not given. Nothing risky was done.`;
         const step = { n, action, ok: false, message };
@@ -506,9 +516,14 @@ export async function runKelikAgent(
     if (action.tool === "look") {
       result = { ok: Boolean(screenshot), message: screenshot ? "Looked at the screen." : "Screenshot was not available on this PC." };
     } else if (action.tool === "wait") {
-      await new Promise((r) => setTimeout(r, Math.min(30, action.seconds ?? 2) * 1000));
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, Math.min(30, action.seconds ?? 2) * 1000);
+        signal?.addEventListener("abort", () => { clearTimeout(timer); r(); }, { once: true });
+      });
+      if (signal?.aborted) return cancelled();
       result = { ok: true, message: `Waited ${action.seconds ?? 2} seconds.` };
     } else {
+      if (signal?.aborted) return cancelled();
       try { result = await host.act(action); }
       catch { result = { ok: false, message: "That step did not work. Nothing was claimed as done." }; }
     }

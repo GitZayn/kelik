@@ -142,6 +142,7 @@ import { spawn, execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { answerVoicePermission, conversationalReply, createVoiceSession, handleVoiceUtterance, isEverydayCommand, pendingPermissionCard, voiceInterfaceHtml } from "./agent/voice-interface.js";
 import { mergeSettingsSave, normalizeSettings, redactSettings } from "./agent/settings.js";
+import { localApiGuard, localTokenCookie, newLocalToken } from "./agent/local-api-guard.js";
 import { settingsHtml } from "./agent/settings-page.js";
 import { answerFromWeb, isKnowledgeQuestion } from "./agent/web-answer.js";
 import { applyLearned, learnCorrection } from "./agent/learning.js";
@@ -2026,9 +2027,16 @@ async function commandVoiceApp(args: string[]): Promise<number> {
   };
   const hearingDir = join(homedir(), ".kelik", "hearing-engine");
   const engineState = { installing: false, percent: 0, error: "" };
+  const localToken = newLocalToken();
   const server = createServer((req, res) => {
+    const guard = localApiGuard(req, localToken);
+    if (!guard.ok) {
+      res.writeHead(guard.status, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: guard.error }));
+      return;
+    }
     if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": localTokenCookie(localToken) });
       res.end(voiceInterfaceHtml(COMPILER_VERSION));
       return;
     }
@@ -2068,7 +2076,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       return;
     }
     if (req.method === "GET" && req.url === "/settings") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": localTokenCookie(localToken) });
       res.end(settingsHtml(COMPILER_VERSION));
       return;
     }

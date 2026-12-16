@@ -203,24 +203,45 @@ export function redactSettings(s: KelikSettings): KelikSettings & { model: Kelik
 }
 
 /**
- * Merge a settings-page save with what is stored: a blank key
- * field keeps the saved key, "__REMOVE__" deletes it, a pasted
- * key replaces it.
+ * Merge a settings save with what is stored. Only fields the
+ * save actually carries change: a field ABSENT from the save
+ * keeps its stored value, so a partial save (one section, a
+ * page that has not loaded every field, a field the page has
+ * no control for like account.accountsUrl) can never wipe the
+ * rest back to defaults. A field present but blank is an
+ * intentional clear and does clear — except the two secret
+ * keys, where blank keeps the saved key and "__REMOVE__"
+ * deletes it. Connector state is server-owned (connect /
+ * disconnect have their own routes and tokens never round-trip
+ * through the page), so a save never resurrects a disconnected
+ * connector or drops a stored token.
  */
 export function mergeSettingsSave(current: KelikSettings, incoming: unknown): KelikSettings {
-  const next = normalizeSettings(incoming);
-  const raw = (incoming as Record<string, any> | null)?.model?.apiKey;
-  if (raw === "__REMOVE__") delete next.model.apiKey;
-  else if (!next.model.apiKey && current.model.apiKey) next.model.apiKey = current.model.apiKey;
-  const rawAzure = (incoming as Record<string, any> | null)?.voice?.azureKey;
-  // Connector tokens never round-trip through the page: keep stored ones.
-  next.connectors = normalizeConnectors((incoming as Record<string, any> | null)?.connectors ?? current.connectors);
-  for (const [id, stored] of Object.entries(current.connectors)) {
-    const n = (next.connectors as Record<string, any>)[id];
-    if (n && stored && !n.accessToken && stored.accessToken && n.connected) { n.accessToken = stored.accessToken; n.refreshToken = stored.refreshToken; n.expiresAt = stored.expiresAt; }
+  const stored = normalizeSettings(current);
+  if (!incoming || typeof incoming !== "object") return stored;
+  const inc = incoming as Record<string, any>;
+  const merged: Record<string, any> = { ...stored };
+  const sections = ["voice", "permissions", "model", "privacy", "account", "learning", "screenLearning", "longMemory"] as const;
+  for (const [key, value] of Object.entries(inc)) {
+    if (value === undefined || key === "connectors") continue;
+    if ((sections as readonly string[]).includes(key) && value && typeof value === "object" && !Array.isArray(value)) {
+      const section: Record<string, any> = { ...(stored as Record<string, any>)[key] };
+      for (const [field, fieldValue] of Object.entries(value as Record<string, any>)) {
+        if (fieldValue !== undefined) section[field] = fieldValue;
+      }
+      merged[key] = section;
+    } else {
+      merged[key] = value;
+    }
   }
+  const next = normalizeSettings(merged);
+  next.connectors = stored.connectors;
+  const raw = inc.model?.apiKey;
+  if (raw === "__REMOVE__") delete next.model.apiKey;
+  else if (!next.model.apiKey && stored.model.apiKey) next.model.apiKey = stored.model.apiKey;
+  const rawAzure = inc.voice?.azureKey;
   if (rawAzure === "__REMOVE__") delete next.voice.azureKey;
-  else if (!next.voice.azureKey && current.voice.azureKey) next.voice.azureKey = current.voice.azureKey;
+  else if (!next.voice.azureKey && stored.voice.azureKey) next.voice.azureKey = stored.voice.azureKey;
   return next;
 }
 export function importSettings(json: string): KelikSettings {

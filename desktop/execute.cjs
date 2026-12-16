@@ -120,9 +120,9 @@ function cleanQuery(text) {
     .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
     .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
     .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
-    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|facebook|chrome|google)\b/gi, " ")
     .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
-    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|facebook|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
     .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
     .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ")
@@ -154,7 +154,7 @@ function combinedPlayQuery(request) {
     && /\b(song|music|gaana|gana)\b/i.test(t);
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
-  return cleanQuery(t).replace(/^(youtube|you tube|spotify)\s+/i, "").trim()
+  return cleanQuery(t).replace(/^(youtube|you tube|spotify|facebook)\s+/i, "").trim()
     || "Pasoori Ali Sethi Shae Gill";
 }
 
@@ -184,22 +184,64 @@ function namedSiteFromRequest(request) {
   for (const [re, url] of NAMED_SITES) if (re.test(t)) return url;
   return null;
 }
-async function openSiteFirst(plan, openExternal) {
+/** Same registrable host (mail.google.com -> accounts.google.com
+ * login redirect still counts; facebook.com -> youtube.com not). */
+function sameSiteHost(a, b) {
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  const ha = host(a); const hb = host(b);
+  if (!ha || !hb) return false;
+  const reg = (h) => h.split(".").slice(-2).join(".");
+  return ha === hb || reg(ha) === reg(hb);
+}
+async function waitForSiteHost(deps, url) {
+  const page = (deps && deps.browserPage) || {};
+  if (typeof page.snapshot !== "function") return true;
+  for (let i = 0; i < 6; i++) {
+    const snap = await page.snapshot().catch(() => null);
+    if (snap && sameSiteHost(snap.url, url)) return true;
+    if (i < 5) await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 500));
+  }
+  return false;
+}
+async function openSiteFirst(plan, openExternal, deps = {}) {
   const url = namedSiteFromRequest(plan.request);
   if (!url) return null;
   const opened = await openUrl(openExternal, url);
-  return opened.ok ? url : null;
+  if (!opened.ok) return false;
+  // Open "succeeded" but tab still on the old site = failed
+  // open: caller must NOT act on the old page.
+  return (await waitForSiteHost(deps, url)) ? url : false;
 }
+const SITE_OPEN_FAILED = "That site didn't open, so I didn't click, type or scroll on the previous page.";
 /** General last gate: an open-only plan whose request carries
  * a second action runs THAT action step by step — never
  * open-only partial done, any site, any task. */
 function combinedActionPlan(plan) {
   const req = String(plan.request || "");
   const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+  // Signup is checked BEFORE sign-in: "open gmail and sign up"
+  // is registration in Chrome, never the sign-in flow.
+  if (googleNeed && googleNeed.reason === "sign-up") {
+    return { ...plan, kind: "register-account", destination: "chrome",
+      target: JSON.stringify({ siteName: googleNeed.service.name,
+        siteUrl: "https://www.google.com/" }) };
+  }
   if (googleNeed && ["sign-in","plan-target"].includes(googleNeed.reason)) {
     return { ...plan, kind: "fill-form", destination: "chrome",
       target: JSON.stringify({ googleSignIn: true, service: googleNeed.service.id,
-        email: googleNeed.email || "", submit: true }) };
+        email: googleNeed.email || "", submit: googleNeed.submit === true }) };
+  }
+  // Site login ("open facebook and log in", "log in to
+  // facebook"): the login flow, not open-only and not signup.
+  const siteMatch = NAMED_SITES.find(([re]) => re.test(req.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")));
+  if (siteMatch && googleRouting.isSignInRequest(req)
+      && !/\bclick\b/i.test(req)) {
+    const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(req);
+    const name = (req.match(/facebook|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp/i) || ["the site"])[0];
+    return { ...plan, kind: "fill-form",
+      target: JSON.stringify({ loginSite: name, siteUrl: siteMatch[1],
+        email: email ? email[0] : "",
+        submit: !/\b(dont|do not|mat)\b[^.,;]*\b(submit|press|click)\b|\b(just|only|sirf)\b[^.,;]*\b(fill|type|bhar)\b/i.test(req) }) };
   }
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
@@ -324,7 +366,7 @@ function pcScopeBlockedReply(plan, platform = process.platform) {
       const name = target
         .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
         .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
-      if (["chrome", "google chrome", "song", "music", "youtube"].includes(name)) return null;
+      if (["chrome", "google chrome", "song", "music", "youtube", "youtube tab", "you tube", "you tube tab"].includes(name)) return null;
       return nextUpdateReply(request);
     }
     default:
@@ -499,7 +541,9 @@ function launchGui(spawn, file, args) {
 /** Open a URL/file in the system browser; never throw. */
 async function openUrl(openExternal, url) {
   try {
-    await openExternal(url);
+    const r = await openExternal(url);
+    if (r === false || (r && r.ok === false))
+      return { ok: false, error: (r && r.error) || "the browser did not open that site" };
     return { ok: true, error: "" };
   } catch (error) {
     return { ok: false, error: String((error && error.message) || error || "the browser did not open") };
@@ -598,8 +642,11 @@ function kelikBrowserAdapter(deps, openExternal) {
       const root = stepBrowser.namedSiteUrl(url);
       if (!root) return { ok: false, error: "not a named website" };
       const r = await openUrl(openExternal, root);
-      if (r.ok && typeof page.ensureOpen === "function")
+      if (!r.ok) return r;
+      if (typeof page.ensureOpen === "function")
         await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+      if (!(await waitForSiteHost(deps, root)))
+        return { ok: false, error: `site didn't open (tab still on the previous page)` };
       return r;
     },
     snapshot: async (hint) => {
@@ -630,6 +677,9 @@ function kelikBrowserAdapter(deps, openExternal) {
     tryCaptchaCheckbox: async () =>
       typeof page.tryCaptchaCheckbox === "function"
         ? page.tryCaptchaCheckbox().catch(() => null) : null,
+    fillForm: async (details) =>
+      typeof page.fillForm === "function"
+        ? page.fillForm(details || {}).catch(() => null) : null,
     reload: async () => typeof page.reload === "function"
       ? page.reload().catch(() => null) : null,
     back: async () => typeof page.goBack === "function"
@@ -689,11 +739,19 @@ async function executePlanInner(plan, deps = {}) {
   // is not connected — pairing card instead (main routes
   // connected Chrome first).
   const googleGateNeed = googleRouting.detectGoogleSignInNeed(plan);
-  if (googleGateNeed && !deps.extensionConnected
-      && ["gmail-compose", "open-website", "fill-form"].includes(plan.kind)) {
+  // Google sign-in/sign-up/service NEVER runs in Kelik Browser:
+  // not when unpaired, and not when the user named Kelik
+  // Browser (the bridge returns those plans here — running
+  // them would contradict the Chrome-only rule).
+  if (googleGateNeed
+      && ["gmail-compose", "open-website", "open-browser", "open-app",
+        "fill-form", "register-account", "mouse"].includes(plan.kind)
+      && (!deps.extensionConnected || plan.destination === "kelik-browser")) {
     const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
     return { ok: false, askUser: true, pairingCard: true,
-      message: googleRouting.pairingCardMessage(googleGateNeed.service, { urdu: urduG }) };
+      googleService: googleGateNeed.service.id,
+      message: googleRouting.pairingCardMessage(googleGateNeed.service,
+        { urdu: urduG, paired: Boolean(deps.extensionPaired) }) };
   }
 
   try {
@@ -703,9 +761,12 @@ async function executePlanInner(plan, deps = {}) {
       // cursor clicks the search bar, types, clicks Search,
       // title-matches a result, clicks it, verifies playing.
       // Never a results/watch URL, never a hidden fetch.
-      const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pasoori Ali Sethi Shae Gill";
+      const song = cleanQuery(plan.request && /\b(youtube|spotify|facebook|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pasoori Ali Sethi Shae Gill";
+      // Named site wins: Spotify/Facebook play never becomes YouTube.
+      const site = stepBrowser.playSiteFromRequest(plan.request || "");
       const result = await stepBrowser.playSongStepByStep(
-        kelikBrowserAdapter(deps, openExternal), song);
+        kelikBrowserAdapter(deps, openExternal), song,
+        { site: site ? site.key : undefined, request: plan.request || "" });
       return stepResult(result, plan);
     }
     case "gmail-compose": {
@@ -724,7 +785,9 @@ async function executePlanInner(plan, deps = {}) {
       const result = await stepBrowser.registrationStepByStep(
         kelikBrowserAdapter(deps, openExternal),
         { siteName: info.siteName || info.site || "the site",
-          siteUrl: info.siteUrl || info.url || "", details });
+          siteUrl: info.siteUrl || info.url || "", details,
+          resume: plan.resumeState || undefined,
+          destination: "kelik-browser" });
       return stepResult(result, plan);
     }
     case "open-browser": {
@@ -752,8 +815,8 @@ async function executePlanInner(plan, deps = {}) {
       // in search" uses the search bar on the current page.
       const cleaned = cleanQuery(target) || cleanQuery(plan.request);
       if (!cleaned) return fail(/\b(karo|kya|batao|dhundo)\b/i.test(plan.request||"") ? "Kya search karun? Bas naam bata do." : "What should I search for? Just tell me the name.");
-      const typeInPage = /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(String(plan.request || ""))
-        || /^search\s+(box|bar)\s+(mein|main|me)\b/i.test(String(plan.request || ""));
+      const typeInPage = /\bsearch\s+(box|bar)\b/i.test(String(plan.request || ""))
+        || /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(String(plan.request || ""));
       const onYouTube = /\byoutube\b/i.test(String(plan.request || ""))
         && !typeInPage;
       if (typeInPage && typeof (deps.browserPage || {}).ensureOpen === "function")
@@ -874,9 +937,25 @@ async function executePlanInner(plan, deps = {}) {
         .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
         .replace(/\s+(band karo|band kar do|band kro)$/, "")
         .trim();
+      if (["youtube", "you tube", "youtube tab", "you tube tab", "song", "music"].includes(name)) {
+        // Close ONLY the YouTube tab — never taskkill Chrome
+        // (that closed every tab/window the user had open).
+        const closer = deps.closeBrowserTab
+          || (deps.browserPage && deps.browserPage.closeTab);
+        if (typeof closer === "function") {
+          const r = await closer.call(deps.browserPage || deps, "youtube.com").catch(() => null);
+          if (r && r.closed) return { ok: true,
+            message: "Closed the YouTube tab only — Chrome and your other tabs are untouched.",
+            verification: { verified: true, evidence: "only the youtube.com tab was closed; Chrome process untouched" } };
+          if (r && r.notOpen) return { ok: true,
+            message: "No YouTube tab is open here, so there was nothing to close. Chrome itself was not touched.",
+            verification: { verified: true, evidence: "no youtube.com tab found; nothing closed" } };
+        }
+        return fail("I won't close all of Chrome just to stop YouTube — that would close your other tabs too. Close the YouTube tab yourself, or pair the Kelik Chrome extension and I'll close just that tab.");
+      }
       const table = CLOSE_NAMES[platform] || {};
       const proc = table[name];
-      const label = name === "song" || name === "music" || name === "youtube" ? "Chrome" : target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim() || name;
+      const label = target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim() || name;
       const closedDone = (message) => { chromeGuardOf(deps).launchedAt = 0; return done(message); };
       if (platform === "win32") {
         const image = proc || (/^[a-z0-9][a-z0-9 ._-]*$/i.test(name) ? `${name.replace(/\s+/g, "")}.exe` : null);
@@ -1030,9 +1109,14 @@ async function executePlanInner(plan, deps = {}) {
       // Google sign-in never in Kelik Browser (embedded block):
       // main routes paired Chrome first; here is the last gate.
       const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
-      if (googleNeed && !deps.extensionConnected) {
+      if (googleNeed) {
+        // Reached here only if the Chrome route did not run it:
+        // Google auth still never runs in Kelik Browser.
         const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
-        return fail(googleRouting.pairingCardMessage(googleNeed.service, { urdu: urduG }));
+        return { ok: false, askUser: true, pairingCard: true,
+          googleService: googleNeed.service.id,
+          message: googleRouting.pairingCardMessage(googleNeed.service,
+            { urdu: urduG, paired: Boolean(deps.extensionPaired) }) };
       }
       // Fill name/email/phone Kelik legitimately has; password/
       // OTP/card always the user's step. Done only for fields
@@ -1047,7 +1131,7 @@ async function executePlanInner(plan, deps = {}) {
       // Executor gate: only non-sensitive details ever leave
       // here, whatever a plan/brain put in the target.
       const details = {};
-      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message"]) {
+      for (const k of ["name", "email", "phone", "username", "address", "city", "company", "message", "country", "language", "gender"]) {
         const v = dictated[k] ?? (deps.formDetails || {})[k];
         if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
       }
@@ -1057,9 +1141,26 @@ async function executePlanInner(plan, deps = {}) {
         return fail(urdu
           ? "Browser yahan available nahi hai, is liye form nahi bhar saka. Kuch type nahi kiya."
           : "Kelik Browser is not available here, so I cannot fill that form. Nothing was typed.");
+      // Named-site login / captcha-passkey-2FA resume: the
+      // step flow reads the actual screen (chooser, passkey,
+      // 2FA, captcha, signup-vs-login) and resumes the same
+      // page instead of reopening home or retyping.
+      const resume = plan.resumeState || null;
+      if (dictated.loginSite || (resume && resume.flow === "login")) {
+        const result = await stepBrowser.loginStepByStep(
+          kelikBrowserAdapter(deps, openExternal), {
+            siteName: dictated.loginSite || (resume && resume.siteName) || "the site",
+            siteUrl: dictated.siteUrl || (resume && resume.siteUrl) || "",
+            email: details.email || (resume && resume.email) || "",
+            details, submit: dictated.submit === true
+              || Boolean(resume && resume.submit),
+            resume: resume || undefined, destination: "kelik-browser",
+          });
+        return stepResult(result, plan);
+      }
       // Combined "open facebook and add this email in login
       // box": open the named site direct first, then fill.
-      await openSiteFirst(plan, openExternal);
+      if (!resume) if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
       let asked = false;
       if (typeof deps.browserPage.ensureOpen === "function") {
         const state = await deps.browserPage.ensureOpen().catch((e) => {
@@ -1076,8 +1177,7 @@ async function executePlanInner(plan, deps = {}) {
       // email, click Next to reach the password page, then the
       // secure card asks for the password. Never direct URLs
       // past the site home.
-      const signInIntent = /\b(sign ?in|log ?in)\b/i.test(String(plan.request || ""))
-        && !/\b(dont|do not|mat)\b[^.]*\b(sign ?in|log ?in)\b/i.test(String(plan.request || ""));
+      const signInIntent = googleRouting.isSignInRequest(String(plan.request || ""));
       const waitStep = (ms) => new Promise((res) => setTimeout(res, ms));
       let r = await deps.browserPage.fillForm(details).catch(() => null);
       if (signInIntent && (!r || !r.fieldsFound)
@@ -1096,9 +1196,12 @@ async function executePlanInner(plan, deps = {}) {
           await waitStep(3000);
           const r2 = await deps.browserPage.fillForm({}).catch(() => null);
           if (r2 && r2.sensitive && r2.sensitive.length)
-            r = { ...r, sensitive: r2.sensitive };
-          else if (r2 && r2.fieldsFound && !(r2.filled && r2.filled.length))
-            r = { ...r, sensitive: ["password"] };
+            r = { ...r, sensitive: r2.sensitive, authForm: r2.authForm,
+              origin: r2.origin, secureCard: r2.secureCard };
+          else if (r2 && r2.fieldsFound && !(r2.filled && r2.filled.length)
+              && r2.authForm !== "signup")
+            r = { ...r, sensitive: ["password"], authForm: r2.authForm,
+              origin: r2.origin, secureCard: true };
         }
       }
       // After Next with no password page: read the screen.
@@ -1110,6 +1213,21 @@ async function executePlanInner(plan, deps = {}) {
           && typeof deps.browserPage.snapshot === "function") {
         const snap = await deps.browserPage.snapshot().catch(() => null);
         const screen = `${(snap && snap.title) || ""} ${(snap && snap.text) || ""} ${(snap && snap.url) || ""}`;
+        const cls = snap ? stepBrowser.classifyAuthScreen(snap) : { kind: "unknown" };
+        if (["passkey", "two-factor", "chooser", "signup"].includes(cls.kind)) {
+          const resumeState = { flow: "login", type: cls.kind, stage: cls.kind,
+            origin: cls.origin, email: details.email || "",
+            submit: signInIntent, destination: "kelik-browser" };
+          const messages = {
+            passkey: "Email bhar kar Next daba diya, phir passkey screen aa gayi — ye step tumhara hai (fingerprint/Windows Hello), is liye password nahi manga. Passkey khud complete karo ya Try another way dabao, phir continue kehna, main wahin se resume karunga.",
+            "two-factor": "Email bhar kar Next daba diya, phir two-factor verification aa gayi — code tum khud likhoge ya phone par Yes dabao ge, main code kabhi nahi likhta. Ho jaye to continue kehna, main wahin se resume karunga.",
+            chooser: `Account chooser aa gaya hai${cls.accounts.length ? ` (${cls.accounts.join(", ")})` : ""} — kaunsa account use karun? Email bata do, main sirf wahi click karunga, guess nahi karunga.`,
+            signup: "Ye sign-up form hai, login form nahi — is liye main ne password secure card se nahi manga. Account banana hai to sign up kehna, login hai to login form khol kar continue kehna.",
+          };
+          return { ok: false, askUser: true, resumeState,
+            message: messages[cls.kind],
+            verification: { verified: false, evidence: `${cls.kind} screen detected after Next; resume state saved` } };
+        }
         if ((snap && snap.blockers && snap.blockers.captcha)
             || /verify you are human|not a robot|complete the captcha/i.test(screen)) {
           const cap = typeof deps.browserPage.tryCaptchaCheckbox === "function"
@@ -1118,11 +1236,18 @@ async function executePlanInner(plan, deps = {}) {
             await waitStep(2000);
             const r3 = await deps.browserPage.fillForm({}).catch(() => null);
             if (r3 && r3.sensitive && r3.sensitive.length)
-              r = { ...r, sensitive: r3.sensitive };
+              r = { ...r, sensitive: r3.sensitive, authForm: r3.authForm,
+                origin: r3.origin, secureCard: r3.secureCard };
           } else {
-            return fail(urdu
-              ? "Email bhar kar Next daba diya, phir captcha aa gaya. Checkbox tick karne ki koshish ki, lekin puzzle hal nahi hua — captcha tum khud solve karo, phir kehna, main wahin se continue karunga."
-              : "I filled your email and clicked Next, then a captcha appeared. I tried ticking the checkbox, but it needs a puzzle solved — please solve it yourself, then ask again and I'll continue from there.");
+            return { ok: false, askUser: true,
+              resumeState: { flow: "login", type: "captcha", stage: "captcha",
+                origin: stepBrowser.originOf(snap && snap.url),
+                email: details.email || "", submit: signInIntent,
+                destination: "kelik-browser", captchaTried: true },
+              message: urdu
+                ? "Email bhar kar Next daba diya, phir captcha aa gaya. Checkbox tick karne ki koshish ki, lekin puzzle hal nahi hua — captcha tum khud solve karo, phir continue kehna, main wahin page se resume karunga, email dobara nahi likhunga."
+                : "I filled your email and clicked Next, then a captcha appeared. I tried ticking the checkbox, but it needs a puzzle solved — please solve it yourself, then say continue and I'll resume from this same page without retyping your email.",
+              verification: { verified: false, evidence: "captcha puzzle is the user's step; resume state saved" } };
           }
         } else if (/couldn.t sign you in|browser or app may not be secure|signin\/rejected/i.test(screen)) {
           return fail(urdu
@@ -1150,27 +1275,60 @@ async function executePlanInner(plan, deps = {}) {
         return fail(urdu
           ? `Form mil gaya, lekin mujhe tumhara ${missing[0]} nahi pata. Wo bata do, main bhar dunga. Password tum khud likhoge.`
           : `I found the form, but I don't have your ${missing[0]}. Tell me that one detail and I'll fill it in. The password stays yours to type.`);
+      const secureEligible = r.secureCard === true
+        || (r.authForm !== "signup" && sensitive.includes("password"));
+      const secureFields = secureEligible ? {
+        secureCard: true, sensitive,
+        secureOrigin: r.origin || "", secureDestination: "kelik-browser",
+        secureSubmit: signInIntent, authForm: r.authForm || "unknown",
+      } : {};
+      if (!filled.length && sensitive.length && r.authForm === "signup")
+        return { ok: true, askUser: true, authForm: "signup",
+          message: urdu
+            ? "Ye sign-up form hai — naya password tum khud site par likhoge (confirm wala bhi), secure card se nahi ayega. Field highlight kar diya hai."
+            : "This is a sign-up form — type your new password yourself on the site (and confirm it if asked); a new password never goes through the secure card. I highlighted the field.",
+          verification: { verified: true, evidence: "signup form distinguished; secure card not offered" } };
       if (!filled.length)
-        return fail(sensitive.length
-          ? (urdu
-            ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
-            : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you. Type your password in the secure card below and press OK — I will fill it in and never store it.`)
-          : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
-            : "I found the form but there was nothing I could fill. Nothing was typed."));
+        return sensitive.length && secureEligible
+          ? { ok: false, askUser: true, ...secureFields,
+              message: urdu
+                ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai. Neeche secure card mein password likh kar OK dabao, main field mein bhar dunga — store kabhi nahi karunga.`
+                : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you. Type your password in the secure card below and press OK — I will fill it in and never store it.` }
+          : fail(sensitive.length
+            ? (urdu
+              ? `Sirf ${sensitive[0]} reh gaya hai, aur wo tum khud likhoge — field highlight kar diya hai.`
+              : `Only the ${sensitive[0]} is left, and that is yours to type — I highlighted it for you.`)
+            : (urdu ? "Form mil gaya lekin bharne ke liye kuch nahi tha. Kuch type nahi kiya."
+              : "I found the form but there was nothing I could fill. Nothing was typed."));
       let message = urdu
         ? `Form bhar diya hai — ${filled.join(", ")} likh kar check bhi kar liya hai.`
         : `Filled your ${filled.join(", ")} — checked in the form.`;
       if (missing.length) message += urdu
         ? ` Tumhara ${missing[0]} abhi chahiye — bata do, wo bhi bhar dunga.`
         : ` I still need your ${missing[0]} — tell me and I'll add it.`;
-      if (sensitive.length) message += urdu
+      if (sensitive.length && r.authForm === "signup") message += urdu
+        ? " Ab naya password tum khud site par likhoge (confirm wala bhi) — secure card se nahi ayega."
+        : " Now type your new password yourself on the site (and confirm it if asked) — it never goes through the secure card.";
+      else if (sensitive.length && secureEligible) message += urdu
         ? ` Ab ${sensitive[0]} neeche secure card mein likh kar OK dabao — main highlight wale field mein bhar dunga, store kabhi nahi karunga.`
         : ` Now type your ${sensitive[0]} in the secure card below and press OK — I will fill the highlighted field and never store it.`;
-      return { ok: true, message: message + chromeFallbackNote(plan), verification: { verified: true,
+      else if (sensitive.length) message += urdu
+        ? ` Ab ${sensitive[0]} tum khud likhoge — field highlight kar diya hai.`
+        : ` Now the ${sensitive[0]} is yours to type — I highlighted it.`;
+      return { ok: true, ...secureFields, authForm: r.authForm || "unknown",
+        message: message + chromeFallbackNote(plan), verification: { verified: true,
         evidence: `field values verified in DOM: ${filled.join(", ")}${r.cursorVisible ? "; cursor glided field to field" : ""}` } };
     }
-    case "use-login":
-      return fail("Kelik never types your passwords or logs in as you. Open the site and sign in yourself — Kelik can open it for you if you ask.");
+    case "use-login": {
+      // A named-site login reroutes to the real login flow
+      // (email typed step by step, password via secure card);
+      // a bare credential request with no site asks which site.
+      const combined = combinedActionPlan({ ...plan, kind: "open-website" });
+      if (combined && combined.kind === "fill-form")
+        return executePlanInner(combined, deps);
+      return { ok: false, askUser: true,
+        message: "Which website should I sign in to? Tell me the site (like Facebook or Gmail) and I'll open it step by step — email I type, password comes from the secure card, never stored." };
+    }
     case "make-payment":
       return fail("Kelik never makes payments or checks out for you. Your money stays under your control.");
     case "see-screen":
@@ -1213,7 +1371,7 @@ async function executePlanInner(plan, deps = {}) {
       // cursor glide to Subscribe, click, verify subscribed.
       if (/\bsubscribe\b/.test(want) && !/\bunsubscribe\b/.test(want) && deps.browserPage
         && typeof deps.browserPage.snapshot === "function") {
-        await openSiteFirst(plan, openExternal);
+        if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
         if (typeof deps.browserPage.ensureOpen === "function") {
           const state = await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -1246,7 +1404,7 @@ async function executePlanInner(plan, deps = {}) {
       const generic = /\bclick\s+(?:on\s+)?(?:any|first|a|the)\s+(video|thumbnail|link|button)\b/.exec(want)
         || /^\s*(any|first)\s+(video|thumbnail|link|button)\s*$/.exec(String(target || "").toLowerCase());
       if (generic && deps.browserPage) {
-        await openSiteFirst(plan, openExternal);
+        if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
         if (typeof deps.browserPage.ensureOpen === "function") {
           const state = await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -1308,7 +1466,7 @@ async function executePlanInner(plan, deps = {}) {
       if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
         const label = namedLabel;
         if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
-          await openSiteFirst(plan, openExternal);
+          if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
           // Never dead-end: open the side browser if closed; reopen
           // the last site if known; otherwise ask which website.
           let state = null;
@@ -1359,7 +1517,7 @@ async function executePlanInner(plan, deps = {}) {
       // Scroll inside Kelik Browser (current page, no reopen).
       const scrollDir = /\bscroll\s+(down|up)\b/.exec(want);
       if (scrollDir && deps.browserPage && typeof deps.browserPage.scroll === "function") {
-        await openSiteFirst(plan, openExternal);
+        if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
         if (typeof deps.browserPage.ensureOpen === "function")
           await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
@@ -1551,7 +1709,8 @@ function expectationFor(plan) {
     case "write-file": case "create-website": case "read-file":
       return { kind: "create", target, artifact: plan.kind === "create-website" ? "index.html" : path.basename(target || "kelik-note.txt") };
     case "open-browser": case "open-website": case "open-app": case "play-song": case "publish": case "gmail-compose": case "register-account":
-      return { kind: "open", target: plan.kind === "play-song" ? "youtube" : target };
+      return { kind: "open", target: plan.kind === "play-song"
+        ? ((stepBrowser.playSiteFromRequest(plan.request || "") || {}).key || "youtube") : target };
     default: return { kind: "generic", target: target || plan.kind };
   }
 }
@@ -1640,4 +1799,4 @@ async function executePlan(plan, deps = {}) {
 }
 
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst };

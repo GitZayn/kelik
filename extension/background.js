@@ -375,6 +375,36 @@ async function runInTab(command) {
   if (command.type === "mirror-stop") return stopMirror();
   if (command.type === "mirror-select") return startMirror(command.tabId);
   if (command.type === "mirror-input") return mirrorInput(command.input || {});
+  if (command.type === "close-tab") {
+    // Close ONLY the named site's tab (e.g. YouTube) — never
+    // the whole Chrome window/process. Prefer Kelik's own
+    // task/group tab, then the active tab, then any match.
+    const host = String(command.host || "").replace(/^www\./, "");
+    if (!host) return { ok: false, error: "No site named for close-tab." };
+    const matches = (t) => {
+      try { const h = new URL(t.url || "").hostname.replace(/^www\./, "");
+        return h === host || h.endsWith(`.${host}`); } catch { return false; }
+    };
+    const all = await chrome.tabs.query({}).catch(() => []);
+    const candidates = all.filter(matches);
+    if (!candidates.length)
+      return { ok: true, closed: false, notOpen: true,
+        message: `No ${host} tab is open in Chrome, so there was nothing to close. Chrome itself was not touched.` };
+    const boundId = typeof command.taskId === "number" ? taskTabs.get(command.taskId) : null;
+    const kelikTabs = await kelikGroupTabs().catch(() => new Map());
+    const pick = candidates.find((t) => t.id === boundId)
+      || candidates.find((t) => t.id === kelikTabId)
+      || candidates.find((t) => kelikTabs.has(t.id))
+      || candidates.find((t) => t.active)
+      || candidates[0];
+    const title = pick.title || pick.url || host;
+    await chrome.tabs.remove(pick.id);
+    if (pick.id === kelikTabId) kelikTabId = null;
+    for (const [tid, bound] of taskTabs) if (bound === pick.id) taskTabs.delete(tid);
+    postMirrorTabs().catch(() => {});
+    return { ok: true, closed: true, title,
+      message: `Closed the ${host} tab (“${title}”) only — Chrome and your other tabs are untouched.` };
+  }
   const wt = await workTab(command, null).catch(() => null);
   if (wt && wt.id != null && command.type !== "working-stop") {
     if (workingTimer) clearTimeout(workingTimer);
@@ -474,6 +504,23 @@ async function runInTab(command) {
         main.page = mergeFrameSnapshots(main.page, frames);
       }
       return main;
+    }
+    if (command.type === "fill-form") {
+      // Top frame first (it also covers shadow + same-origin
+      // iframes); a form in a CROSS-origin iframe is answered
+      // by that frame's own content script, per-frame.
+      const top = await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command });
+      if (top && top.fieldsFound) return top;
+      const frameIds = [...(frameSnapshots.get(tab.id) || new Map()).keys()];
+      for (const frameId of frameIds) {
+        try {
+          const r = await chrome.tabs.sendMessage(tab.id,
+            { kelikCommand: true, command: { ...command, __frameTargeted: true } },
+            { frameId });
+          if (r && r.fieldsFound) return r;
+        } catch { /* frame gone */ }
+      }
+      return top;
     }
     if ((command.type === "click"||command.type==="type") && command.frameId) {
       return await chrome.tabs.sendMessage(tab.id,

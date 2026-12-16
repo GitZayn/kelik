@@ -318,9 +318,9 @@ export function qualifyLead(
 
 export interface LeadsDeps {
   /** Search businesses for the request (browser layer). */
-  search: (req: LeadsRequest) => Promise<LeadCandidate[]>;
+  search: (req: LeadsRequest, signal?: AbortSignal) => Promise<LeadCandidate[]>;
   /** Open each candidate live and fill website/flaw/evidence facts. */
-  liveCheck: (c: LeadCandidate) => Promise<LeadCandidate>;
+  liveCheck: (c: LeadCandidate, signal?: AbortSignal) => Promise<LeadCandidate>;
 }
 
 export interface LeadsReport {
@@ -330,6 +330,8 @@ export interface LeadsReport {
   excluded: Partial<Record<ExclusionReason, number>>;
   leads: QualifiedLead[];
   shortfall: number;
+  /** True when the user stopped the run: nothing was recorded. */
+  cancelled?: boolean;
 }
 
 /**
@@ -343,8 +345,23 @@ export async function runLeadsResearch(
   deps: LeadsDeps,
   now: number = Date.now(),
   draftOpts: DraftOptions = {},
+  signal?: AbortSignal,
 ): Promise<{ report: LeadsReport; memory: LeadsMemory }> {
-  const candidates = await deps.search(req);
+  const cancelledReport = (researched: number, excluded: LeadsReport["excluded"]): { report: LeadsReport; memory: LeadsMemory } => ({
+    // A stopped run records nothing: leads found so far are NOT
+    // marked "given", so they can be offered again next time.
+    report: { request: req, plan: leadsPlan(req), researched, excluded, leads: [], shortfall: req.count, cancelled: true },
+    memory,
+  });
+  if (signal?.aborted) return cancelledReport(0, {});
+  let candidates: LeadCandidate[];
+  try {
+    candidates = await deps.search(req, signal);
+  } catch (e) {
+    if (signal?.aborted) return cancelledReport(0, {});
+    throw e;
+  }
+  if (signal?.aborted) return cancelledReport(candidates.length, {});
   const excluded: LeadsReport["excluded"] = {};
   const leads: QualifiedLead[] = [];
   let nextMemory = memory;
@@ -358,7 +375,15 @@ export async function runLeadsResearch(
       continue;
     }
     keys.forEach((k) => seenThisRun.add(k));
-    const checked = await deps.liveCheck(raw);
+    if (signal?.aborted) return cancelledReport(candidates.length, excluded);
+    let checked: LeadCandidate;
+    try {
+      checked = await deps.liveCheck(raw, signal);
+    } catch (e) {
+      if (signal?.aborted) return cancelledReport(candidates.length, excluded);
+      throw e;
+    }
+    if (signal?.aborted) return cancelledReport(candidates.length, excluded);
     const result = qualifyLead(checked, req, nextMemory, now, draftOpts);
     if ("excluded" in result) {
       excluded[result.excluded] = (excluded[result.excluded] ?? 0) + 1;
@@ -430,6 +455,8 @@ export function saveLeadsMemory(path: string, memory: LeadsMemory): void {
 /* ---------------- report ---------------- */
 
 export function formatLeadsReport(report: LeadsReport): string {
+  if (report.cancelled)
+    return "Leads research rok di — nothing was sent and no lead was marked given, so the same businesses can be checked again next time.";
   const lines: string[] = [];
   const ex = Object.entries(report.excluded).map(([k, v]) => `${k}: ${v}`).join(", ") || "none";
   lines.push(`Researched ${report.researched}, excluded (${ex}), qualified ${report.leads.length}.`);

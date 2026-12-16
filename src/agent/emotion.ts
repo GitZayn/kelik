@@ -24,20 +24,43 @@ const SIGNALS: Array<[Mood, RegExp]> = [
 ];
 const INTENSE = /\b(bohat|boht|bahut|very|really|so|extremely|bilkul|had se|inteha)\b|!{2,}|😭|😢|😡|🤬|🥳|🎉|😴/i;
 
+/** "I'm fine now" / "ab theek hun" / "udaas nahi hun" — the
+ * mood has lifted; it must not stick to later messages. */
+const RECOVERED = /\b(ab theek|theek hun|theek ho gaya|theek ho gayi|behtar hun|behtar lag|mood theek|i'?m fine|i am fine|feeling better|feel better|better now|fine now|ok now|okay now|all good now)\b|اب ٹھیک|بہتر ہوں/i;
+const NEGATED = /\b(not|no longer|never)\s+(sad|tired|angry|stressed|worried|bored|upset)\b|\b(udaas|gussa|naraz|pareshan|thaka|thaki|bore)\s+(nahi|nhi|nahin)\b|\b(no|nahi|nhi)\s+(tension|stress)\b/i;
+export function moodRecovered(text: string): boolean {
+  const t = String(text ?? "");
+  return RECOVERED.test(t) || NEGATED.test(t);
+}
+
 export function readMood(text: string): MoodRead {
   const t = String(text ?? "");
+  if (moodRecovered(t)) return { mood: "neutral", intensity: 0 };
   for (const [mood, re] of SIGNALS) if (re.test(t)) return { mood, intensity: INTENSE.test(t) ? 0.9 : 0.6 };
   return { mood: "neutral", intensity: 0 };
 }
 
-/** Mood memory: latest strong mood carries, fading over turns. */
+/**
+ * Mood memory: the latest mood carries into the next couple of
+ * follow-ups, fading fast — never sticky. A recovery ("ab theek
+ * hun") clears it at once, and after two neutral user turns (or
+ * once intensity decays under 0.25) Kelik is neutral again
+ * instead of treating the user as sad/angry for the whole chat.
+ */
 export function moodMemory(turns: ChatTurn[] | undefined, current: string): MoodMemory {
   const now = readMood(current);
   if (now.mood !== "neutral") return { ...now, turnsAgo: 0 };
+  if (moodRecovered(current)) return { mood: "neutral", intensity: 0, turnsAgo: 0 };
   const users = (turns ?? []).filter((x) => x.role === "user");
-  for (let i = users.length - 1, ago = 1; i >= 0 && ago <= 6; i--, ago++) {
-    const m = readMood(users[i]?.text ?? "");
-    if (m.mood !== "neutral") return { mood: m.mood, intensity: Math.max(0.2, m.intensity - ago * 0.12), turnsAgo: ago };
+  for (let i = users.length - 1, ago = 1; i >= 0 && ago <= 2; i--, ago++) {
+    const text = users[i]?.text ?? "";
+    if (moodRecovered(text)) break;
+    const m = readMood(text);
+    if (m.mood !== "neutral") {
+      const intensity = m.intensity - ago * 0.2;
+      if (intensity < 0.25) break;
+      return { mood: m.mood, intensity, turnsAgo: ago };
+    }
   }
   return { mood: "neutral", intensity: 0, turnsAgo: 0 };
 }

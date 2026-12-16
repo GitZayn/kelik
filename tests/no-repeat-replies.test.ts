@@ -49,7 +49,7 @@ describe("no repeated replies — desktop", () => {
   });
 
   it("same turn cannot be sent twice while in flight", () => {
-    expect(page).toContain("if(busy&&skey&&skey===inFlightKey)return Promise.resolve();");
+    expect(page).toContain("if(skey&&inFlightKeys[dupKey])");
     expect(page).toContain('if(busy){statusEl.textContent="Still working on the last thing');
   });
 

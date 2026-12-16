@@ -92,10 +92,14 @@ describe("conversation context", () => {
     expect(turn.readyToRun).toBe(true);
     expect(turn.reply).not.toMatch(/next update|won't work/i);
   });
-  it("open gmail routes google sign-in in Chrome, not marketing fail", () => {
+  it("open gmail opens Gmail in Chrome, not marketing fail and not a forced sign-in", () => {
     const plan = parseVoiceIntent("open gmail");
-    expect(plan.kind).toBe("fill-form");
+    expect(plan.kind).toBe("open-website");
     expect(plan.destination).toBe("chrome");
-    expect(plan.target).toContain("googleSignIn");
+    expect(String(plan.target)).toContain("mail.google.com");
+    const signIn = parseVoiceIntent("sign in to gmail");
+    expect(signIn.kind).toBe("fill-form");
+    expect(signIn.destination).toBe("chrome");
+    expect(signIn.target).toContain("googleSignIn");
   });
 });

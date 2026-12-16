@@ -22,10 +22,20 @@
 const { createServer } = require("node:http");
 const { cleanUserError, cleanUserMessage } = require("./error-log.cjs");
 const { createTaskManager } = require("./task-manager.cjs");
+const { secureCards: defaultSecureCards } = require("./secure-password.cjs");
 
 function withTimeout(promise, ms, label) {
-  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.")), ms))]);
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.");
+      e.timedOut = true; // caller must NOT retry/fall through:
+      reject(e);          // the work may still act in background
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
+const isTimeout = (e) => Boolean(e && (e.timedOut || /timed out/.test(String(e.message || ""))));
 function readBody(req, done, limit = 262144) {
   let body = "";
   req.on("data", (chunk) => {
@@ -58,30 +68,87 @@ function redactSettings(settings) {
   return copy;
 }
 
-/** Blank key field keeps the saved key; "__REMOVE__" deletes it. */
+/**
+ * Merge a settings save with what is stored (mirror of
+ * mergeSettingsSave in src/agent/settings.ts): only fields the
+ * save carries change — an absent field keeps its stored value,
+ * so a partial/page save can never wipe account.accountsUrl,
+ * history, learning, long memory or any other field back to
+ * defaults. Blank secret-key fields keep the saved key,
+ * "__REMOVE__" deletes it. Connector state is server-owned:
+ * a save never resurrects a disconnected connector or drops
+ * a stored token.
+ */
 function mergeApiKey(current, incoming) {
-  const next = incoming && typeof incoming === "object" ? incoming : {};
-  next.model = next.model && typeof next.model === "object" ? next.model : {};
-  if (next.model.apiKey === "__REMOVE__") delete next.model.apiKey;
-  else if (!next.model.apiKey && current && current.model && current.model.apiKey) {
-    next.model.apiKey = current.model.apiKey;
-  }
-  // Connector tokens never round-trip through the page.
-  if (current && current.connectors) {
-    next.connectors = next.connectors && typeof next.connectors === "object" ? next.connectors : JSON.parse(JSON.stringify(current.connectors));
-    for (const [id, stored] of Object.entries(current.connectors)) {
-      const n = next.connectors[id];
-      if (n && stored && !n.accessToken && stored.accessToken && n.connected) { n.accessToken = stored.accessToken; n.refreshToken = stored.refreshToken; n.expiresAt = stored.expiresAt; }
+  const stored = current && typeof current === "object" ? JSON.parse(JSON.stringify(current)) : {};
+  if (!incoming || typeof incoming !== "object") return stored;
+  const sections = ["voice", "permissions", "model", "privacy", "account", "learning", "screenLearning", "longMemory"];
+  const next = { ...stored };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === undefined || key === "connectors") continue;
+    if (sections.includes(key) && value && typeof value === "object" && !Array.isArray(value)) {
+      const section = { ...(stored[key] && typeof stored[key] === "object" ? stored[key] : {}) };
+      for (const [field, fieldValue] of Object.entries(value)) {
+        if (fieldValue !== undefined) section[field] = fieldValue;
+      }
+      next[key] = section;
+    } else {
+      next[key] = value;
     }
   }
+  next.connectors = stored.connectors || {};
+  next.model = next.model && typeof next.model === "object" ? next.model : {};
+  if (incoming.model && incoming.model.apiKey === "__REMOVE__") delete next.model.apiKey;
+  else if (!next.model.apiKey && stored.model && stored.model.apiKey) next.model.apiKey = stored.model.apiKey;
   next.voice = next.voice && typeof next.voice === "object" ? next.voice : {};
-  if (next.voice.azureKey === "__REMOVE__") delete next.voice.azureKey;
-  else if (!next.voice.azureKey && current && current.voice && current.voice.azureKey) {
-    next.voice.azureKey = current.voice.azureKey;
-  }
+  if (incoming.voice && incoming.voice.azureKey === "__REMOVE__") delete next.voice.azureKey;
+  else if (!next.voice.azureKey && stored.voice && stored.voice.azureKey) next.voice.azureKey = stored.voice.azureKey;
   return next;
 }
 
+/**
+ * Local API guard. The server binds 127.0.0.1, but any website
+ * the user visits can still POST at it (simple-request CSRF)
+ * and a rebinding domain can read it as same-origin. So:
+ * - Host must be a loopback name (kills DNS rebinding).
+ * - Origin/Referer, when a browser sends them, must be this
+ *   same loopback origin; Sec-Fetch-Site cross-site is refused.
+ * - Mutating /api/* calls from a browser must carry the
+ *   per-server local token cookie, set (HttpOnly, SameSite=
+ *   Strict) when Kelik serves one of its own pages. A foreign
+ *   site cannot read that cookie and Strict keeps it off
+ *   cross-site POSTs. Non-browser local clients (no Origin /
+ *   Referer / Sec-Fetch headers at all) are already local
+ *   processes on the user's PC — the trust boundary here.
+ */
+function isLoopbackHost(host) {
+  const h = String(host || "").trim().toLowerCase();
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(h);
+}
+function isLoopbackOrigin(value) {
+  try {
+    const u = new URL(String(value));
+    return u.protocol === "http:" && isLoopbackHost(u.host);
+  } catch { return false; }
+}
+function localApiGuard(req, token) {
+  if (!isLoopbackHost(req.headers.host)) return { ok: false, status: 403, error: "Kelik only answers on this computer." };
+  const origin = req.headers.origin;
+  const referer = req.headers.referer || req.headers.referrer;
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (origin && !isLoopbackOrigin(origin)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  if (!origin && referer && !isLoopbackOrigin(referer)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  if (fetchSite === "cross-site") return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  const mutating = !["GET", "HEAD", "OPTIONS"].includes(req.method || "GET");
+  const fromBrowser = Boolean(origin || referer || fetchSite);
+  if (mutating && fromBrowser && String(req.url || "").startsWith("/api/")) {
+    const cookie = String(req.headers.cookie || "").match(/kelik_local_token=([^;]+)/);
+    const header = req.headers["x-kelik-token"];
+    const presented = header ? String(header) : (cookie ? decodeURIComponent(cookie[1]) : "");
+    if (!token || presented !== token) return { ok: false, status: 403, error: "Blocked: reload Kelik on this computer and try again." };
+  }
+  return { ok: true };
+}
 /**
  * Knowledge + memory context for the brain goal, assembled ONLY by
  * the voice module's context builder: official knowledge (top
@@ -143,7 +210,37 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   if (!voice || typeof voice.voiceInterfaceHtml !== "function") {
     throw new Error("Kelik desktop: voice interface module is missing. Run npm run build in the Kelik folder first.");
   }
-  let session = voice.createVoiceSession();
+  // Per-chat sessions: pending permission, clarification and
+  // task context belong to ONE chat. A single global session
+  // leaked them across chats (answer in chat B approved the
+  // action asked in chat A) and parallel chats overwrote
+  // each other's state.
+  const sessions = new Map(); // chatId -> voice session (LRU, capped)
+  let lastChatId = null;
+  function sessionFor(chatId) {
+    const key = chatId || "default";
+    if (sessions.has(key)) {
+      const existing = sessions.get(key);
+      sessions.delete(key); sessions.set(key, existing);
+      return existing;
+    }
+    if (sessions.size >= 50) sessions.delete(sessions.keys().next().value);
+    const fresh = voice.createVoiceSession();
+    sessions.set(key, fresh);
+    return fresh;
+  }
+  function saveSession(chatId, next) { sessions.set(chatId || "default", next); }
+  // Resolve the chat a turn belongs to. No chatId = a NEW
+  // chat (never silently the most recent one — that merged
+  // new chats into old history). A stale/deleted chatId also
+  // starts fresh instead of resurrecting its context.
+  // Permission answers without a chatId continue the last chat.
+  function resolveChatId(given, isAnswer) {
+    if (!options.chats) return given || (isAnswer ? lastChatId : null);
+    if (given && options.chats.get(given)) return given;
+    if (!given && isAnswer && lastChatId && options.chats.get(lastChatId)) return lastChatId;
+    try { return options.chats.create().id; } catch { return given || null; }
+  }
   // Parallel tasks, separate tabs (Zain loop fix): each command
   // is its own task in its own fresh Kelik tab; cancelling one
   // never touches the other. No shared-tab interleaving.
@@ -155,14 +252,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   const logError = (code, e, route, token) => {
     try { if (typeof options.onError === "function") options.onError(code, e, route, token || null); } catch {}
   };
+  const localToken = require("node:crypto").randomBytes(24).toString("hex");
+  const tokenCookie = `kelik_local_token=${localToken}; Path=/; HttpOnly; SameSite=Strict`;
   const server = createServer((req, res) => {
+    const guard = localApiGuard(req, localToken);
+    if (!guard.ok) { json(res, guard.status, { error: guard.error }); return; }
     // Local login: profile lives only on this PC (options.login).
     // Gate only when the user created a profile and turned lock on.
     const login = options.login;
     const cookieToken = () => { const m = String(req.headers.cookie || "").match(/kelik_local_session=([^;]+)/); return m ? decodeURIComponent(m[1]) : null; };
-    const setSession = (token) => ({ "set-cookie": `kelik_local_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${12*60*60}` });
+    const setSession = (token) => ({ "set-cookie": `kelik_local_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${12*60*60}` });
     if (login && req.method === "GET" && req.url === "/login") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(login.html(version || "")); return;
     }
     if (login && req.url.startsWith("/api/login")) {
@@ -172,8 +273,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const d = JSON.parse(body || "{}");
           if (req.url === "/api/login/create") { const r = login.store.create(d); res.writeHead(200, { "content-type": "application/json", ...setSession(r.token) }); res.end(JSON.stringify({ ok: true, recoveryCode: r.recoveryCode, status: r.status })); return; }
           if (req.url === "/api/login/recover") { const r = login.store.recover(d.username || "", d.recoveryCode || "", d.newPassword || ""); res.writeHead(200, { "content-type": "application/json", ...setSession(r.token) }); res.end(JSON.stringify({ ok: true, recoveryCode: r.recoveryCode, status: r.status })); return; }
-          if (req.url === "/api/login/logout") { login.store.sessions.destroy(cookieToken()); res.writeHead(200, { "content-type": "application/json", "set-cookie": "kelik_local_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" }); res.end(JSON.stringify({ ok: true })); return; }
-          if (req.url === "/api/login/lock") { json(res, 200, login.store.setLock(Boolean(d.enabled))); return; }
+          if (req.url === "/api/login/logout") { login.store.sessions.destroy(cookieToken()); res.writeHead(200, { "content-type": "application/json", "set-cookie": "kelik_local_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" }); res.end(JSON.stringify({ ok: true })); return; }
+          if (req.url === "/api/login/lock") {
+            // Changing the lock needs a signed-in local session:
+            // without this, anything that can POST here could
+            // switch the lock off and walk past the login gate.
+            const st = login.store.status();
+            if (st.hasProfile && !login.store.sessions.get(cookieToken())) {
+              json(res, 401, { error: "Log in to Kelik on this PC first.", login: "/login" }); return;
+            }
+            json(res, 200, login.store.setLock(Boolean(d.enabled))); return;
+          }
+          if (req.url !== "/api/login" && req.url !== "/api/login/login") {
+            json(res, 404, { error: "Unknown login route." }); return;
+          }
           const r = login.store.login(d.username || "", d.password || "");
           res.writeHead(200, { "content-type": "application/json", ...setSession(r.token) }); res.end(JSON.stringify({ ok: true, status: r.status }));
         } catch (e) { logError("local_login_failed", e, req.url); json(res, 400, { error: cleanUserError(e) }); }
@@ -200,7 +313,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (req.url === "/api/account/logout") {
             const token = accountToken();
             if (token) await account.logout(token).catch(() => {});
-            res.writeHead(200, { "content-type": "application/json", "set-cookie": "kelik_account_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
+            res.writeHead(200, { "content-type": "application/json", "set-cookie": "kelik_account_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
             res.end(JSON.stringify({ ok: true })); return;
           }
           if (req.url === "/api/account/forgot") {
@@ -224,7 +337,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             json(res, 200, { ok: true, verificationRequired: true, email: r.email, message: r.message }); return;
           }
           if (account.remember && r.user) account.remember(r.user);
-          res.writeHead(200, { "content-type": "application/json", "set-cookie": `kelik_account_session=${encodeURIComponent(r.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30*24*60*60}` });
+          res.writeHead(200, { "content-type": "application/json", "set-cookie": `kelik_account_session=${encodeURIComponent(r.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30*24*60*60}` });
           res.end(JSON.stringify({ ok: true, user: r.user }));
         } catch (e) {
           logError("account_failed", e, req.url, accountToken());
@@ -241,19 +354,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.method === "GET" && ["/", "/voice", "/index.html", "/home"].includes(req.url.split("?")[0])) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(voice.voiceInterfaceHtml(version || ""));
       return;
     }
     if (req.method === "GET" && req.url.startsWith("/browser") && typeof options.browserHtml === "function") {
       const q = new URL(req.url, "http://127.0.0.1").searchParams.get("url") || "";
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(options.browserHtml(version || "", q));
       return;
     }
     if (req.method === "GET" && req.url.startsWith("/studio-create") && typeof options.studioCreateHtml === "function") {
       const brief = new URL(req.url, "http://127.0.0.1").searchParams.get("brief") || "";
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(options.studioCreateHtml(version || "", brief));
       return;
     }
@@ -265,7 +378,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.method === "GET" && req.url.split("?")[0] === "/settings" && typeof options.settingsHtml === "function") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(options.settingsHtml(version || ""));
       return;
     }
@@ -459,12 +572,26 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       readBody(req, async (body) => {
         let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
         // Independent cancel: {taskId} stops only that task;
-        // no id stops the most recent one. Others keep running.
+        // {chatId} stops that chat's latest task; neither
+        // stops the most recent one. Others keep running.
+        // Stop also silences speech and drops the task's
+        // queued/in-flight Chrome extension commands, so it
+        // cannot act after the user said stop.
         const stopped = typeof d.taskId === "number"
-          ? tasks.cancel(d.taskId, "stop") : tasks.cancelCurrent("stop");
-        json(res, 200, { ok: true, stopped: Boolean(stopped), taskId: stopped ? stopped.id : null,
+          ? tasks.cancel(d.taskId, "stop") : tasks.cancelCurrent("stop", d.chatId || null);
+        if (stopped && options.extensionBridge
+            && typeof options.extensionBridge.cancelTask === "function") {
+          try { options.extensionBridge.cancelTask(stopped.id); } catch {}
+        }
+        let speechStopped = false;
+        if (typeof options.stopSpeak === "function") {
+          try { speechStopped = Boolean(options.stopSpeak()); } catch {}
+        }
+        json(res, 200, { ok: true, stopped: Boolean(stopped) || speechStopped,
+          taskId: stopped ? stopped.id : null, speechStopped,
           tasks: tasks.status(),
-          reply: stopped ? "Ye kaam rok diya — doosra kaam apni tab mein chalta rahega." : "Koi kaam chal hi nahi raha tha." });
+          reply: stopped ? "Ye kaam rok diya — doosra kaam apni tab mein chalta rahega."
+            : speechStopped ? "Bolna rok diya hai." : "Koi kaam chal hi nahi raha tha." });
       });
       return;
     }
@@ -494,7 +621,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         try {
           const data = JSON.parse(body || "{}");
           if (typeof options.speak !== "function") { json(res, 501, { ok: false, unavailable: true }); return; }
+          let speakDone = false;
+          res.on("close", () => {
+            if (!speakDone && typeof options.stopSpeak === "function") {
+              try { options.stopSpeak(); } catch {}
+            }
+          });
           const result = await withTimeout(options.speak(String(data.text || ""), data.preview && typeof data.preview === "object" ? data.preview : undefined), 20000, "Windows voice");
+          speakDone = true;
           json(res, result.unavailable ? 501 : 200, result);
         } catch { json(res, 200, { ok: false, error: "Windows voice could not speak. The reply is on screen." }); }
       });
@@ -528,33 +662,67 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       const chatId = decodeURIComponent(req.url.replace(/^\/api\/chats\/?/, "").split("?")[0] || "");
       if (req.method === "GET" && !chatId) { json(res, 200, { chats: options.chats.list() }); return; }
       if (req.method === "GET" && chatId) { const c = options.chats.get(chatId); json(res, c ? 200 : 404, c ? { chat: c } : { error: "Chat not found on this PC." }); return; }
-      if (req.method === "DELETE" && chatId) { json(res, 200, { ok: options.chats.delete(chatId) }); return; }
+      if (req.method === "DELETE" && chatId) { sessions.delete(chatId); if (lastChatId === chatId) lastChatId = null; json(res, 200, { ok: options.chats.delete(chatId) }); return; }
       if (req.method === "POST" && !chatId) { readBody(req, () => json(res, 200, { chat: options.chats.create() })); return; }
       json(res, 404, { error: "Not found" }); return;
     }
     // Secure-card password fill (Zain 2026-12-16): password
-    // comes only from the secure card, goes straight into the
-    // highlighted password field, and is never stored, logged
-    // or recorded in chat. Login submits only if user said so.
+    // comes only from the secure card, bound by a one-time
+    // nonce to one origin + destination + submit decision
+    // (minted when the card was issued). The client sends
+    // {password, nonce} only — any submit/service it sends is
+    // ignored. No nonce, expired or replayed nonce fills
+    // nothing. Never stored, logged or recorded in chat.
+    if (req.method === "POST" && req.url === "/api/secure-password/cancel") {
+      readBody(req, (body) => {
+        let data = {}; try { data = JSON.parse(body || "{}"); } catch {}
+        const registry = options.secureCards || defaultSecureCards;
+        json(res, 200, { ok: registry.cancel(data.nonce) });
+      }, 65536);
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/secure-password") {
       readBody(req, async (body) => {
         let password = "";
         try {
           const data = JSON.parse(body || "{}");
           password = typeof data.password === "string" ? data.password : "";
-          const submit = data.submit === true;
           if (!password) { json(res, 200, { ok: false, reply: "Type your password in the secure card first." }); return; }
+          const registry = options.secureCards || defaultSecureCards;
+          const binding = registry.consume(data.nonce);
+          if (!binding) {
+            password = "";
+            json(res, 200, { ok: false, filled: false,
+              reply: "Ye secure card expire ho gaya hai ya pehle use ho chuka hai, is liye password kahin nahi bhara. Login page khula rakh kar dobara bolo, naya card dunga." });
+            return;
+          }
           if (typeof options.fillSecurePassword !== "function") {
+            password = "";
             json(res, 200, { ok: false, reply: "Open the login page first, then send the password again." }); return;
           }
-          const r = await withTimeout(options.fillSecurePassword(password, submit), 60000, "Password fill");
+          const r = await withTimeout(options.fillSecurePassword(password, binding), 60000, "Password fill");
           password = "";
+          const nextReplies = {
+            "two-factor": "Password bhar kar sign in kar diya hai — ab two-factor verification hai. Code tum khud likho ya phone par Yes dabao, phir continue kehna, main wahin se resume karunga.",
+            passkey: "Password bhar kar sign in kar diya hai — ab passkey screen hai, ye step tumhara hai. Complete karke continue kehna.",
+            captcha: "Password bhar kar sign in kar diya hai — ab captcha hai. Puzzle khud solve karo, phir continue kehna, main wahin page se resume karunga.",
+            chooser: "Password bhar kar sign in kar diya hai — ab account chooser hai. Kaunsa account use karun, email bata do.",
+            "password-again": "Password bhar kar sign in try kiya, lekin password page phir aa gaya — site ne password qabool nahi kiya lagta hai. Screen dekho, phir dobara bolo.",
+            "signed-in": "Password bhar kar sign in kar diya hai — login page chala gaya hai, tum sign in lag rahe ho.",
+          };
           if (r && r.filled && r.submitted) {
-            json(res, 200, { ok: true, filled: true, submitted: true, reply: "Password bhar kar sign in try kar diya hai — result screen par dekho, galat password ho to site wahi batayegi." });
+            json(res, 200, { ok: true, filled: true, submitted: true,
+              nextStep: r.nextStep || undefined, resumeState: r.resumeState || undefined,
+              reply: (r.message && r.nextStep ? r.message : null)
+                || nextReplies[r.nextStep]
+                || "Password bhar kar sign in try kar diya hai — result screen par dekho, galat password ho to site wahi batayegi." });
           } else if (r && r.filled) {
             json(res, 200, { ok: true, filled: true, submitted: false, reply: "Password field mein bhar diya hai. Login nahi dabaya — jab kaho ge tab karunga." });
           } else {
-            json(res, 200, { ok: false, filled: false, reply: "Password wala field nahi mila. Login page khula ho to dobara bhejo." });
+            json(res, 200, { ok: false, filled: false,
+              originMismatch: Boolean(r && r.originMismatch),
+              reply: (r && r.message)
+                || "Password wala field nahi mila. Login page khula ho to dobara bhejo." });
           }
         } catch {
           password = "";
@@ -577,8 +745,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const data = JSON.parse(body || "{}");
           const question = String(data.text || "").slice(0, 500);
           const token = accountToken();
+          data.chatId = resolveChatId(data.chatId || null, false);
+          task = tasks.begin("image: " + question, data.chatId);
           const result = await withTimeout(
-            options.describeImage(data.image || {}, question, token), 90000, "Image reading");
+            options.describeImage(data.image || {}, question, token, task.signal), 90000, "Image reading");
+          if (task.cancelled()) {
+            json(res, 200, { ok: false, cancelled: true, reply: "Rok diya — image nahi parhi.", chatId: data.chatId, plan: { kind: "image", request: question, summary: "Stopped." } });
+            tasks.finish(task); return;
+          }
           let chatId = data.chatId || null;
           if (options.chats) {
             try {
@@ -596,7 +770,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             model: result.model || "", chatId,
             plan: { kind: "image", request: question, summary: result.answer },
           });
+          if (task) tasks.finish(task);
         } catch (e) {
+          if (task) tasks.finish(task);
           json(res, 400, { ok: false, reply: String((e && e.message) || "That image could not be read.") });
         }
       }, 9437184);
@@ -618,8 +794,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const data = JSON.parse(body || "{}");
           const prompt = String(data.prompt || "").trim().slice(0, 300);
           if (prompt.length < 3) { json(res, 200, { ok: false, reply: "Tell me what to paint." }); return; }
+          task = tasks.begin("paint: " + prompt, data.chatId || null);
           const made = await withTimeout(
-            options.paintImage(prompt, accountToken()), 150000, "Painting image");
+            options.paintImage(prompt, accountToken(), task.signal), 150000, "Painting image");
+          if (task.cancelled()) {
+            json(res, 200, { ok: false, cancelled: true, reply: "Painting rok di." });
+            tasks.finish(task); return;
+          }
+          tasks.finish(task);
           if (made && made.ok && made.base64) {
             json(res, 200, { ok: true, route: made.route,
               imageDataUrl: `data:${made.mimeType || "image/png"};base64,${made.base64}` });
@@ -627,6 +809,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             json(res, 200, { ok: false, reply: (made && made.reply) || "No painting image right now." });
           }
         } catch (e) {
+          if (task) tasks.finish(task);
           logError("paint_image_failed", e, "/api/paint-image");
           json(res, 200, { ok: false, reply: "Painting image could not be made just now." });
         }
@@ -648,7 +831,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           } else {
             reply = "File summary is not available in this Kelik build.";
           }
-          let chatId = data.chatId || null;
+          let chatId = resolveChatId(data.chatId || null, false);
           if (options.chats) {
             try { chatId = options.chats.append(chatId, "Summarise " + name, reply).id; } catch {}
           }
@@ -665,19 +848,43 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         let task = null;
         try {
           const data = JSON.parse(body || "{}");
+          const isAnswer = typeof data.answer === "string" && data.answer;
+          // Per-chat: this turn's history, session and task all
+          // belong to its own chat. No chatId starts a new
+          // chat; it never inherits the most recent chat.
+          data.chatId = resolveChatId(data.chatId || null, isAnswer);
+          if (data.chatId) lastChatId = data.chatId;
+          const session = sessionFor(data.chatId);
+          // Duplicate guard: same command already running in
+          // this chat (including timed-out but still settling
+          // in the background) is not started a second time.
+          const dupKey = !isAnswer && typeof data.text === "string"
+            ? data.text.trim().toLowerCase().replace(/\s+/g, " ") : "";
+          const isStopText = /^(stop|cancel|rok do|roko|band karo|rehne do)$/.test(dupKey);
+          if (dupKey && !isStopText && typeof tasks.findRunning === "function") {
+            const running = tasks.findRunning(data.chatId, dupKey);
+            if (running) {
+              json(res, 200, {
+                reply: "Yehi kaam pehle se chal raha hai — dobara shuru karke duplicate nahi karunga. Khatam honay do, ya Stop dabao.",
+                chatId: data.chatId, duplicate: true, taskId: running.id,
+                execution: null, needsPermission: false, readyToRun: false,
+                plan: { kind: "status", request: data.text, summary: "Already running." },
+                card: null, tasks: tasks.status(),
+              });
+              return;
+            }
+          }
           // New command = NEW parallel task, fresh tab/context.
           // Previous tasks keep running in their own tabs.
-          // Permission answers continue the most recent task.
-          const isAnswer = typeof data.answer === "string" && data.answer;
-          task = isAnswer ? (tasks.current() || tasks.begin("permission-answer"))
-            : tasks.begin(typeof data.text === "string" ? data.text : "command");
+          // Permission answers continue THIS chat's task.
+          task = isAnswer ? (tasks.current(data.chatId) || tasks.begin("permission-answer", data.chatId))
+            : tasks.begin(typeof data.text === "string" ? data.text : "command", data.chatId, dupKey);
           data.__task = task;
-          // Conversation context: continue this chat, never reset.
+          // Conversation context: THIS chat's turns only.
           let chatTurns = [];
           try {
-            const existing = options.chats ? (data.chatId ? options.chats.get(data.chatId) : (options.chats.list()[0] ? options.chats.get(options.chats.list()[0].id) : null)) : null;
+            const existing = options.chats && data.chatId ? options.chats.get(data.chatId) : null;
             if (existing && Array.isArray(existing.turns)) chatTurns = existing.turns.slice(-12);
-            if (existing && !data.chatId) data.chatId = existing.id;
           } catch {}
           const contextText = chatTurns.map((t) => (t.role === "user" ? "User: " : "Kelik: ") + String(t.text || "").slice(0, 300)).join("\n");
           // Knowledge + long-term memory join the goal only via
@@ -738,7 +945,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             && ((typeof voice.parseLeadsCommand === "function" && voice.parseLeadsCommand(data.text.trim()))
               || /\blead\s*(?:number\s*)?\d{1,2}\b/i.test(data.text))) {
             try {
-              const reply = await withTimeout(options.leads(data.text.trim()), 150000, "Leads research");
+              const reply = await withTimeout(options.leads(data.text.trim(), task ? task.signal : undefined), 150000, "Leads research")
+                .catch((e) => { if (task && isTimeout(e)) tasks.cancel(task.id, "timeout"); throw e; });
+              if (task.cancelled()) {
+                const stopped = "Rok diya — leads research band kar di, kuch bheja nahi.";
+                json(res, 200, { reply: stopped, chatId: recordChat(stopped), cancelled: true, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: stopped }, card: null });
+                if (task) tasks.finish(task); return;
+              }
               if (reply) {
                 json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: reply }, card: null });
                 if (task) tasks.finish(task); return;
@@ -816,7 +1029,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (typeof options.generateImage === "function" && typeof data.text === "string" && data.text.trim()) {
             try {
               const made = await withTimeout(
-                options.generateImage(data.text.trim(), accountToken()), 150000, "Image generation");
+                options.generateImage(data.text.trim(), accountToken(), task.signal), 150000, "Image generation");
+              if (task.cancelled()) {
+                const reply = "Rok diya — tasveer nahi banai.";
+                json(res, 200, { reply, chatId: recordChat(reply), cancelled: true, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "image-generate", request: data.text.trim(), summary: reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
               if (made) {
                 const dataUrl = made.ok && made.base64
                   ? `data:${made.mimeType || "image/png"};base64,${made.base64}` : null;
@@ -839,7 +1057,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 });
                 if (task) tasks.finish(task); return;
               }
-            } catch { /* fall through to normal chat */ }
+            } catch (e) {
+              if (task.cancelled() || isTimeout(e)) {
+                // Timed out / stopped: generation may still
+                // finish in the background. Falling through to
+                // chat could start the same work a second time.
+                if (isTimeout(e)) tasks.cancel(task.id, "timeout");
+                const reply = task.cancelReason === "timeout"
+                  ? "Tasveer banne mein bohot dair ho gayi, maine rok diya hai. Dobara kehne se pehle thoda ruko — pehli wali abhi mukammal ho sakti hai."
+                  : "Rok diya — tasveer nahi banai.";
+                json(res, 200, { reply, chatId: recordChat(reply), cancelled: true, timedOut: isTimeout(e), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "image-generate", request: data.text.trim(), summary: reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+              /* other errors fall through to normal chat */
+            }
           }
           // Learning routes BEFORE the model brain: a correction
           // ("no, I meant..."), a yesterday-replay and a phrase the
@@ -854,15 +1085,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           if (typeof data.text === "string" && typeof options.replay === "function") {
             const replayed = await options.replay(data.text).catch(() => null);
+            if (replayed && task.cancelled()) {
+              const reply = "Rok diya — purana kaam nahi dohraya.";
+              json(res, 200, { reply, chatId: recordChat(reply), cancelled: true, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "status", request: data.text, summary: reply }, card: null });
+              if (task) tasks.finish(task); return;
+            }
             if (replayed) { json(res, 200, { ...replayed, chatId: recordChat(replayed.reply) }); if (task) tasks.finish(task); return; }
           }
           if (typeof data.text === "string" && typeof options.applyLearned === "function") {
             try { data.text = options.applyLearned(data.text); } catch {}
           }
           if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
+            const agentPromise = Promise.resolve().then(() => options.runAgent(goalWithContext(data.text.trim()), task));
             try {
-              const agent = await withTimeout(options.runAgent(goalWithContext(data.text.trim()), task), 75000, "Agent brain")
-                .catch((e) => { if (/timed out/.test(String(e && e.message))) tasks.cancel(task.id, "timeout"); throw e; });
+              const agent = await withTimeout(agentPromise, 75000, "Agent brain");
               if (agent && agent.handled) {
                 if (agent.brain) logError("agent_brain_route", new Error(String(agent.brain)), req.url);
                 json(res, 200, {
@@ -874,12 +1110,43 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 });
                 if (task) tasks.finish(task); return;
               }
+              if (agent && agent.cancelled) {
+                const reply = cleanUserMessage(agent.message) || "Rok diya — ye kaam band kar diya hai.";
+                json(res, 200, { reply, chatId: recordChat(reply, "agent", "failed"), cancelled: true, execution: { ok: false, cancelled: true, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "agent", request: data.text.trim(), summary: reply }, steps: agent.steps || [], card: null });
+                if (task) tasks.finish(task); return;
+              }
               if (agent && agent.reason === "no-model" && agent.message) {
                 // Still try shortcuts for simple things; the
                 // no-model note is appended when they cannot help.
                 data.noModelMessage = agent.message;
               }
-            } catch { /* fall through to shortcuts */ }
+            } catch (e) {
+              // Timeout, Stop, or a brain error after it may
+              // already have acted: NEVER fall through to the
+              // shortcut executor — that ran the same command
+              // a second time. Only an explicit handled:false
+              // (no model / talk) falls through, above.
+              const timedOut = isTimeout(e);
+              if (timedOut) {
+                tasks.cancel(task.id, "timeout");
+                if (options.extensionBridge && typeof options.extensionBridge.cancelTask === "function") {
+                  try { options.extensionBridge.cancelTask(task.id); } catch {}
+                }
+                // Stay registered until the background agent
+                // actually settles, so the duplicate guard
+                // blocks a repeat in the meantime.
+                agentPromise.then(() => tasks.finish(task), () => tasks.finish(task));
+              }
+              logError("agent_brain_failed", e, "/api/voice");
+              const reply = timedOut
+                ? "Ye kaam bohot dair se chal raha tha, maine rok diya hai. Screen par jo ho gaya hai wo dekh lo — dobara kehne se pehle confirm kar lo, main yehi kaam duplicate nahi karunga."
+                : task.cancelled()
+                  ? "Rok diya — ye kaam band kar diya hai."
+                  : "Ye kaam abhi nahi ho saka. Screen check karke phir bolo — main andazay se dobara nahi karunga.";
+              json(res, 200, { reply, chatId: recordChat(reply, "agent", "failed"), cancelled: Boolean(task.cancelled()), timedOut, execution: { ok: false, cancelled: Boolean(task.cancelled()), timedOut, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "agent", request: data.text.trim(), summary: reply }, card: null });
+              if (!timedOut && task) tasks.finish(task);
+              return;
+            }
           }
           const turn =
             typeof data.answer === "string" && data.answer
@@ -889,7 +1156,21 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once",
                 )
               : voice.handleVoiceUtterance(session, String(data.text ?? ""));
-          session = turn.session;
+          saveSession(data.chatId, turn.session);
+          if (turn.plan && turn.plan.kind === "stop") {
+            // Spoken/typed stop cancels the running work, not
+            // just the pending permission in this chat.
+            const others = typeof tasks.cancelOthers === "function"
+              ? tasks.cancelOthers(task.id, "stop") : [];
+            for (const other of others) {
+              if (options.extensionBridge && typeof options.extensionBridge.cancelTask === "function") {
+                try { options.extensionBridge.cancelTask(other.id); } catch {}
+              }
+            }
+            if (typeof options.stopSpeak === "function") {
+              try { options.stopSpeak(); } catch {}
+            }
+          }
           if (turn.learnedCorrection && typeof options.learn === "function") {
             try { const m = String(req.headers.cookie || "").match(/kelik_account_session=([^;]+)/);
                 options.learn(turn.learnedCorrection, m ? decodeURIComponent(m[1]) : null); } catch {}
@@ -921,20 +1202,30 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const runOnce = async (plan) => {
                 if (task.cancelled()) return task.result();
                 plan.__task = task;
+                const actionPromise = Promise.resolve().then(() => onApproved(plan));
                 try {
-                  const r = await withTimeout(onApproved(plan), 150000, "Action");
+                  const r = await withTimeout(actionPromise, 150000, "Action");
                   // Superseded while running: never report the
                   // old task's result as if it still matters.
                   if (task.cancelled() && !(r && r.ok)) return task.result();
                   return r;
                 } catch (error) {
                   // Timeout must STOP the background task, not
-                  // leave it retrying in the tab (loop cause).
-                  if (/timed out/.test(String(error && error.message))) {
+                  // leave it retrying in the tab (loop cause),
+                  // and must never alternate-retry: the first
+                  // attempt may still act. The task stays
+                  // registered until it truly settles, so the
+                  // duplicate guard blocks a repeat meanwhile.
+                  if (isTimeout(error)) {
                     tasks.cancel(task.id, "timeout");
-                    return { ok: false, cancelled: true, taskId: task.id,
-                      message: "Ye kaam bohot dair se chal raha tha, maine sirf yehi rok diya hai — doosra kaam apni tab mein chalta rahega. Dobara bolo to fresh tab se shuru karunga." };
+                    if (options.extensionBridge && typeof options.extensionBridge.cancelTask === "function") {
+                      try { options.extensionBridge.cancelTask(task.id); } catch {}
+                    }
+                    actionPromise.then(() => tasks.finish(task), () => tasks.finish(task));
+                    return { ok: false, cancelled: true, timedOut: true, taskId: task.id,
+                      message: "Ye kaam bohot dair se chal raha tha, maine sirf yehi rok diya hai — doosra kaam apni tab mein chalta rahega. Screen check kar lo; jo step ho gaya hai wo dobara nahi karunga." };
                   }
+                  if (task.cancelled()) return task.result();
                   logError("action_failed", error, "/api/voice");
                   return { ok: false, message: cleanUserError(error) };
                 }
@@ -987,8 +1278,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               // the previous topic; a fresh short question stands alone.
               const isFollow = /^(uski|uske|uska|wo|woh|wahi|aur|phir|iska|iski|it|that|same|again)\b/i.test(data.text.trim());
               const webQuery = lastUserTurn && isFollow ? lastUserTurn.text + " " + data.text : data.text;
-              const web = await options.webAnswer(webQuery);
-              if (web && web.answer) reply = web.answer;
+              const web = await withTimeout(
+                Promise.resolve().then(() => options.webAnswer(webQuery, task.signal)), 60000, "Web answer");
+              if (task.cancelled()) reply = "Rok diya — jawab nahi dhunda.";
+              else if (web && web.answer) reply = web.answer;
             } catch {}
           }
           if (typeof options.noteCommand === "function" && originalText.trim()) {
@@ -1004,7 +1297,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 ...(retryInfo ? { firstKind: turn.plan.kind, alternate: retryInfo.alternatePlan.kind } : {}),
               }, m ? decodeURIComponent(m[1]) : null); } catch {}
           }
+          // Secure card: only a nonce-bound request shows the
+          // card in the UI. A bare "give secure card" turn mints
+          // one only if exactly one login page is showing.
+          let secureCardRequest = execution && execution.secureCardRequest
+            ? execution.secureCardRequest : null;
+          if (!secureCardRequest && /secure card/i.test(reply)
+              && typeof options.issueSecureCardForCurrentPage === "function") {
+            secureCardRequest = await options.issueSecureCardForCurrentPage()
+              .catch(() => null);
+            if (!secureCardRequest)
+              reply += " Login page par password field confirm nahi hua, is liye card abhi nahi diya — login page khol kar dobara bolo.";
+          }
           json(res, 200, {
+            secureCardRequest,
             reply: cleanUserMessage(reply),
             chatId: recordChat(cleanUserMessage(reply), executedPlan ? executedPlan.kind : "", execution ? (execution.ok ? "done" : "failed") : "replied"),
             execution,
@@ -1013,10 +1319,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             plan: executedPlan ? { ...executedPlan, __task: undefined } : executedPlan,
             ...(retryInfo ? { retried: true, firstPlanKind: turn.plan.kind } : {}),
             taskId: task.id, cancelled: Boolean(execution && execution.cancelled),
+            timedOut: Boolean(execution && execution.timedOut),
             tasks: tasks.status(),
-            card: voice.pendingPermissionCard(session),
+            card: voice.pendingPermissionCard(sessionFor(data.chatId)),
           });
-          if (task) tasks.finish(task);
+          // Timed-out action: finish only when the background
+          // work settles (scheduled in runOnce), keeping the
+          // duplicate guard armed until then.
+          if (task && !(execution && execution.timedOut)) tasks.finish(task);
         } catch (e) {
           if (task) tasks.finish(task);
           logError("voice_turn_failed", e, "/api/voice");
@@ -1030,7 +1340,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     // or an old bookmark) falls back to the Kelik home page.
     // Unknown API routes stay JSON 404.
     if (req.method === "GET" && !req.url.startsWith("/api/")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(voice.voiceInterfaceHtml(version || ""));
       return;
     }
@@ -1050,4 +1360,4 @@ function listenLocal(server) {
   });
 }
 
-module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey };
+module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey, mergeSettingsSave: mergeApiKey, localApiGuard, isLoopbackHost };

@@ -77,8 +77,8 @@ function cleanSongQuery(song) {
     .replace(/\b(in|on|inside)\s+((your|the|my)\s+)?(kelik\s+)?browser\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(the\s+|your\s+|my\s+)?kelik\b/gi, " ")
     .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
-    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
-    .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+    .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|facebook|chrome|google)\b/gi, " ")
+    .replace(/\b(youtube|you tube|spotify|facebook|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
     .replace(/\s+/g, " ").trim()
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
@@ -102,6 +102,35 @@ function songSteps(song) {
     { action: "snapshot", narration: "Checking the results." },
     { action: "cursor+click", target: "best matching video", narration: "Opening the best match." },
     { action: "verify", target: "video playing", narration: "Making sure it's playing." },
+  ];
+}
+/** Play destination named by the user. Spotify/Facebook play
+ * must NEVER silently become YouTube (the old flow ignored the
+ * named site and always opened youtube.com). */
+const PLAY_SITES = {
+  youtube: { key: "youtube", name: "YouTube", url: "https://www.youtube.com/", host: "youtube.com" },
+  spotify: { key: "spotify", name: "Spotify", url: "https://open.spotify.com/", host: "spotify.com" },
+  facebook: { key: "facebook", name: "Facebook", url: "https://www.facebook.com/", host: "facebook.com" },
+};
+function playSiteFromRequest(text) {
+  const t = String(text || "");
+  if (/\bspotify\b/i.test(t)) return PLAY_SITES.spotify;
+  if (/\bfacebook\b/i.test(t)) return PLAY_SITES.facebook;
+  if (/\b(youtube|you tube)\b/i.test(t)) return PLAY_SITES.youtube;
+  return null;
+}
+function playSteps(song, siteKey = "youtube") {
+  const site = PLAY_SITES[siteKey] || PLAY_SITES.youtube;
+  if (site.key === "youtube") return songSteps(song);
+  const q = cleanSongQuery(song);
+  return [
+    { action: "open", url: site.url, narration: `Opening ${site.name}.` },
+    { action: "snapshot", narration: "Looking at the page." },
+    { action: "cursor+click", target: "search box", narration: "Moving to the search bar." },
+    { action: "type", target: "search box", text: q, narration: `Typing “${q}”.` },
+    { action: "snapshot", narration: "Checking the results." },
+    { action: "cursor+click", target: "best matching result", narration: "Opening the best match." },
+    { action: "verify", target: "playing", narration: "Making sure it's playing." },
   ];
 }
 function searchSteps(query, siteName = "Google", siteUrl = "https://www.google.com/") {
@@ -229,9 +258,99 @@ function looksLikeLogin(snap) {
   const url = String(snap.url || "");
   if (/accounts\.google\.com|login|signin|sign-in/i.test(url)
     && ((snap.elements || []).some((e) => e.type === "password")
+      || /choose an account|use another account|passkey|2-step verification|verification code|tap yes/i.test(`${snap.title || ""} ${snap.text || ""}`)
       || LOGIN_RE.test(`${snap.title || ""} ${snap.text || ""}`))) return true;
   return (snap.elements || []).some((e) => e.type === "password")
     && LOGIN_RE.test(`${snap.title || ""} ${String(snap.text || "").slice(0, 600)}`);
+}
+
+
+function originOf(url) {
+  try { return new URL(String(url || "")).origin; } catch { return ""; }
+}
+const elLabel = (e) => String((e && (e.name ?? e.text)) || "");
+/**
+ * Signup form vs login form — they are NOT interchangeable.
+ * A homepage login form (email + current-password + Log in,
+ * with a separate "Create new account" button beside it, e.g.
+ * Facebook) is a LOGIN form: registration must click Sign up,
+ * never fill the login form and call it registration. A signup
+ * form has new-password/confirm-password, 2+ password fields,
+ * or a create-account submit with name fields and no login
+ * submit. Autocomplete (current- vs new-password) is decisive
+ * when the snapshot carries it.
+ */
+function classifyAuthForm(snap) {
+  const els = (snap && snap.elements) || [];
+  const text = `${(snap && snap.title) || ""} ${String((snap && snap.text) || "").slice(0, 1200)}`;
+  const url = String((snap && snap.url) || "");
+  const pws = els.filter((e) => e.type === "password");
+  const auto = (e) => String(e.autocomplete || "").toLowerCase().replace(/[-_]+/g, " ");
+  const newPw = pws.some((e) => auto(e) === "new password"
+    || /create (a )?password|choose (a )?password|new password/i.test(elLabel(e)));
+  const confirmPw = pws.some((e) => /confirm|repeat|re enter|retype/i.test(elLabel(e)));
+  const currentPw = pws.some((e) => auto(e) === "current password"
+    || /current password|enter your password/i.test(elLabel(e)));
+  const clickables = els.filter((e) => isClickable(e)).map((e) => norm(elLabel(e)));
+  const signupSubmit = clickables.some((n) => /^(sign up|register|create( new| an| your)? account|join now|get started)$/.test(n));
+  const loginSubmit = clickables.some((n) => /^(log in|sign in|login)$/.test(n));
+  const nameFields = els.some((e) => isTextbox(e)
+    && /first name|last name|full name|your name/.test(norm(elLabel(e))));
+  const signupUrl = /\/(signup|sign-up|register|registration|r\.php)\b/i.test(url);
+  const loginUrl = /\/(login|signin|sign-in)\b/i.test(url) || /accounts\.google\./i.test(url);
+  let kind = "unknown";
+  if (newPw || confirmPw || pws.length >= 2) kind = "signup";
+  else if (currentPw) kind = "login";
+  else if (pws.length === 1 && signupSubmit && !loginSubmit) kind = "signup";
+  else if (pws.length === 1 && loginSubmit) kind = "login";
+  else if (signupUrl && (pws.length || nameFields)) kind = "signup";
+  else if (loginUrl && pws.length) kind = "login";
+  else if (!pws.length && signupSubmit && nameFields && !loginSubmit) kind = "signup";
+  else if (/create (your|an|a new) account|sign up for/i.test(text) && pws.length && !loginSubmit) kind = "signup";
+  return { kind, passwordFields: pws.length, newPassword: newPw,
+    confirmPassword: confirmPw, currentPassword: currentPw,
+    signupSubmit, loginSubmit, origin: originOf(url) };
+}
+/**
+ * What auth screen is actually showing? Account chooser,
+ * passkey and 2FA screens used to fall through to "couldn't
+ * find the email box" — or worse, a "Welcome" passkey/2FA page
+ * was treated as the password page and the secure card asked.
+ * Order matters: a real password field beats a passkey mention
+ * (passkey offered as an option beside the password), and
+ * chooser/passkey/2FA beat the generic login/email reading.
+ */
+function classifyAuthScreen(snap) {
+  if (!snap) return { kind: "unknown", accounts: [], origin: "" };
+  const els = snap.elements || [];
+  const text = `${snap.title || ""} ${String(snap.text || "").slice(0, 1500)}`;
+  const url = String(snap.url || "");
+  const authForm = classifyAuthForm(snap);
+  const hasPw = els.some((e) => e.type === "password");
+  const accounts = [...new Set(
+    (`${text} ${els.map(elLabel).join(" ")}`.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) || [])
+      .map((a) => a.toLowerCase()))].slice(0, 8);
+  const base = { accounts, origin: originOf(url), authForm };
+  if (/couldn.t sign you in|browser or app may not be secure|signin\/rejected/i.test(text))
+    return { ...base, kind: "blocked" };
+  if ((snap.blockers && snap.blockers.captcha)
+      || /verify you are human|i'?m not a robot|complete the captcha/i.test(text))
+    return { ...base, kind: "captcha" };
+  const chooser = /choose an account|choose account|use another account/i.test(text)
+    || (/accounts\.google\./i.test(url) && accounts.length >= 1
+      && els.some((e) => isClickable(e) && /use another account/i.test(elLabel(e))));
+  if (chooser && !hasPw) return { ...base, kind: "chooser" };
+  const twoFactor = /2-step verification|two[- ]factor|authenticator|verification code|enter (the )?(code|6-digit)|tap yes|check your phone|security code|one[- ]time code|sms code/i.test(text)
+    && !hasPw;
+  if (twoFactor) return { ...base, kind: "two-factor" };
+  const passkey = /passkey|windows hello|security key|use your fingerprint|use face id|touch id/i.test(text);
+  if (passkey && !hasPw) return { ...base, kind: "passkey" };
+  if (hasPw) return { ...base, kind: authForm.kind === "signup" ? "signup" : "password" };
+  if (authForm.kind === "signup") return { ...base, kind: "signup" };
+  if (els.some((e) => isTextbox(e) && (/e ?mail|user ?name|phone/.test(norm(elLabel(e))) || e.type === "email")))
+    return { ...base, kind: "email" };
+  if (looksLikeLogin(snap)) return { ...base, kind: "login" };
+  return { ...base, kind: "unknown" };
 }
 
 /** Title-match score for a video result element. */
@@ -306,7 +425,9 @@ function makeRunner(adapter) {
     async open(url, narration) {
       const root = namedSiteUrl(url);
       if (!root) return { ok: false, error: `“${url}” is not a named website Kelik can open directly.` };
-      const r = await adapter.open(root);
+      let r = null;
+      try { r = await adapter.open(root); }
+      catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
       await record({ action: "open", url: root, narration, cursorMoved: false,
         verified: Boolean(r && r.ok !== false) });
       return r && r.ok === false ? r : { ok: true, url: root };
@@ -322,10 +443,11 @@ function makeRunner(adapter) {
     async settle(hint, hostPart, narration) {
       let snap = null; let nulls = 0; let same = 0; let lastFp = "";
       for (let i = 0; i < 16; i++) {
+        if (adapter.signal && adapter.signal.aborted) break;
         snap = await adapter.snapshot(hint || "");
         if (!snap) { if (++nulls >= 3) break; }
         const fp = snap ? String(snap.fingerprint || snap.domFingerprint || snap.title || "") : "";
-        if (fp && fp === lastFp && ++same >= 3 && snap && (!hostPart || hostMatches(snap.url,hostPart)) && ((snap.elements||[]).length>3||String(snap.text||"").length>80)) break;
+        if (fp && fp === lastFp && ++same >= 3 && snap && (!hostPart || hostMatches(snap.url,hostPart)) && ((snap.elements||[]).length>0||String(snap.text||"").length>20)) break;
         if (fp !== lastFp) { lastFp = fp; same = 0; }
         const url = String((snap && snap.url) || "");
         if (snap && (!hostPart || hostMatches(url,hostPart))
@@ -342,13 +464,13 @@ function makeRunner(adapter) {
       let r = null;
       if (el && el.id && typeof adapter.clickElement === "function")
         r = await adapter.clickElement(el.id, label, el);
-      if ((!r || !r.clicked) && el && typeof adapter.snapshot === "function") {
+      if ((!r || !r.clicked) && !(r && (r.timedOut || r.cancelled)) && el && typeof adapter.snapshot === "function") {
         // Dynamic page: stale eID -> fresh snapshot, same name, retry once.
         const fresh = await adapter.snapshot(label).catch(() => null);
         const again = fresh && findElement(fresh, [norm(el.name ?? el.text ?? label)], { clickable: true });
         if (again && again.id !== el.id) r = await adapter.clickElement(again.id, label, again);
       }
-      if ((!r || !r.clicked) && typeof adapter.clickLabel === "function")
+      if ((!r || !r.clicked) && !(r && (r.timedOut || r.cancelled)) && typeof adapter.clickLabel === "function")
         r = await adapter.clickLabel(label);
       const clicked = Boolean(r && (r.clicked || r.ok));
       await record({ action: "cursor+click", target: label,
@@ -361,12 +483,12 @@ function makeRunner(adapter) {
       let r = null;
       if (el && el.id && typeof adapter.typeElement === "function")
         r = await adapter.typeElement(el.id, text, opts, el);
-      if ((!r || !(r.typed || r.ok)) && el && typeof adapter.snapshot === "function") {
+      if ((!r || !(r.typed || r.ok)) && !(r && (r.timedOut || r.cancelled)) && el && typeof adapter.snapshot === "function") {
         const fresh = await adapter.snapshot(label).catch(() => null);
         const again = fresh && findElement(fresh, [norm(el.name ?? el.text ?? label)], { textbox: true });
         if (again && again.id !== el.id) r = await adapter.typeElement(again.id, text, opts, again);
       }
-      if ((!r || !(r.typed || r.ok)) && typeof adapter.typeLabel === "function")
+      if ((!r || !(r.typed || r.ok)) && !(r && (r.timedOut || r.cancelled)) && typeof adapter.typeLabel === "function")
         r = await adapter.typeLabel(label, text, opts);
       const typed = Boolean(r && (r.typed || r.ok));
       await record({ action: "type", target: label,
@@ -460,12 +582,26 @@ function screenSummary(snap) {
     blockers: snap.blockers || {},
   };
 }
+/** Element-state signature: a toggle/menu/tab click often
+ * changes ONLY aria-pressed/checked/expanded/selected (or the
+ * URL hash) — no title/text change. That IS a verified change;
+ * ignoring it reported working toggles as "page did not change". */
+function elementStateSignature(snap) {
+  return ((snap && snap.elements) || []).map((e) => {
+    const st = e.state || {};
+    return [e.name ?? e.text ?? "", st.checked ? 1 : 0, st.pressed ? 1 : 0,
+      st.expanded ? 1 : 0, st.selected ? 1 : 0, st.disabled ? 1 : 0].join(":");
+  }).join(";");
+}
+function urlHash(u) { try { return new URL(String(u || "")).hash; } catch { return ""; } }
 function screenChanged(a, b) {
   if (!a || !b) return Boolean(b);
   return String(a.url || "") !== String(b.url || "")
+    || urlHash(a.url) !== urlHash(b.url)
     || String(a.fingerprint || "") !== String(b.fingerprint || "")
     || String(a.title || "") !== String(b.title || "")
-    || String(a.text || "").slice(0, 400) !== String(b.text || "").slice(0, 400);
+    || String(a.text || "").slice(0, 400) !== String(b.text || "").slice(0, 400)
+    || elementStateSignature(a) !== elementStateSignature(b);
 }
 /**
  * Decision loop (Zain: "screen parhy apny browser ki" — apna
@@ -497,11 +633,18 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
   const ctx = { waits: 0, scrolls: 0, typed: false, searched: false,
     clickedResult: false, adWaits: 0, history: [], ...checkpoint };
   const saveCheckpoint = () => {
-    for (const k of ["typed", "searched", "boxClicked", "clickedResult", "enterRetry", "opened", "searchClicks"])
+    for (const k of ["typed", "searched", "boxClicked", "clickedResult", "enterRetry", "opened", "searchClicks", "captchaTried"])
       checkpoint[k] = ctx[k] || false;
   };
   let snap = await run.settle(opts.hint || "", opts.host || "",
     opts.narration || "Looking at the screen.");
+  // Failed site-open: the tab is still on the OLD site (or no
+  // page at all). NEVER click/type/search there — that acted on
+  // the wrong website. Stop; retry may reopen, never act here.
+  if (opts.host && (!snap || !hostMatches(snap.url, opts.host))) {
+    return { ok: false, siteOpenFailed: true, snap, decisions, ctx,
+      message: `The site didn't open — the tab is still on ${snap && snap.url ? snap.url : "the previous page"}, so I didn't click or type anything there.` };
+  }
   const seen = new Map();
   for (let i = 0; i < maxSteps; i++) {
     // New command / Stop cancels THIS task at the next step;
@@ -529,6 +672,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       ctx.retries = (ctx.retries || 0) + 1;
       if (blocked || ctx.retries > 8 || Date.now() > deadline)
         return { ok: false, snap, decisions, ctx,
+          resumeState: decision.resumeState || undefined,
           message: (decision.message || "I stopped instead of guessing.")
             + (blocked ? "" : ` I tried ${ctx.retries} different ways, reading the screen each time, and this is genuinely blocked: ${decision.reason || "the page did not change"}.`),
           askUser: Boolean(decision.askUser) };
@@ -603,6 +747,8 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       record.captcha = r || { attempted: false, solved: false };
       if (!r || !r.solved)
         return { ok: false, snap, decisions, ctx, askUser: true,
+          resumeState: { type: "captcha", flow: "decision-loop",
+            origin: originOf(snap && snap.url), captchaTried: true },
           message: r && r.puzzle
             ? "The captcha turned into a picture puzzle — I won't guess those. Please solve it yourself, then ask me again and I'll continue from here."
             : "I tried ticking the captcha checkbox, but it didn't verify, so I won't claim it's solved. Please complete it yourself, then ask me again and I'll continue." };
@@ -644,17 +790,26 @@ function unexpectedScreenDecision(snap, ctx) {
       return { type: "captcha", label: "captcha checkbox",
         reason: "Screen par captcha hai, simple checkbox hai to main tick kar raha hun, tum dekh rahe ho." };
     return { type: "fail", askUser: true,
+      resumeState: { type: "captcha", flow: "decision-loop",
+        origin: originOf(snap && snap.url), captchaTried: true },
       reason: "Captcha checkbox se hal nahi hua, puzzle tumhara step hai.",
       message: "I tried the captcha checkbox, but it needs a puzzle solved — please solve it yourself, then ask me again and I'll continue step by step." };
   }
   const cookie = snap.blockers && snap.blockers.cookie;
-  if (cookie && cookie.blocking) {
+  if (cookie) {
+    // Bottom/top cookie BAR (fixed strip, not a modal) counts
+    // too: it covers controls and intercepts clicks, so dismiss
+    // it first whenever a reject/dismiss choice exists — even
+    // when the snapshot did not mark it "blocking". Accept-only
+    // non-blocking bar: leave it, never accept silently.
     const reject = findElement(snap,
-      [/^reject( all)?$/, /^decline( all)?$/, /^only (necessary|essential)$/, /^dismiss$/],
+      [/^reject( all)?$/, /^decline( all)?$/, /^refuse( all)?$/,
+        /^only (necessary|essential)$/, /^(necessary|essential) only$/,
+        /^continue without accepting$/, /^dismiss$/, /^no thanks$/],
       { clickable: true });
     if (reject) return { type: "click", element: reject, label: String(reject.name),
       reason: "Cookie banner screen rok raha hai, reject click kar raha hun (accept kabhi chupke se nahi)." };
-    return { type: "fail", askUser: true,
+    if (cookie.blocking) return { type: "fail", askUser: true,
       reason: "Cookie banner hai lekin reject ka button nahi dikha.",
       message: "A cookie banner is blocking the page and I couldn't find a Reject button, so I stopped instead of accepting tracking for you." };
   }
@@ -979,6 +1134,28 @@ async function clickSearchStepByStep(adapter) {
       : "search click not confirmed on screen" } };
 }
 
+/** Gmail sent evidence from one snapshot. Strong toast only —
+ * bare "Sent"/"Undo" in the folder list is NOT proof (the old
+ * regex matched the Sent folder itself). Compose-closed (Send
+ * button + draft fields gone) is supporting evidence; an error
+ * banner is negative evidence. `beforeText` guards a stale
+ * toast from a previous send. */
+function gmailSentEvidence(snap, draft = {}, beforeText = "") {
+  if (!snap) return { toast: false, composeClosed: false, error: false, inSentList: false };
+  const text = `${snap.title || ""} ${snap.text || ""}`;
+  const toastRe = /\b(message sent|email sent|your message has been sent|message has been sent)\b/i;
+  const toast = toastRe.test(text) && !toastRe.test(String(beforeText || ""));
+  const els = snap.elements || [];
+  const composeOpen = Boolean(findElement(snap, [/^send$/], { clickable: true }))
+    || els.some((e) => /recipients|message body/i.test(String(e.name ?? e.text ?? "")));
+  const error = /\b(couldn'?t send|failed to send|error sending|please specify at least one recipient|address not found|delivery (failed|incomplete))\b/i.test(text);
+  const subject = norm(draft.subject || "");
+  const to = norm(String(draft.to || "").split("@")[0]);
+  const inSentList = /#sent\b|\/sent\b/i.test(String(snap.url || ""))
+    && Boolean((subject && norm(text).includes(subject)) || (to && norm(text).includes(to)));
+  return { toast, composeClosed: !composeOpen, error, inSentList };
+}
+
 /**
  * Gmail: Gmail home -> Compose click -> To -> Subject -> body
  * -> STOP for draft approval -> (approved) Send click ->
@@ -994,6 +1171,9 @@ async function gmailComposeStepByStep(adapter, draft = {}) {
   const opened = await run.open("https://mail.google.com/", "Opening Gmail.");
   if (!opened.ok) return { ok: false, steps: run.steps, message: "I couldn't open Gmail. Nothing was composed or sent." };
   const inbox = await run.settle("compose", "google.com", "Looking at your inbox.");
+  if (inbox && !hostMatches(inbox.url, "google.com"))
+    return { ok: false, siteOpenFailed: true, steps: run.steps,
+      message: `Gmail didn't open — the tab is still on ${inbox.url || "the previous page"}, so I didn't click or type anything there. Nothing was sent.` };
   if (!inbox || looksLikeLogin(inbox)) return loginStop(run, "Gmail");
   const compose = findElement(inbox, [/^compose$/], { clickable: true });
   if (!compose) return { ok: false, steps: run.steps,
@@ -1040,18 +1220,52 @@ async function gmailComposeStepByStep(adapter, draft = {}) {
   const send = findElement(snap, [/^send$/], { clickable: true });
   if (!send) return { ok: false, steps: run.steps,
     message: "You approved, but I couldn't find the Send button. The draft is still on screen — nothing was sent." };
+  const beforeText = `${snap.title || ""} ${snap.text || ""}`;
   const sentClick = await run.click(send, "Send", "Sending, as you approved.");
   if (!sentClick.clicked) return { ok: false, steps: run.steps, message: "I couldn't click Send. The draft is still on screen." };
-  const after = await run.settle("message sent", "", "Checking it sent.");
-  const toast = Boolean(after) && /message sent|email sent|sent\.|undo/i.test(
-    `${after.title || ""} ${after.text || ""}`);
-  await run.verify("sent confirmation", toast, toast ? "Sent." : "I couldn't see the sent confirmation.");
-  return toast
-    ? { ok: true, steps: run.steps, message: `Sent your email to ${to}.`,
-        verification: { verified: true, evidence: "approved draft sent by Send click; sent confirmation seen" } }
+  // Poll for the toast: one settle snapshot can land before it
+  // appears or after it fades. Toast + compose closed = sent.
+  let evidence = { toast: false, composeClosed: false, error: false, inSentList: false };
+  let after = null;
+  for (let i = 0; i < 10; i++) {
+    after = i === 0
+      ? await run.snapshot("message sent", "Checking it sent.")
+      : await adapter.snapshot("message sent").catch(() => null);
+    evidence = gmailSentEvidence(after, { to, subject, body }, beforeText);
+    if (evidence.error) break;
+    if (evidence.toast && evidence.composeClosed) break;
+    if (evidence.composeClosed && i >= 3) break; // toast may have faded; Sent check below
+    await sleep(adapter.settleMs ?? 600);
+  }
+  let verified = Boolean(evidence.toast && evidence.composeClosed && !evidence.error);
+  let how = verified ? "Gmail 'Message sent' toast seen and compose closed" : "";
+  if (!verified && !evidence.error && evidence.composeClosed && after) {
+    // Toast missed/faded: open Sent (visible click) and look
+    // for this subject/recipient in the list — real evidence,
+    // not a guess. Only when compose actually closed.
+    const sentLink = findElement(after, [/^sent$/], { clickable: true });
+    if (sentLink) {
+      const c = await run.click(sentLink, "Sent", "Checking the Sent folder.");
+      if (c.clicked) {
+        for (let i = 0; i < 6 && !verified; i++) {
+          const list = await adapter.snapshot("sent").catch(() => null);
+          const ev = gmailSentEvidence(list, { to, subject, body }, beforeText);
+          if (ev.inSentList) { verified = true; how = "message found in Gmail Sent list (subject/recipient match)"; }
+          else await sleep(adapter.settleMs ?? 600);
+        }
+      }
+    }
+  }
+  await run.verify("sent confirmation", verified,
+    verified ? "Sent — confirmed in Gmail." : "I couldn't confirm it sent.");
+  return verified
+    ? { ok: true, steps: run.steps, message: `Sent your email to ${to} — confirmed in Gmail.`,
+        verification: { verified: true, evidence: `approved draft sent by Send click; ${how}` } }
     : { ok: false, steps: run.steps,
-        message: "I clicked Send after your approval but couldn't see Gmail's sent confirmation, so I can't confirm it sent. Check Sent in Gmail.",
-        verification: { verified: false, evidence: "Send clicked after approval; no sent toast observed" } };
+        message: evidence.error
+          ? "I clicked Send after your approval, but Gmail showed a sending error, so it did not send. The draft/error is on screen — check it there."
+          : "I clicked Send after your approval but couldn't confirm it sent (no sent toast, and it wasn't confirmed in Sent), so I won't claim it sent. Check Sent in Gmail.",
+        verification: { verified: false, evidence: `Send clicked after approval; evidence=${JSON.stringify(evidence)}` } };
 }
 
 /** Subscribe on the current page: snapshot -> cursor click -> verify state. */
@@ -1086,39 +1300,117 @@ const SAFE_FIELD_PATTERNS = [
   ["username", [/user ?name/], "username"],
 ];
 
+/** Shared user-step stops: captcha puzzle, passkey, 2FA.
+ * Each carries resumeState so "continue" after the user does
+ * their step resumes THIS page/flow — never a fresh tab, never
+ * retyping what is already filled. Kelik never types codes and
+ * never asks for a password on these screens. */
+async function authUserStop(run, adapter, snap, cls, resumeBase, where) {
+  const resumeState = { ...resumeBase, type: cls.kind,
+    origin: cls.origin || originOf(snap && snap.url), stage: cls.kind };
+  if (cls.kind === "captcha") {
+    const cap = typeof adapter.tryCaptchaCheckbox === "function"
+      ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
+    if (cap && cap.solved) return null; // caller re-reads screen
+    await run.ask("captcha", "Captcha puzzle tumhara step hai.");
+    return { ok: false, askUser: true, steps: run.steps,
+      resumeState: { ...resumeState, captchaTried: true },
+      message: `A captcha is showing ${where}. I tried the simple checkbox; please solve the puzzle yourself, then say continue and I'll resume from this same page — nothing will be retyped.`,
+      verification: { verified: false, evidence: "captcha puzzle is the user's step; resume state saved" } };
+  }
+  if (cls.kind === "passkey") {
+    await run.ask("passkey", "Passkey wala step tumhara hai.");
+    return { ok: false, askUser: true, steps: run.steps, resumeState,
+      message: `This is a passkey screen ${where} — that step is yours (fingerprint, face, Windows Hello or security key), so I won't ask for a password here. Complete it yourself, or choose "Try another way" to reach the password page, then say continue and I'll resume from this same page.`,
+      verification: { verified: false, evidence: "passkey screen detected; secure card not asked; resume state saved" } };
+  }
+  if (cls.kind === "two-factor") {
+    await run.ask("two-factor", "Verification code tumhara step hai.");
+    return { ok: false, askUser: true, steps: run.steps, resumeState,
+      message: `Two-factor verification is showing ${where} — enter the code or tap Yes on your phone yourself; I never type verification codes. Then say continue and I'll resume from this same page.`,
+      verification: { verified: false, evidence: "2FA screen detected; code stays the user's; resume state saved" } };
+  }
+  return undefined; // not a user-stop screen
+}
+function secureCardResult(run, snap, opts, message, evidence) {
+  const cls = classifyAuthScreen(snap);
+  return { ok: true, askUser: true, secureCard: true, sensitive: ["password"],
+    steps: run.steps, message,
+    secureOrigin: cls.origin || originOf(snap && snap.url),
+    secureDestination: opts.destination || "chrome",
+    secureSubmit: opts.submit === true,
+    secureService: opts.serviceName || opts.siteName || "",
+    authForm: "login",
+    verification: { verified: true, evidence } };
+}
+
 /**
  * Registration: site home -> Sign up click -> safe fields one
- * by one -> STOP at password/OTP/captcha and before the final
- * submit (approval). Never a direct signup URL.
+ * by one -> STOP at the new password/OTP/captcha and before
+ * the final submit (approval). Never a direct signup URL.
+ * A login form already on the homepage is NOT the signup form:
+ * Sign up / Create account is clicked first (Google: Sign in
+ * -> Create account). Resume reuses the page the user left
+ * (captcha solved) instead of reopening home.
  */
 async function registrationStepByStep(adapter, opts = {}) {
   const run = makeRunner(adapter);
   const siteName = opts.siteName || "the site";
   const root = namedSiteUrl(opts.siteUrl || "");
-  if (!root) return { ok: false, steps: run.steps, message: `Tell me which website to register on, like facebook.com — I'll open it and click Sign up step by step.` };
-  const opened = await run.open(root, `Opening ${siteName}.`);
-  if (!opened.ok) return { ok: false, steps: run.steps, message: `I couldn't open ${siteName}. Nothing was registered.` };
-  const host = new URL(root).hostname.replace(/^www\./, "");
-  let snap = await run.settle("sign up register", host, "Looking at the page.");
+  if (!root && !opts.resume) return { ok: false, steps: run.steps, message: `Tell me which website to register on, like facebook.com — I'll open it and click Sign up step by step.` };
+  const resumeBase = { flow: "register-account", siteName,
+    siteUrl: root || opts.siteUrl || "", destination: opts.destination || "" };
+  let snap;
+  if (opts.resume) {
+    snap = await run.settle("sign up register", "", "Resuming on the same page.");
+  } else {
+    const opened = await run.open(root, `Opening ${siteName}.`);
+    if (!opened.ok) return { ok: false, steps: run.steps, message: `I couldn't open ${siteName}. Nothing was registered.` };
+    const host = new URL(root).hostname.replace(/^www\./, "");
+    snap = await run.settle("sign up register", host, "Looking at the page.");
+  }
   if (!snap) return { ok: false, steps: run.steps, message: `${siteName} didn't load, so I couldn't start registration.` };
-  if (snap.blockers && snap.blockers.captcha) {
-    await run.ask("captcha", "There's a human check — that step is yours.");
-    return { ok: false, askUser: true, steps: run.steps,
-      message: `${siteName} is showing a captcha/human check. Please complete it yourself, then ask me again.` };
-  }
-  const hasForm = (s) => (s.elements || []).some((e) => isTextbox(e)
-    && /e ?mail|name|user ?name|phone/.test(elName(e)));
-  if (!hasForm(snap)) {
+  for (let hop = 0; hop < 4; hop += 1) {
+    const cls = classifyAuthScreen(snap);
+    if (["captcha", "passkey", "two-factor"].includes(cls.kind)) {
+      const stop = await authUserStop(run, adapter, snap, cls, resumeBase, `on ${siteName}`);
+      if (stop) return stop;
+      snap = await run.settle("sign up register", "", "Checking after captcha.");
+      if (!snap) break;
+      continue;
+    }
+    if (cls.authForm.kind === "signup") break;
+    // Not a signup form yet (login form / homepage / chooser):
+    // click Sign up / Create account — never fill a login form
+    // and call it registration.
     const signUp = findElement(snap,
-      [/^sign up/, /^register/, /create (an? )?account/, /^join( now)?$/, /create new account/],
+      [/^sign up/, /^register/, /create (an? |a new |your )?account/, /^create new account$/, /^join now$/],
       { clickable: true });
-    if (!signUp) return { ok: false, steps: run.steps,
-      message: `I opened ${siteName} but couldn't find a Sign up or Register button, so I didn't click anything else.` };
-    const clicked = await run.click(signUp, "Sign up", "Clicking Sign up.");
-    if (!clicked.clicked) return { ok: false, steps: run.steps, message: `I couldn't click Sign up on ${siteName}.` };
-    snap = await run.settle("email name password", "", "Looking at the form.");
-    if (!snap) return { ok: false, steps: run.steps, message: "The sign-up form didn't load, so I stopped there." };
+    if (signUp) {
+      const clicked = await run.click(signUp, "Sign up", "Clicking Sign up.");
+      if (!clicked.clicked) return { ok: false, steps: run.steps, message: `I couldn't click Sign up on ${siteName}.` };
+      snap = await run.settle("email name password", "", "Looking at the form.");
+      if (!snap) return { ok: false, steps: run.steps, message: "The sign-up form didn't load, so I stopped there." };
+      continue;
+    }
+    // Google shape: no Sign up on the home page — Sign in first,
+    // then Create account on the sign-in/chooser screen.
+    const signIn = findElement(snap, [/^sign in$/, /^log in$/, /sign in/], { clickable: true });
+    if (signIn && hop === 0) {
+      const clicked = await run.click(signIn, "Sign in", "Clicking Sign in to reach Create account.");
+      if (!clicked.clicked) break;
+      snap = await run.settle("create account", "", "Looking for Create account.");
+      if (!snap) break;
+      continue;
+    }
+    break;
   }
+  if (!snap) return { ok: false, steps: run.steps, message: "The sign-up form didn't load, so I stopped there." };
+  const form = classifyAuthForm(snap);
+  if (form.kind === "login")
+    return { ok: false, askUser: true, steps: run.steps,
+      message: `I opened ${siteName} but only found its login form, not a sign-up form, so I didn't fill anything — filling a login form would not create an account. Point me at the Sign up / Create account button and I'll continue.`,
+      verification: { verified: false, evidence: "login form distinguished from signup form; nothing filled" } };
   const details = opts.details || {};
   const filled = [];
   for (const [key, patterns, pretty] of SAFE_FIELD_PATTERNS) {
@@ -1126,15 +1418,23 @@ async function registrationStepByStep(adapter, opts = {}) {
     if (!value) continue;
     const el = findElement(snap, patterns, { textbox: true });
     if (!el || el.type === "password") continue;
+    if (String(el.value || "") === value) { filled.push(pretty); continue; }
     const typed = await run.type(el, pretty, value, `Typing your ${pretty}.`);
     if (typed.typed && typed.verified) filled.push(pretty);
     snap = await run.snapshot(pretty, "Checking the form.");
+    if (!snap) break;
   }
-  const sensitive = (snap.elements || []).some((e) => e.type === "password")
-    || /verification code|one time code|\botp\b/i.test(String(snap.text || ""));
+  const cls = snap ? classifyAuthScreen(snap) : { kind: "unknown" };
+  if (snap && ["captcha", "passkey", "two-factor"].includes(cls.kind)) {
+    const stop = await authUserStop(run, adapter, snap, cls, resumeBase, `on ${siteName}`);
+    if (stop) return stop;
+  }
+  const sensitive = Boolean(snap) && ((snap.elements || []).some((e) => e.type === "password")
+    || /verification code|one time code|\botp\b/i.test(String(snap.text || "")));
   await run.ask("password / submit approval",
     "Password and the final step are yours to approve.");
-  const approved = !sensitive && typeof adapter.askApproval === "function"
+  const approved = !sensitive && form.kind === "signup"
+    && typeof adapter.askApproval === "function"
     ? await adapter.askApproval({
         title: `Finish registering on ${siteName}?`,
         message: filled.length ? `Filled: ${filled.join(", ")}.` : "The sign-up form is open.",
@@ -1143,13 +1443,14 @@ async function registrationStepByStep(adapter, opts = {}) {
     : false;
   if (!approved) {
     return { ok: true, askUser: true, stoppedBeforeSubmit: true, steps: run.steps,
+      authForm: form.kind,
       message: `The ${siteName} sign-up form is open${filled.length ? ` and I filled your ${filled.join(", ")} step by step` : ""}. ${sensitive
-        ? "Now type your password (and any code) yourself — I never type those — then press the final button."
+        ? "Now type your new password yourself on the site (and confirm it if asked) — a new signup password never goes through the secure card, and I never type it — then press the final button."
         : "I stopped before the final button — check the form, then approve or press it yourself."}`,
-      verification: { verified: true, evidence: "registration reached by Sign up click; safe fields typed/verified; stopped before password/submit" } };
+      verification: { verified: true, evidence: "signup form reached by Sign up click (login form not filled); safe fields typed/verified; stopped before new password/submit" } };
   }
   const submit = findElement(snap,
-    [/^sign up/, /^register/, /create (an? )?account/, /^join/], { clickable: true });
+    [/^sign up/, /^register/, /create (an? |a new |your )?account/, /^join now$/], { clickable: true });
   if (!submit) return { ok: false, steps: run.steps, message: "You approved, but I couldn't find the final Register button. The form is still on screen." };
   const clicked = await run.click(submit, "Register", "Submitting, as you approved.");
   const after = await run.settle("welcome verify", "", "Checking registration.");
@@ -1177,116 +1478,251 @@ function googleSignInSteps(serviceName = "Google") {
 
 /**
  * Google sign-in in the user's own Chrome (extension adapter):
- * service home -> Sign in click -> email type/verify -> Next
- * click -> password page = secure card (askUser, sensitive).
- * Already signed in (inbox/Drive/Calendar visible) is done.
- * Captcha: simple checkbox tick, puzzle asks the user.
- * Never a direct accounts.google.com URL shortcut.
+ * service home -> Sign in click -> [account chooser] -> email
+ * type/verify -> Next -> password page = secure card.
+ * Chooser: only the account the user named is clicked; with no
+ * named account Kelik asks, never guesses. Passkey/2FA/captcha
+ * are the user's step with resume state. Already signed in is
+ * done. Resume reuses the current tab/page (captcha solved,
+ * passkey/2FA done) — no reopen, no retyping. Never a direct
+ * accounts.google.com URL shortcut.
  */
 async function googleSignInStepByStep(adapter, opts = {}) {
   const run = makeRunner(adapter);
   const serviceName = opts.serviceName || "Google";
   const homeUrl = opts.homeUrl || "https://www.google.com/";
   const email = String(opts.email || "").trim();
-  const opened = await run.open(homeUrl, `Opening ${serviceName} in your Chrome.`);
-  if (!opened.ok) return { ok: false, steps: run.steps,
-    message: `I couldn't open ${serviceName} in your Chrome. Nothing was typed.` };
-  let snap = await run.settle("sign in email", "google.com", "Looking at the page.");
+  const resumeBase = { flow: "google-sign-in", service: opts.service || "",
+    serviceName, homeUrl, email, submit: opts.submit === true,
+    destination: "chrome" };
+  let snap;
+  if (opts.resume) {
+    snap = await run.settle("sign in email password", "google.com", "Resuming on the same page in your Chrome.");
+  } else {
+    const opened = await run.open(homeUrl, `Opening ${serviceName} in your Chrome.`);
+    if (!opened.ok) return { ok: false, steps: run.steps,
+      message: `I couldn't open ${serviceName} in your Chrome. Nothing was typed.` };
+    snap = await run.settle("sign in email", "google.com", "Looking at the page.");
+  }
   if (!snap) return { ok: false, steps: run.steps,
     message: `${serviceName} didn't load in your Chrome, so I stopped instead of guessing.` };
   const screenText = (s) => `${(s && s.title) || ""} ${String((s && s.text) || "").slice(0, 1000)} ${(s && s.url) || ""}`;
   const signedIn = (s) => Boolean(s) && !looksLikeLogin(s)
     && (/mail\.google\.|drive\.google\.|calendar\.google\./i.test(String(s.url || ""))
       && /inbox|compose|my drive|calendar|search mail|new event/i.test(screenText(s)));
-  if (signedIn(snap)) {
-    await run.verify("already signed in", true, "Already signed in.");
-    return { ok: true, steps: run.steps,
-      message: `You're already signed in to ${serviceName} in your Chrome — it's open there.`,
-      verification: { verified: true, evidence: "service inbox/home visible in user Chrome; no login wall" } };
-  }
   const emailBox = (s) => findElement(s, [/email or phone/, /e ?mail/, /^email$/], { textbox: true })
     || (s.elements || []).find((e) => e.type === "email" && isTextbox(e)) || null;
-  const passwordBox = (s) => (s.elements || []).some((e) => e.type === "password");
-  if (!emailBox(snap) && !passwordBox(snap)) {
+  for (let hop = 0; hop < 6; hop += 1) {
+    if (signedIn(snap)) {
+      await run.verify("already signed in", true, "Already signed in.");
+      return { ok: true, steps: run.steps,
+        message: `You're already signed in to ${serviceName} in your Chrome — it's open there.`,
+        verification: { verified: true, evidence: "service inbox/home visible in user Chrome; no login wall" } };
+    }
+    const cls = classifyAuthScreen(snap);
+    if (cls.kind === "blocked")
+      return { ok: false, askUser: true, steps: run.steps,
+        message: `Google blocked sign-in in this Chrome window ("browser may not be secure"). I won't spoof that. Try your normal Chrome profile, or connect ${serviceName} in Settings → Connectors.`,
+        verification: { verified: false, evidence: "Google secure-browser block seen in user Chrome" } };
+    if (["captcha", "passkey", "two-factor"].includes(cls.kind)) {
+      const stop = await authUserStop(run, adapter, snap, cls, resumeBase, "in your Chrome");
+      if (stop) return stop;
+      snap = await run.settle("password email", "google.com", "Checking after captcha.");
+      if (!snap) break;
+      continue;
+    }
+    if (cls.kind === "chooser") {
+      const accounts = cls.accounts || [];
+      const match = email
+        ? (snap.elements || []).find((e) => isClickable(e)
+            && elLabel(e).toLowerCase().includes(email.toLowerCase()))
+        : null;
+      if (match) {
+        const clicked = await run.click(match, email, "Clicking your account.");
+        if (!clicked.clicked) return { ok: false, steps: run.steps,
+          message: `I saw your account ${email} in the chooser but couldn't click it. Nothing was typed.` };
+        snap = await run.settle("password welcome", "google.com", "Looking for the password page.");
+        if (!snap) break;
+        continue;
+      }
+      if (email) {
+        const another = findElement(snap, [/use another account/], { clickable: true });
+        if (another) {
+          const clicked = await run.click(another, "Use another account", "Clicking Use another account.");
+          if (!clicked.clicked) break;
+          snap = await run.settle("email or phone", "google.com", "Looking at the sign-in page.");
+          if (!snap) break;
+          continue;
+        }
+      }
+      await run.ask("choose account", "Kaunsa account use karun?");
+      return { ok: false, askUser: true, steps: run.steps,
+        resumeState: { ...resumeBase, type: "chooser", stage: "chooser",
+          origin: cls.origin },
+        message: `Google is showing the account chooser in your Chrome${accounts.length ? ` (${accounts.join(", ")})` : ""}. Which account should I sign in with? Tell me the email and I'll click only that one — I won't guess.`,
+        verification: { verified: false, evidence: "account chooser detected; no account guessed" } };
+    }
+    if (cls.kind === "password")
+      return secureCardResult(run, snap, { ...opts, destination: "chrome" },
+        `The ${serviceName} password page is open in your Chrome. Now type your password in the secure card below and press OK — I will fill the highlighted field in your Chrome and never store it.`,
+        "password field reached in user Chrome; secure card bound to this origin");
+    if (cls.kind === "signup")
+      return { ok: false, askUser: true, steps: run.steps,
+        message: `This is Google's create-account (sign-up) form, not sign-in, so I didn't fill it or ask for a password. Say "create a Google account" if you want sign-up, or go back to sign-in and say continue.`,
+        verification: { verified: false, evidence: "signup form distinguished from login; nothing filled" } };
+    const box = emailBox(snap);
+    if (box) {
+      if (!email) {
+        await run.ask("email address", "Email address chahiye.");
+        return { ok: false, askUser: true, steps: run.steps,
+          resumeState: { ...resumeBase, type: "email", stage: "email", origin: cls.origin },
+          message: `The ${serviceName} sign-in page is open in your Chrome. Which email should I put in? Tell me and I'll type it step by step.` };
+      }
+      if (String(box.value || "").trim().toLowerCase() !== email.toLowerCase()) {
+        const typed = await run.type(box, "email box", email, "Typing your email.");
+        if (!typed.typed || !typed.verified) return { ok: false, steps: run.steps,
+          message: "I typed the email in your Chrome but couldn't confirm it's in the box, so I stopped before Next." };
+        snap = await run.snapshot("next", "Checking the email.");
+        if (!snap) break;
+      }
+      const next = findElement(snap, [/^next$/], { clickable: true });
+      if (!next) return { ok: false, steps: run.steps,
+        message: "Your email is in the box in your Chrome, but I couldn't find the Next button. Press Next yourself, then say continue." };
+      const nextClick = await run.click(next, "Next", "Clicking Next.");
+      if (!nextClick.clicked) return { ok: false, steps: run.steps,
+        message: "Your email is typed in your Chrome, but I couldn't click Next. Press it yourself, then say continue." };
+      snap = await run.settle("password welcome", "google.com", "Looking for the password page.");
+      if (!snap) break;
+      if (/couldn.t find your google account|enter a valid email/i.test(screenText(snap)))
+        return { ok: false, steps: run.steps,
+          message: `Google says it couldn't find that account for ${email}. Check the email and ask again — nothing else was typed.` };
+      continue;
+    }
     const signIn = findElement(snap, [/^sign in$/, /^log in$/, /sign in/], { clickable: true });
     if (signIn) {
       const clicked = await run.click(signIn, "Sign in", "Clicking Sign in.");
       if (!clicked.clicked) return { ok: false, steps: run.steps,
         message: `I saw Sign in in your Chrome but couldn't click it. Nothing was typed.` };
       snap = await run.settle("email or phone", "google.com", "Looking at the sign-in page.");
+      if (!snap) break;
+      continue;
     }
-  }
-  if (/couldn.t sign you in|browser or app may not be secure/i.test(screenText(snap))) {
-    return { ok: false, askUser: true, steps: run.steps,
-      message: `Google still blocked sign-in in this Chrome window ("browser may not be secure"). I won't spoof that. Try your normal Chrome profile, or connect ${serviceName} in Settings → Connectors.`,
-      verification: { verified: false, evidence: "Google secure-browser block seen in user Chrome" } };
-  }
-  if (snap && snap.blockers && snap.blockers.captcha) {
-    const cap = typeof adapter.tryCaptchaCheckbox === "function"
-      ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
-    if (!cap || !cap.solved) {
-      await run.ask("captcha", "Captcha puzzle tumhara step hai.");
-      return { ok: false, askUser: true, steps: run.steps,
-        message: "A captcha appeared in your Chrome. I tried the simple checkbox; please solve the puzzle yourself, then ask again and I'll continue from there." };
-    }
-    snap = await run.settle("email or phone", "google.com", "Checking after captcha.");
-  }
-  if (passwordBox(snap)) {
-    await run.ask("secure card password", "Password secure card se ayega.");
-    return { ok: true, askUser: true, secureCard: true, sensitive: ["password"], steps: run.steps,
-      message: `The ${serviceName} password page is open in your Chrome. Now type your password in the secure card below and press OK — I will fill the highlighted field in your Chrome and never store it.`,
-      verification: { verified: true, evidence: "password field reached in user Chrome; secure card asked" } };
-  }
-  const box = emailBox(snap);
-  if (!box) return { ok: false, steps: run.steps,
-    message: `I opened ${serviceName} in your Chrome but couldn't find the email box, so I didn't type anything. The page is on screen — tell me what you see.` };
-  if (!email) {
-    await run.ask("email address", "Email address chahiye.");
-    return { ok: false, askUser: true, steps: run.steps,
-      message: `The ${serviceName} sign-in page is open in your Chrome. Which email should I put in? Tell me and I'll type it step by step.` };
-  }
-  const typed = await run.type(box, "email box", email, "Typing your email.");
-  if (!typed.typed || !typed.verified) return { ok: false, steps: run.steps,
-    message: "I typed the email in your Chrome but couldn't confirm it's in the box, so I stopped before Next." };
-  snap = await run.snapshot("next", "Checking the email.");
-  const next = findElement(snap, [/^next$/], { clickable: true });
-  if (!next) return { ok: false, steps: run.steps,
-    message: "Your email is in the box in your Chrome, but I couldn't find the Next button. Press Next yourself, then ask again." };
-  const nextClick = await run.click(next, "Next", "Clicking Next.");
-  if (!nextClick.clicked) return { ok: false, steps: run.steps,
-    message: "Your email is typed in your Chrome, but I couldn't click Next. Press it yourself, then ask again." };
-  snap = await run.settle("password welcome", "google.com", "Looking for the password page.");
-  if (/couldn.t find your google account|enter a valid email/i.test(screenText(snap))) {
-    return { ok: false, steps: run.steps,
-      message: `Google says it couldn't find that account for ${email}. Check the email and ask again — nothing else was typed.` };
-  }
-  if (/couldn.t sign you in|browser or app may not be secure/i.test(screenText(snap))) {
-    return { ok: false, askUser: true, steps: run.steps,
-      message: `I filled your email and clicked Next in your Chrome, but Google still blocked sign-in ("browser may not be secure"). I won't spoof that — try your normal Chrome profile, or Settings → Connectors.` };
-  }
-  if (snap && snap.blockers && snap.blockers.captcha) {
-    const cap = typeof adapter.tryCaptchaCheckbox === "function"
-      ? await adapter.tryCaptchaCheckbox().catch(() => null) : null;
-    if (!cap || !cap.solved) {
-      await run.ask("captcha", "Captcha puzzle tumhara step hai.");
-      return { ok: false, askUser: true, steps: run.steps,
-        message: "Email bhar kar Next daba diya in your Chrome, then a captcha appeared. I tried the simple checkbox — please solve the puzzle yourself, then ask again and I'll continue." };
-    }
-    snap = await run.settle("password", "google.com", "Checking after captcha.");
-  }
-  if (passwordBox(snap) || /enter your password|welcome/i.test(screenText(snap))) {
-    await run.ask("secure card password", "Password secure card se ayega.");
-    return { ok: true, askUser: true, secureCard: true, sensitive: ["password"], steps: run.steps,
-      message: `Email bhar diya hai in your Chrome and clicked Next. Now type your password in the secure card below and press OK — I will fill the highlighted field in your Chrome and never store it.`,
-      verification: { verified: true, evidence: "email typed/verified in user Chrome, Next clicked, password page reached; secure card asked" } };
-  }
-  if (signedIn(snap)) {
-    return { ok: true, steps: run.steps,
-      message: `Signed in to ${serviceName} in your Chrome — it's open there.`,
-      verification: { verified: true, evidence: "service home visible after Next in user Chrome" } };
+    break;
   }
   return { ok: false, steps: run.steps,
-    message: `I filled your email and clicked Next in your Chrome, but the next page isn't the password page I expected, so I stopped. The page is on screen — tell me what you see.` };
+    message: `I opened ${serviceName} in your Chrome but the page isn't a sign-in, chooser, passkey or verification screen I recognise, so I stopped instead of guessing. The page is on screen — tell me what you see.` };
+}
+
+/**
+ * Generic site login (Facebook etc.): site home -> Sign in
+ * click if needed -> email/username -> Next if split form ->
+ * password page = secure card. A signup form is never filled
+ * as a login; captcha/passkey/2FA/chooser stop with resume
+ * state. Resume reuses the current page.
+ */
+async function loginStepByStep(adapter, opts = {}) {
+  const run = makeRunner(adapter);
+  const siteName = opts.siteName || "the site";
+  const root = namedSiteUrl(opts.siteUrl || "");
+  const details = opts.details || {};
+  const email = String(opts.email || details.email || "").trim();
+  const resumeBase = { flow: "login", siteName, siteUrl: root || opts.siteUrl || "",
+    email, submit: opts.submit === true, destination: opts.destination || "" };
+  let snap;
+  if (opts.resume) {
+    snap = await run.settle("log in email password", "", "Resuming on the same page.");
+  } else if (root) {
+    const opened = await run.open(root, `Opening ${siteName}.`);
+    if (!opened.ok) return { ok: false, steps: run.steps, message: `I couldn't open ${siteName}. Nothing was typed.` };
+    snap = await run.settle("log in email password", new URL(root).hostname.replace(/^www\./, ""), "Looking at the page.");
+  } else {
+    snap = await run.settle("log in email password", "", "Looking at the page.");
+  }
+  if (!snap) return { ok: false, steps: run.steps, message: `${siteName} didn't load, so I couldn't start login.` };
+  for (let hop = 0; hop < 6; hop += 1) {
+    const cls = classifyAuthScreen(snap);
+    if (["captcha", "passkey", "two-factor"].includes(cls.kind)) {
+      const stop = await authUserStop(run, adapter, snap, cls, resumeBase, `on ${siteName}`);
+      if (stop) return stop;
+      snap = await run.settle("log in email password", "", "Checking after captcha.");
+      if (!snap) break;
+      continue;
+    }
+    if (cls.kind === "signup")
+      return { ok: false, askUser: true, steps: run.steps, authForm: "signup",
+        message: `This is ${siteName}'s sign-up form, not its login form, so I didn't fill it or ask for a password through the secure card. Say "sign up for ${siteName}" for registration, or open the login form and say continue.`,
+        verification: { verified: false, evidence: "signup form distinguished from login form; nothing filled" } };
+    if (cls.kind === "chooser") {
+      const match = email
+        ? (snap.elements || []).find((e) => isClickable(e)
+            && elLabel(e).toLowerCase().includes(email.toLowerCase()))
+        : null;
+      if (match) {
+        const clicked = await run.click(match, email, "Clicking your account.");
+        if (!clicked.clicked) break;
+        snap = await run.settle("password", "", "Looking for the password page.");
+        if (!snap) break;
+        continue;
+      }
+      await run.ask("choose account", "Kaunsa account use karun?");
+      return { ok: false, askUser: true, steps: run.steps,
+        resumeState: { ...resumeBase, type: "chooser", stage: "chooser", origin: cls.origin },
+        message: `${siteName} is showing an account chooser${cls.accounts.length ? ` (${cls.accounts.join(", ")})` : ""}. Which account should I use? Tell me and I'll click only that one.`,
+        verification: { verified: false, evidence: "account chooser detected; no account guessed" } };
+    }
+    const hasPw = cls.kind === "password";
+    const emailEl = findElement(snap, [/email or phone/, /e ?mail/, /user ?name/, /phone/], { textbox: true });
+    if (emailEl && (email || details.username)) {
+      const value = email || details.username;
+      if (String(emailEl.value || "").trim() !== value) {
+        if (typeof adapter.fillForm === "function") {
+          const r = await adapter.fillForm({ email, username: details.username || "" }).catch(() => null);
+          if (r && r.authForm === "signup") continue; // reclassify next hop
+        } else {
+          const typed = await run.type(emailEl, "email box", value, "Typing your email.");
+          if (!typed.typed || !typed.verified)
+            return { ok: false, steps: run.steps, message: `I typed your email on ${siteName} but couldn't confirm it's in the box, so I stopped.` };
+        }
+        snap = await run.snapshot("password next", "Checking the form.");
+        if (!snap) break;
+        const cls2 = classifyAuthScreen(snap);
+        if (cls2.kind === "password")
+          return secureCardResult(run, snap, opts,
+            `Your email is in on ${siteName}. Now type your password in the secure card below and press OK — I will fill the highlighted field and never store it.`,
+            "email typed/verified; password field reached; secure card bound to this origin");
+        if (["captcha", "passkey", "two-factor", "chooser", "signup"].includes(cls2.kind)) continue;
+      } else if (hasPw) {
+        return secureCardResult(run, snap, opts,
+          `The ${siteName} login form is open with your email already in. Now type your password in the secure card below and press OK — I will fill the highlighted field and never store it.`,
+          "login form with email present; secure card bound to this origin");
+      }
+      const next = findElement(snap, [/^next$/, /^continue$/], { clickable: true });
+      if (next && !hasPw) {
+        const clicked = await run.click(next, "Next", "Clicking Next.");
+        if (!clicked.clicked) break;
+        snap = await run.settle("password", "", "Looking for the password page.");
+        if (!snap) break;
+        continue;
+      }
+      if (hasPw) continue;
+      break;
+    }
+    if (hasPw)
+      return secureCardResult(run, snap, opts,
+        `The ${siteName} password page is open. Now type your password in the secure card below and press OK — I will fill the highlighted field and never store it.`,
+        "password field reached; secure card bound to this origin");
+    const signIn = findElement(snap, [/^sign in$/, /^log in$/, /^login$/, /sign in/, /log in/], { clickable: true });
+    if (signIn) {
+      const clicked = await run.click(signIn, "Sign in", "Clicking Sign in.");
+      if (!clicked.clicked) break;
+      snap = await run.settle("email password", "", "Looking at the login form.");
+      if (!snap) break;
+      continue;
+    }
+    break;
+  }
+  return { ok: false, steps: run.steps,
+    message: `I opened ${siteName} but couldn't find its login form, so I didn't type anything. The page is on screen — tell me what you see.` };
 }
 
 /** "skip ad" on the playing page (Zain PC): read screen,
@@ -1326,6 +1762,103 @@ async function skipAdStepByStep(adapter) {
 }
 
 
+/** Spotify/Facebook play: open THAT site, search there, click
+ * the title-matched result, verify Pause/playing on screen.
+ * Never falls back to YouTube. Login wall = ask user. */
+async function playOnSiteOnce(adapter, song, site) {
+  song = cleanSongQuery(song);
+  const run = makeRunner(adapter);
+  const cur = await adapter.snapshot(site.name).catch(() => null);
+  if (!cur || !hostMatches(cur.url, site.host)) {
+    const opened = await run.open(site.url, `Opening ${site.name}.`);
+    if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],
+      message: `I couldn't open ${site.name}. Nothing was played — I did not switch to YouTube.` };
+  } else {
+    await run.verify("current tab", true, `Already on ${site.name} — working there.`);
+  }
+  let resultTitle = "";
+  const decide = (snap, ctx) => {
+    const unexpected = unexpectedScreenDecision(snap, ctx);
+    if (unexpected) return unexpected;
+    const words = [...new Set(norm(song).split(" ").filter((w) => w.length > 2 && w !== "song"))];
+    const titleText = norm(`${snap.title || ""} ${String(snap.text || "").slice(0, 600)}`);
+    const matches = words.length
+      && words.filter((w) => titleText.includes(w)).length / words.length >= 0.5;
+    const pause = findElement(snap, [/^pause( video| track)?$/], { clickable: true });
+    const play = findElement(snap, [/^play( video| track)?$/], { clickable: true });
+    if (ctx.clickedResult || ctx.playClicked) {
+      if ((pause && matches) || (snap.video && snap.video.paused === false && matches))
+        return { type: "done", reason: `Screen par ${site.name} mein "${resultTitle || song}" chal raha hai, Pause/playing confirm.`,
+          message: `Playing ${resultTitle || song} on ${site.name} now.` };
+      if (play && !ctx.playClicked)
+        return { type: "click", element: play, label: "Play", ctx: { playClicked: true },
+          reason: `${site.name} par result khul gaya hai lekin ruka hua hai, Play click kar raha hun.` };
+      if (ctx.waits < 6) return { type: "wait", reason: "Playing confirm karne ke liye screen phir parhta hun." };
+      return { type: "fail", reason: `${site.name} par playing confirm nahi hua.`,
+        message: `I opened the result on ${site.name} step by step but couldn't confirm it's playing. It is on screen — press Play if it hasn't started. I did not switch to YouTube.` };
+    }
+    const box = findElement(snap, SEARCH_BOX, { textbox: true })
+      || findElement(snap, [/search/, /what do you want to play/], { textbox: true });
+    if (!box && !ctx.searched && !ctx.searchNavClicked) {
+      // Spotify home has a Search nav button before the input.
+      const nav = findElement(snap, [/^search$/], { clickable: true });
+      if (nav) return { type: "click", element: nav, label: "Search",
+        ctx: { searchNavClicked: true, waits: 0 },
+        reason: `${site.name} par pehle Search button click kar raha hun, phir search bar ayega.` };
+    }
+    if (!box && looksLikeLogin(snap))
+      return { type: "fail", askUser: true,
+        reason: `${site.name} login maang raha hai, search bar nahi hai.`,
+        message: `${site.name} is asking you to sign in before searching. Please sign in yourself (password is always yours), then ask me again and I'll play it on ${site.name} — not YouTube.` };
+    if (ctx.searched) {
+      const best = visibleSongElement(snap, song) || bestVideoElement(snap, song);
+      if (best) {
+        resultTitle = String(best.name ?? best.text).trim().replace(/^play\s+/i, "");
+        return { type: "click", element: best, label: String(best.name ?? best.text),
+          ctx: { clickedResult: true, waits: 0 },
+          reason: `${site.name} results mein "${resultTitle}" match karta hai, usi par click kar raha hun.` };
+      }
+      if (ctx.scrolls < 1 && typeof adapter.scroll === "function")
+        return { type: "scroll", direction: "down", reason: "Results mein match nahi dikha, scroll karke phir parhta hun." };
+      if (ctx.waits < 4) return { type: "wait", reason: "Results load ho rahe hain, screen phir parhta hun." };
+      return { type: "fail", reason: `${site.name} results mein title match nahi mila.`,
+        message: `I searched ${site.name} for "${song}" step by step, but no result matched, so I didn't click a wrong one or switch to YouTube. The results are on screen — tell me which one.` };
+    }
+    if (box) {
+      if (ctx.typed && searchValueOk(song, box.value || "")) {
+        if (site.key === "spotify") {
+          // Spotify filters as you type; Enter can start the
+          // top result unasked — wait for results, then click.
+          ctx.searched = true;
+          return { type: "wait", reason: "Spotify mein likh diya, results screen par parh raha hun." };
+        }
+        const submit = searchSubmitDecision(snap, ctx, song, box);
+        if (submit) return submit;
+        ctx.searched = true;
+        return { type: "wait", reason: "Search bhej diya, results parh raha hun." };
+      }
+      if (!ctx.boxClicked)
+        return { type: "click", element: box, label: "search box", ctx: { boxClicked: true },
+          reason: `${site.name} ka search bar dikh raha hai, mouse wahan le ja kar click kar raha hun.` };
+      return { type: "type", element: box, label: "search box", text: song,
+        ctx: { typed: true },
+        reason: `${site.name} search bar mein "${song}" likh raha hun.` };
+    }
+    if (ctx.waits < 12) return { type: "wait", reason: "Search bar abhi nahi dikha, page load ka wait kar raha hun." };
+    return { type: "fail", reason: `${site.name} search bar nahi mila.`,
+      message: `I opened ${site.name} but couldn't find its search bar, so I didn't type or click anything else — and I did not switch to YouTube.` };
+  };
+  const out = await runDecisionLoop(run, adapter, decide,
+    { hint: song, host: site.host, narration: `Looking at ${site.name}.`, maxSteps: 30 });
+  await run.verify("playing", out.ok, out.ok ? "It's playing." : "I couldn't confirm it's playing.");
+  return { ok: out.ok, cancelled: Boolean(out.cancelled), askUser: Boolean(out.askUser),
+    site: site.key, steps: run.steps, decisions: out.decisions,
+    title: resultTitle || undefined, message: out.message,
+    verification: { verified: out.ok, evidence: out.ok
+      ? `decision loop on ${site.name}: searched by typing, title-matched result clicked, playing verified on screen (no YouTube)`
+      : `decision loop on ${site.name} stopped honestly; playing not confirmed (no YouTube fallback)` } };
+}
+
 /** Persistent retry (Zain rule, truly): until verified done
  * Kelik does not stop or ask the user to repeat. Varied
  * strategies between attempts: wait+re-read, scroll, reload,
@@ -1340,7 +1873,9 @@ async function persistentRetry(adapter, label, attemptFn) {
       return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     last = await attemptFn(attempt);
     if (last && last.ok) return last;
-    if (last && (last.cancelled || last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
+    // Timed out: the attempt may still have acted in the tab.
+    // Retrying it is how the same action ran twice.
+    if (last && (last.cancelled || last.timedOut || last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
     if (taskCancelled(adapter))
       return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     if (attempt === 4 || Date.now() - started > 5 * 60 * 1000) break;
@@ -1357,7 +1892,10 @@ async function persistentRetry(adapter, label, attemptFn) {
     message: `${String(last.message || "I kept trying but couldn't confirm it.").replace(/\s*(Say it once more[^.]*\.|tell me which[^.]*\.|ask me again[^.]*\.)/gi, "")} I tried 4 different ways myself and read the screen each time — I won't claim it worked. The page is on screen; tell me what you see and I will continue from there.` };
   return last;
 }
-async function playSongStepByStep(adapter, song) {
+async function playSongStepByStep(adapter, song, opts = {}) {
+  const site = PLAY_SITES[opts.site] || playSiteFromRequest(opts.request || "") || PLAY_SITES.youtube;
+  if (site.key !== "youtube")
+    return persistentRetry(adapter, `play-${site.key}`, () => playOnSiteOnce(adapter, song, site));
   return persistentRetry(adapter, "play-song", () => playSongOnce(adapter, song));
 }
 async function searchStepByStep(adapter, query, opts = {}) {
@@ -1366,10 +1904,13 @@ async function searchStepByStep(adapter, query, opts = {}) {
 
 module.exports = {
   isShortcutUrl, namedSiteUrl,
-  songSteps, searchSteps, cleanSongQuery, gmailSteps, subscribeSteps, registrationSteps,
+  songSteps, playSteps, PLAY_SITES, playSiteFromRequest, playOnSiteOnce,
+  screenChanged, elementStateSignature, gmailSentEvidence,
+  searchSteps, cleanSongQuery, gmailSteps, subscribeSteps, registrationSteps,
   googleSignInSteps,
   findElement, bestVideoElement, visibleSongElement, titleScore, looksLikeLogin,
+  classifyAuthForm, classifyAuthScreen, originOf,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep,
   runDecisionLoop, unexpectedScreenDecision, screenSummary,
-  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
+  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep, loginStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
 };

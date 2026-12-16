@@ -35,9 +35,10 @@ const { createExtensionBridge } = require("./extension-bridge.cjs");
 const googleRouting = require("./google-routing.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
 const { createTaskLog } = require("./task-log.cjs");
-const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript, buildCursorOverlayScript, buildTypeInSearchScript, buildSnapshotScript, buildClickByIdScript, buildTypeByIdScript, mergeSnapshots } = require("./click-finder.cjs");
+const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript, buildCursorOverlayScript, buildTypeInSearchScript, buildSnapshotScript, buildClickByIdScript, buildTypeByIdScript, mergeSnapshots, buildScrollScript } = require("./click-finder.cjs");
 const { buildFillFormScript } = require("./form-filler.cjs");
-const { buildSecurePasswordScript } = require("./secure-password.cjs");
+const { buildSecurePasswordScript, secureCards } = require("./secure-password.cjs");
+const stepBrowser = require("./step-browser.cjs");
 const { buildCaptchaScript } = require("./captcha.cjs");
 
 const APP_NAME = "Kelik";
@@ -256,6 +257,11 @@ function saveSettings(next) {
   try {
     mkdirSync(app.getPath("userData"), { recursive: true });
     const copy = JSON.parse(JSON.stringify(next || {}));
+    // lastBrowserUrl lives in this file but outside the
+    // normalized settings shape: a settings save must not wipe it.
+    if (!copy.lastBrowserUrl) {
+      try { const prev = JSON.parse(readFileSync(settingsFile(), "utf8")); if (prev && prev.lastBrowserUrl) copy.lastBrowserUrl = prev.lastBrowserUrl; } catch {}
+    }
     if (copy.model && copy.model.apiKey && safeStorage.isEncryptionAvailable()) {
       copy.model.apiKeyEnc = safeStorage.encryptString(String(copy.model.apiKey)).toString("base64");
       delete copy.model.apiKey; // never plain text on disk when OS encryption exists
@@ -772,12 +778,28 @@ const browserPage = {
     return browserControl.run(async () => {
       if (!browserGuest) return { ok: false, verified: false };
       try {
-        return await browserGuest.executeJavaScript(
-          "(function(d){var y0=window.scrollY;window.scrollBy(0,(d==='up'?-1:1)*Math.round(window.innerHeight*0.8));"
-          + "return {ok:true,verified:Math.abs(window.scrollY-y0)>20,scrollYBefore:y0,scrollYAfter:window.scrollY};})("
-          + JSON.stringify(direction === "up" ? "up" : "down") + ")");
+        // Nested scrollers included (app-shell pages where
+        // window.scrollY never moves): click-finder helper.
+        return await browserGuest.executeJavaScript(buildScrollScript(direction));
       } catch { return { ok: false, verified: false }; }
     });
+  },
+  /** Close only the named site's tab/panel (e.g. YouTube) —
+   * never the whole browser/app. Kelik Browser is one guest
+   * page: closing it when it shows that host is tab-only. */
+  async closeTab(host) {
+    const want = String(host || "").replace(/^www\./, "");
+    if (!browserGuest || !want) return { closed: false, notOpen: true };
+    let url = "";
+    try { url = browserGuest.getURL(); } catch {}
+    let matches = false;
+    try {
+      const h = new URL(url).hostname.replace(/^www\./, "");
+      matches = h === want || h.endsWith(`.${want}`);
+    } catch {}
+    if (!matches) return { closed: false, notOpen: true, url };
+    closeKelikBrowserPanel();
+    return { closed: true, url };
   },
   async fillForm(details) {
     return browserControl.run(async () => {
@@ -827,11 +849,14 @@ const browserPage = {
   },
   // Secure-card password: user typed it in Kelik's card; put it
   // into the highlighted password field. Never stored/logged.
-  async fillSecurePassword(password, submit) {
-    return browserControl.run(async () => {
+  async fillSecurePassword(password, binding) {
+    const b = binding && typeof binding === "object" ? binding
+      : { submit: Boolean(binding) };
+    const result = await browserControl.run(async () => {
       if (!browserGuest || !password) return null;
       injectCursorOverlay(browserGuest);
-      const script = buildSecurePasswordScript(password, Boolean(submit));
+      const script = buildSecurePasswordScript(password, b.submit === true,
+        b.origin || "");
       try {
         const r = await browserGuest.executeJavaScript(script);
         if (r && r.found) return r;
@@ -839,6 +864,8 @@ const browserPage = {
           for (const frame of guestFrames()) {
             try {
               const fr = await frame.executeJavaScript(script);
+              // Only a frame on the bound origin may fill; an
+              // origin mismatch there is expected, keep looking.
               if (fr && fr.found) return fr;
             } catch {}
           }
@@ -846,6 +873,19 @@ const browserPage = {
         return r;
       } catch { return null; }
     });
+    if (result && result.filled && result.submitted) {
+      await new Promise((r) => setTimeout(r, 1200));
+      const snap = await browserPage.snapshot().catch(() => null);
+      const cls = snap ? stepBrowser.classifyAuthScreen(snap) : { kind: "unknown" };
+      if (["two-factor", "passkey", "captcha", "chooser"].includes(cls.kind)) {
+        result.nextStep = cls.kind;
+        result.resumeState = { flow: "login", type: cls.kind, stage: cls.kind,
+          origin: cls.origin, destination: "kelik-browser", submit: true };
+        result.askUser = true;
+      } else if (cls.kind === "password") result.nextStep = "password-again";
+      else if (snap && !stepBrowser.looksLikeLogin(snap)) result.nextStep = "signed-in";
+    }
+    return result;
   },
 };
 
@@ -858,7 +898,7 @@ const browserPage = {
  * reached only through the paired extension, or an explicit
  * "open Chrome" command (launch-guarded in execute.cjs).
  */
-function openInKelikBrowser(url) { openKelikBrowser(url); }
+function openInKelikBrowser(url) { return openKelikBrowser(url); }
 /** User-clicked connector sign-in pages only: Settings choice. */
 function openUrlRouted(url) {
   let choice = "kelik";
@@ -972,6 +1012,50 @@ function undock(focus = true) {
   dockedBounds = null;
   if (focus) { mainWindow.show(); mainWindow.focus(); }
 }
+// Captcha/passkey/2FA resume state: when a flow stops at a
+// user step, the next "continue" (or repeating the same login
+// request) resumes that page/flow instead of restarting.
+// 15-minute expiry; cleared on success or secure-card issue.
+let pendingAuthResume = null;
+function resumeForPlan(plan) {
+  if (!pendingAuthResume) return null;
+  if (pendingAuthResume.expiresAt <= Date.now()) { pendingAuthResume = null; return null; }
+  const req = String((plan && plan.request) || "").trim();
+  const cont = /^(continue|kar do|karo|ho gaya|done|ok|okay|yes|haan|aage|resume)( please)?$/i.test(req)
+    || /\b(continue|resume|wahin se|wahi se)\b/i.test(req);
+  const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
+  const sameFlow = (pendingAuthResume.flow === "google-sign-in"
+      && googleNeed && googleNeed.reason === "sign-in")
+    || (pendingAuthResume.flow === "login"
+      && (googleRouting.isSignInRequest(req) || plan.kind === "fill-form"))
+    || (pendingAuthResume.flow === "register-account"
+      && (plan.kind === "register-account" || googleRouting.isSignupRequest(req)));
+  return cont || sameFlow ? pendingAuthResume : null;
+}
+function noteAuthOutcome(result) {
+  if (result && result.resumeState) {
+    pendingAuthResume = { ...result.resumeState,
+      expiresAt: Date.now() + 15 * 60 * 1000 };
+  } else if (result && (result.ok || result.secureCard)) {
+    pendingAuthResume = null;
+  }
+  return result;
+}
+/** Mint the one-time nonce AFTER task logging, so the nonce
+ * itself never lands in the task log or chat record. */
+function attachSecureCard(result, surface) {
+  if (!result || !result.secureCard) return result;
+  const issued = secureCards.issue({
+    origin: result.secureOrigin,
+    destination: result.secureDestination || surface,
+    submit: result.secureSubmit === true,
+    service: result.secureService || "",
+    authForm: result.authForm,
+  });
+  if (!issued) return { ...result, secureCard: false,
+    message: `${result.message} Secure card nahi de saka kyunke page ki site confirm nahi hui — login page khula rakh kar dobara bolo, password kahin nahi bhara.` };
+  return { ...result, secureCardRequest: issued };
+}
 async function runApprovedPlan(plan) {
   const task = plan.__task || null;
   if (task && task.cancelled()) return task.result();
@@ -983,6 +1067,9 @@ async function runApprovedPlan(plan) {
   const narrate = (text) => { if (plan.__task && plan.__task.cancelled()) return;
     narratedSteps.push(String(text || "")); notify("Kelik", text); };
   try {
+    const resume = resumeForPlan(plan);
+    if (resume) plan = { ...plan, resumeState: resume,
+      destination: resume.destination || plan.destination };
     // Extension first when paired+connected: work happens in the
     // user's own Chrome (their logins, visible cursor, Stop in
     // the popup). Not connected -> Kelik Browser below, as before.
@@ -993,7 +1080,8 @@ async function runApprovedPlan(plan) {
     // Chrome extension does it there; otherwise a clear
     // pairing card — no spoofing, no Kelik Browser attempt.
     const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
-    if (googleNeed && !(bridge && bridge.status && bridge.status().connected)) {
+    if (googleNeed && (!(bridge && bridge.status && bridge.status().connected)
+        || plan.destination === "kelik-browser")) {
       const urdu = /\b(karo|kar do|kholo|mein|mere|meri|jao|bhar|likho)\b/i.test(String(plan.request || ""));
       const paired = Boolean(bridge && bridge.status && bridge.status().paired);
       const message = googleRouting.pairingCardMessage(googleNeed.service, { urdu, paired })
@@ -1020,13 +1108,24 @@ async function runApprovedPlan(plan) {
           });
           return answer.response === 0;
         },
-      }).catch(() => null);
+      }).catch((e) => ({ __routeError: e }));
+      if (routed && routed.__routeError) {
+        // The Chrome route threw AFTER it may already have
+        // acted. Falling through to Kelik Browser would run
+        // the same action twice — stop and say so instead.
+        undock(true);
+        if (task && task.cancelled()) return task.result();
+        const failed = { ok: false, message: "Chrome mein kaam ke doran rukawat aa gayi. Jo step ho gaya hai wo dobara nahi karunga — screen check karke phir bolo." };
+        notify("Kelik could not do that", failed.message);
+        return recordTaskOutcome(plan, failed, "chrome", narratedSteps, startedAt);
+      }
       if (routed) {
         notify(routed.ok ? "Kelik finished" : "Kelik could not do that", routed.message);
         // Video playing / work done in Chrome: stay docked so
         // the tab stays visible. Ask/fail: Kelik front again.
         if (!routed.ok || routed.askUser) undock(true);
-        return recordTaskOutcome(plan, routed, "chrome", narratedSteps, startedAt);
+        return attachSecureCard(noteAuthOutcome(
+          recordTaskOutcome(plan, routed, "chrome", narratedSteps, startedAt)), "chrome");
       }
       undock(false);
     }
@@ -1038,6 +1137,7 @@ async function runApprovedPlan(plan) {
       openExternal: openInKelikBrowser,
       openStudioCreate: (brief) => openStudioPanel(brief),
       extensionConnected: Boolean(bridge && bridge.status && bridge.status().connected),
+      extensionPaired: Boolean(bridge && bridge.status && bridge.status().paired),
       chromeRunning,
       trashItem: (file) => shell.trashItem(file),
       showMessage: (title, message, detail) =>
@@ -1067,7 +1167,9 @@ async function runApprovedPlan(plan) {
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
     try { if (browserGuest) browserGuest.executeJavaScript(
       "var h=document.getElementById('kelik-working-host');if(h)h.remove();").catch(() => {}); } catch {}
-    return recordTaskOutcome(plan, result, "kelik-browser", narratedSteps, startedAt);
+    return attachSecureCard(noteAuthOutcome(
+      recordTaskOutcome(plan, result, "kelik-browser", narratedSteps, startedAt)),
+      "kelik-browser");
   } catch (error) {
     const message = String((error && error.message) || error);
     notify("Kelik could not do that", message);
@@ -1531,14 +1633,46 @@ if (!gotLock) {
         // Attached image: configured brain vision first, then
         // Kelik Accounts vision on Cloudflare (login token from
         // the HttpOnly cookie). Honest offline limit inside.
-        fillSecurePassword: async (password, submit) => {
+        // Destination-strict: a card bound to Chrome fills only
+        // in Chrome, a Kelik Browser card only there. No
+        // cross-browser fallback with a password, ever.
+        secureCards,
+        fillSecurePassword: async (password, binding) => {
+          const bridge = getExtensionBridge();
+          if (binding && binding.destination === "chrome") {
+            if (bridge && bridge.status && bridge.status().connected
+                && typeof bridge.fillSecurePassword === "function") {
+              const r = await bridge.fillSecurePassword(password, binding).catch(() => null);
+              if (r) noteAuthOutcome(r);
+              return r;
+            }
+            return { filled: false, submitted: false, found: false,
+              message: "Chrome connected nahi hai, is liye password kahin nahi bhara. Chrome khol kar dobara bolo." };
+          }
+          const r = await browserPage.fillSecurePassword(password, binding);
+          if (r) noteAuthOutcome(r);
+          return r;
+        },
+        // "Give secure card" with no flow result: bind only if
+        // exactly one surface shows a login password field.
+        issueSecureCardForCurrentPage: async () => {
+          const candidates = [];
           const bridge = getExtensionBridge();
           if (bridge && bridge.status && bridge.status().connected
-              && typeof bridge.fillSecurePassword === "function") {
-            const r = await bridge.fillSecurePassword(password, submit).catch(() => null);
-            if (r && r.found) return r;
+              && typeof bridge.snapshotCurrent === "function") {
+            const snap = await bridge.snapshotCurrent().catch(() => null);
+            const cls = snap ? stepBrowser.classifyAuthScreen(snap) : null;
+            if (cls && cls.kind === "password")
+              candidates.push({ origin: cls.origin, destination: "chrome" });
           }
-          return browserPage.fillSecurePassword(password, submit);
+          const guestSnap = await browserPage.snapshot().catch(() => null);
+          const guestCls = guestSnap ? stepBrowser.classifyAuthScreen(guestSnap) : null;
+          if (guestCls && guestCls.kind === "password")
+            candidates.push({ origin: guestCls.origin, destination: "kelik-browser" });
+          if (candidates.length !== 1) return null;
+          return secureCards.issue({ ...candidates[0],
+            submit: Boolean(pendingAuthResume && pendingAuthResume.submit),
+            authForm: "login" });
         },
         describeImage: imageMod ? async (image, question, token) => {
           const parsed = imageMod.parseAttachedImage(image);
@@ -1703,7 +1837,7 @@ if (!gotLock) {
         // Real agent: model brain + screen + mouse/keyboard.
         // No model configured -> handled:false -> shortcuts +
         // an honest note on how to add a free Gemini/Groq key.
-        runAgent: brainMod ? async (goal) => {
+        runAgent: brainMod ? async (goal, task) => {
           const host = createAgentHost({
             captureScreen: captureScreenForAgent,
             openExternal: openInKelikBrowser,
@@ -1724,7 +1858,8 @@ if (!gotLock) {
             },
             onStep: (step) => notify("Kelik agent", `Step ${step.n}: ${step.message}`.slice(0, 180)),
           });
-          const result = await brainMod.runKelikAgent(goal, loadNorm(), host);
+          const result = await brainMod.runKelikAgent(goal, loadNorm(), host,
+            { signal: task ? task.signal : undefined });
           if (result.handled) notify(result.ok ? "Kelik finished" : "Kelik agent", result.message.slice(0, 180));
           return result;
         } : undefined,

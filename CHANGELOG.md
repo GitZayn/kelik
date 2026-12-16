@@ -2,6 +2,11 @@
 - Search icon actually clicked: coordinate pointer sequence at the icon centre (bare el.click() was ignored), "searched" only claimed once results are seen on screen. Icon click page na badle to fresh screen se dobara click, phir Enter fallback, phir results URL/title verify.
 - Visible playlist/sidebar item: partial title match ("Pal Pal" Afusic right playlist mein dikh raha tha, Kelik "not found" kehta tha) ab click hota hai current tab mein, search fallback ke sath, playing time-advance se verify.
 - Extension 1.6.1 (reload once in chrome://extensions).
+- Settings save no longer wipes fields: a save only changes the fields it carries (partial saves, account.accountsUrl, history, learning, long memory and connector tokens all survive); the Settings page cannot save defaults before it has loaded, and saved select values (voice, provider, language) are kept even when not in the dropdown list.
+- Studio Create Website on mobile: brief form is capped and the live preview always keeps real height; the generated site's contact form actually sends (opens the visitor's email app with the enquiry ready, honest status when no email is set) instead of doing nothing, and Book never points at a switched-off contact section.
+- Local API guard: Kelik's loopback servers refuse non-loopback Host (DNS rebinding), foreign Origin/Referer and cross-site fetches, and browser mutations need the per-server local token cookie set by Kelik's own pages. Turning the local login lock off now needs a signed-in local session.
+- Emotion no longer sticks: "ab theek hun" / "I'm fine now" clears the mood at once, a mood fades after two neutral messages (mascot + voice back to normal), and mood prosody multiplies your saved voice rate/pitch instead of overwriting them.
+- Leads research is cancellable: Stop (or the 150s timeout) aborts the search/live-check fetches, returns promptly, and records nothing — no lead is marked given by a stopped run.
 
 ## [3.20.62] — TEST (emotions + natural conversation, 2026-12-16)
 - Kelik reads your mood (happy/excited/sad/tired/stressed/angry/grateful/bored) in English, Roman Urdu and Urdu script, remembers it across the chat with gentle decay, and answers like a person: sad = calm empathy, no jokes; happy/excited = shared joy + light humour; angry at Kelik = plain sorry, own it, fix it; tired/stressed = soft, short, one small step.

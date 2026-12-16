@@ -20,10 +20,13 @@ const SERVICES = {
 
 function serviceFromText(text) {
   // Strip emails first: a@gmail.com is not a Gmail command.
+  // Bare "drive"/"calendar" are NOT Google services (a PC drive,
+  // a calendar app/event) — only the Google-named services, or
+  // Gmail, route. That ambiguity used to hijack plain commands.
   const t = String(text || "").toLowerCase().replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
   if (/\b(gmail|google mail)\b/.test(t)) return SERVICES.gmail;
-  if (/\b(google drive|drive)\b/.test(t) && /\b(google|drive|sign ?in|log ?in|open|kholo|connect)\b/.test(t)) return SERVICES.drive;
-  if (/\b(google calendar|calendar|calender)\b/.test(t)) return SERVICES.calendar;
+  if (/\bgoogle drive\b/.test(t)) return SERVICES.drive;
+  if (/\bgoogle calendar\b/.test(t)) return SERVICES.calendar;
   if (/\bgoogle\b/.test(t)) return SERVICES.google;
   return null;
 }
@@ -38,15 +41,30 @@ function serviceFromUrl(url) {
 }
 
 const SIGN_IN_RE = /\b(sign ?in|log ?in|login)\b/i;
-const NEGATED_SIGN_IN_RE = /\b(dont|do not|mat|nahi|na)\b[^.]*\b(sign ?in|log ?in|login)\b/i;
+const SIGN_UP_RE = /\b(sign ?up|register|registration|create (an? |a new |your )?(google )?account|new account|account banao|account bana do)\b/i;
+const NEGATED_SIGN_IN_RE = /\b(dont|do not|mat|nahi|na|never)\b[^.,;]*\b(sign ?in|log ?in|login)\b/i;
+const NO_SUBMIT_RE = /\b(dont|do not|mat|never)\b[^.,;]*\b(submit|press|click|dabao)\b|\b(just|only|sirf)\b[^.,;]*\b(fill|type|bhar|likh)\b/i;
+const QUESTION_RE = /\b(kaise|kese|how (do|to|can|does)|kyun|why|what is|kya hota)\b|\?\s*$/i;
+
+function isSignupRequest(text) { return SIGN_UP_RE.test(String(text || "")); }
+function isSignInRequest(text) {
+  const t = String(text || "");
+  return SIGN_IN_RE.test(t) && !NEGATED_SIGN_IN_RE.test(t) && !isSignupRequest(t);
+}
 
 /**
- * Does this plan/request need Google sign-in routing?
- * - explicit Google/Gmail/Drive/Calendar sign-in or login
- * - opening Gmail/Drive/Calendar (login wall lives there)
- * - filling an email/login box on a Google service
- * - a target URL on accounts/mail/drive/calendar.google.*
- * Plain Google search / YouTube / other sites: no.
+ * Does this plan/request need Google routing (user Chrome only)?
+ * Reasons are distinct and callers must not conflate them:
+ * - "sign-in": explicit Google/Gmail/Drive/Calendar login
+ * - "sign-up": create a Google account (registration flow in
+ *   Chrome, NEVER the sign-in/email+secure-card flow)
+ * - "google-service": just opening Gmail/Drive/Calendar (the
+ *   login wall lives there; open it in Chrome, submit nothing)
+ * - "plan-target": a plan already stamped googleSignIn
+ * Plain Google search, how-to questions, bare drive/calendar,
+ * and negated sign-in ("open gmail, don't sign in") never become
+ * a sign-in. submit is true only when the user actually asked to
+ * sign in and did not say fill-only / don't submit.
  */
 function detectGoogleSignInNeed(plan) {
   const request = String((plan && plan.request) || "");
@@ -54,23 +72,36 @@ function detectGoogleSignInNeed(plan) {
   const kind = String((plan && plan.kind) || "");
   let targetInfo = {};
   try { targetInfo = JSON.parse(target || "{}"); } catch { targetInfo = {}; }
+  const email = (/[\w.+-]+@[\w-]+\.[\w.]+/.exec(request) || [""])[0]
+    || (typeof targetInfo.email === "string" ? targetInfo.email : "");
   if (targetInfo && targetInfo.googleSignIn) {
     const svc = SERVICES[targetInfo.service] || serviceFromText(request) || SERVICES.google;
-    return { service: svc, email: targetInfo.email || "", submit: targetInfo.submit !== false,
+    return { service: svc, email, submit: targetInfo.submit === true,
       reason: "plan-target" };
   }
-  const svc = serviceFromText(request) || serviceFromUrl(target);
+  // Questions / searches ABOUT Google login are not login work.
+  if (["search-web", "question", "unknown", "greeting", "conversation"].includes(kind)
+      || QUESTION_RE.test(request)) return null;
+  const svc = serviceFromText(request) || serviceFromUrl(target)
+    || (targetInfo && targetInfo.siteUrl ? serviceFromUrl(targetInfo.siteUrl) : null)
+    || (kind === "register-account" && targetInfo && /google\.[a-z.]+\/?$/i.test(String(targetInfo.siteUrl || ""))
+      ? SERVICES.google : null);
   if (!svc) return null;
-  const email = (/[\w.+-]+@[\w-]+\.[\w.]+/.exec(request) || [""])[0];
-  const signIn = SIGN_IN_RE.test(request) && !NEGATED_SIGN_IN_RE.test(request);
+  const signup = isSignupRequest(request) || kind === "register-account";
+  if (signup && svc)
+    return { service: svc, email, submit: false, signup: true, reason: "sign-up" };
+  const signIn = isSignInRequest(request);
   const openService = ["gmail", "drive", "calendar"].includes(svc.id)
-    && (/\b(open|kholo|khol do|launch|go to|check|dekho|connect|compose|send|bhejo)\b/i.test(request)
-      || kind === "gmail-compose" || kind === "open-website");
+    && (kind === "gmail-compose"
+      || (kind === "open-website" && Boolean(serviceFromUrl(target) || serviceFromText(request)))
+      || /\b(open|kholo|khol do|launch|go to|check|dekho|connect|compose|send|bhejo)\b/i.test(request));
   const fillLogin = kind === "fill-form"
     && (signIn || /\b(login box|email box|add (this )?email)\b/i.test(request));
-  if (signIn || openService || fillLogin || serviceFromUrl(target)) {
-    return { service: svc, email, submit: signIn, reason: signIn ? "sign-in" : "google-service" };
-  }
+  if (signIn || fillLogin)
+    return { service: svc, email, submit: signIn && !NO_SUBMIT_RE.test(request),
+      reason: "sign-in" };
+  if (openService)
+    return { service: svc, email, submit: false, reason: "google-service" };
   return null;
 }
 
@@ -83,7 +114,8 @@ function googleLoginWall(snap) {
   if (/couldn.t sign you in|browser or app may not be secure/i.test(text))
     return { service: svc || SERVICES.google, blocked: true };
   if (/accounts\.google\./i.test(url)
-    && (SIGN_IN_RE.test(text) || (snap.elements || []).some((e) => e.type === "password")))
+    && (SIGN_IN_RE.test(text) || /choose an account|use another account|passkey|2-step verification|verify it'?s you|enter (the )?code|tap yes/i.test(text)
+      || (snap.elements || []).some((e) => e.type === "password")))
     return { service: svc || SERVICES.google, blocked: false };
   return null;
 }
@@ -113,5 +145,6 @@ function connectorHint(service, opts = {}) {
 module.exports = {
   SERVICES, serviceFromText, serviceFromUrl,
   detectGoogleSignInNeed, googleLoginWall,
+  isSignupRequest, isSignInRequest,
   pairingCardMessage, connectorHint,
 };

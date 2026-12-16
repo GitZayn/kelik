@@ -48,6 +48,8 @@ export interface SpeakOptions {
   timeoutMs?: number;
   execFileImpl?: ExecFileImpl;
   fetchImpl?: typeof fetch;
+  /** Stop button: abort synthesis; never fall back to another voice. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -169,6 +171,7 @@ type ExecFileImpl = (file: string, args: string[], options: { timeout: number; w
   callback: (error: Error | null, stdout: string, stderr: string) => void) => void;
 
 let currentSpeakChild: { kill: () => void } | null = null;
+let currentSpeakAbort: AbortController | null = null;
 const defaultExec: ExecFileImpl = (file, args, options, callback) => {
   currentSpeakChild = execFile(file, args, options, (error, stdout, stderr) => {
     currentSpeakChild = null;
@@ -178,7 +181,9 @@ const defaultExec: ExecFileImpl = (file, args, options, callback) => {
 
 /** Barge-in: stop the sentence Kelik is speaking right now. */
 export function stopSpeaking(): boolean {
-  if (!currentSpeakChild) return false;
+  let stopped = false;
+  if (currentSpeakAbort) { try { currentSpeakAbort.abort(); } catch { /* gone */ } currentSpeakAbort = null; stopped = true; }
+  if (!currentSpeakChild) return stopped;
   try { currentSpeakChild.kill(); } catch { /* already gone */ }
   currentSpeakChild = null;
   return true;
@@ -233,6 +238,7 @@ export async function azureSynthesize(text: string, options: SpeakOptions): Prom
         "User-Agent": "Kelik",
       },
       body: prosodySsml(String(text).slice(0, 900), { ...options, voiceName: voice }),
+      signal: options.signal,
     });
     if (!res.ok) return { ok: false, voice, error: `Azure voice failed (${res.status}). Check the key and region in Settings.` };
     return { ok: true, voice, wav: Buffer.from(await res.arrayBuffer()) };
@@ -266,9 +272,21 @@ export async function speakOnce(text: string, options: SpeakOptions = {}): Promi
   const platform = options.platform ?? process.platform;
   const clean = String(text ?? "").trim();
   if (!clean) return { ok: true, engine: "windows-voice" };
+  if (options.signal?.aborted) return { ok: false, engine: "stopped", error: "Stopped." };
   const wantAzure = options.engine === "azure" || (options.engine !== "windows" && Boolean(options.azureKey && options.azureRegion));
   if (wantAzure && platform === "win32") {
-    const azure = await azureSynthesize(clean, options);
+    const controller = new AbortController();
+    currentSpeakAbort = controller;
+    const onAbort = () => controller.abort();
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const azure = await azureSynthesize(clean, { ...options, signal: controller.signal })
+      .finally(() => {
+        options.signal?.removeEventListener("abort", onAbort);
+        if (currentSpeakAbort === controller) currentSpeakAbort = null;
+      });
+    // Stopped while synthesizing: do NOT fall back to the
+    // Windows voice and speak the sentence anyway.
+    if (options.signal?.aborted) return { ok: false, engine: "stopped", error: "Stopped." };
     if (azure.ok && azure.wav && await playWav(azure.wav, options)) {
       return { ok: true, engine: "azure-neural", voice: azure.voice };
     }

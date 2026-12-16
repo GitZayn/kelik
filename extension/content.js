@@ -208,7 +208,7 @@
       } catch (e) { /* div scan is best-effort */ }
       // Shadow DOM + canvas/video counts + hidden text.
       try {
-        var every = depth === 0 ? root.querySelectorAll("*") : [];
+        var every = root.querySelectorAll("*");
         for (var k = 0; k < every.length && scanned <= MAX_SCAN; k++) {
           var node = every[k];
           scanned++;
@@ -307,10 +307,21 @@
         frame: item.frame,
       };
       if (out.tag === "input") out.type = type || "text";
+      // Autocomplete distinguishes login (current-password)
+      // from signup (new-password) — never the value itself.
+      var ac = el.getAttribute && el.getAttribute("autocomplete");
+      if (ac) out.autocomplete = String(ac).slice(0, 40);
       if (el.href) out.href = String(el.href).slice(0, 500);
       if ((out.tag === "input" || out.tag === "textarea") && type !== "password") {
         out.valueLength = String(el.value || "").length; out.value = String(el.value || "").slice(0, 120);
       }
+      if (out.tag === "select") {
+      out.value = String(el.value || "").slice(0, 120);
+      out.options = Array.prototype.slice.call(el.options || []).slice(0, 40)
+        .map(function (o) { return String(o.textContent || o.value || "").trim().slice(0, 80); });
+      var sel = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+      out.selectedText = sel ? String(sel.textContent || "").trim().slice(0, 80) : "";
+    }
       return out;
     });
     try { window.__kelikElements = registry; } catch (e) {}
@@ -318,14 +329,18 @@
     // --- blockers ---
     var bodyText = "";
     try { bodyText = clean(document.body ? document.body.innerText : "").slice(0, 4000); } catch (e) {}
+    var cookieChoiceRe = /^(reject( all)?|decline( all)?|refuse( all)?|accept( all)?( cookies)?|allow( all)?( cookies)?|manage( cookies| preferences| choices)?|cookie settings|customi[sz]e|only (necessary|essential)|(necessary|essential) only|continue without accepting|dismiss|got it|no thanks)$/i;
     var cookieChoices = elements
       .map(function (e) { return e.name; })
-      .filter(function (n) {
-        return /^(reject( all)?|decline( all)?|accept( all)?( cookies)?|allow( all)?( cookies)?|manage( cookies| preferences| choices)?|cookie settings|only (necessary|essential)|dismiss|got it)$/i.test(n.trim());
-      });
+      .filter(function (n) { return cookieChoiceRe.test(n.trim()); });
     var cookie = null;
-    if (/\b(cookies?|consent|we value your privacy)\b/i.test(bodyText) && cookieChoices.length) {
-      // Blocking = a fixed/dialog overlay covering much of the viewport.
+    var cookieText = /\b(cookies?|consent|we value your privacy)\b/i.test(bodyText);
+    var hasReject = cookieChoices.some(function (n) { return /^(reject|decline|refuse|only|necessary|essential|continue without)/i.test(n.trim()); });
+    var hasAccept = cookieChoices.some(function (n) { return /^(accept|allow)/i.test(n.trim()); });
+    if ((cookieText && cookieChoices.length) || (hasReject && hasAccept)) {
+      // Blocking = a dialog overlay OR a fixed bottom/top cookie
+      // BAR (full-width strip anchored to an edge): both cover
+      // controls and intercept clicks, so both dismiss first.
       var blocking = false;
       try {
         var overlays = document.querySelectorAll("[role='dialog'], [aria-modal='true']");
@@ -334,6 +349,19 @@
           if (or.width > innerWidth * 0.5 && or.height > innerHeight * 0.3
             && /\b(cookies?|consent|privacy)\b/i.test(overlays[o].innerText || "")) blocking = true;
         }
+        deduped.forEach(function (item) {
+          if (!cookieChoiceRe.test(String(item.name || "").trim())) return;
+          var node = item.el;
+          for (var up = 0; node && up < 7; up++) {
+            var nr = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+            var pos = "";
+            try { pos = getComputedStyle(node).position; } catch (e) {}
+            if (nr && (pos === "fixed" || pos === "sticky")
+              && nr.width > innerWidth * 0.5 && nr.height >= 36
+              && (nr.bottom >= innerHeight - 4 || nr.top <= 4)) blocking = true;
+            node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+          }
+        });
       } catch (e) {}
       cookie = { blocking: blocking, choices: cookieChoices.slice(0, 8) };
     }
@@ -408,7 +436,11 @@
     var before = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
     var stateBefore = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
       el.getAttribute && el.getAttribute("aria-checked") || "",
-      el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+      el.getAttribute && el.getAttribute("aria-expanded") || "",
+      el.getAttribute && el.getAttribute("aria-selected") || "",
+      el.checked ? "checked" : "", el.className || "",
+      "value" in el ? String(el.value || "") : "",
+      typeof el.selectedIndex === "number" ? el.selectedIndex : ""].join("|");
     try { el.focus && el.focus(); } catch (e) {}
     // Coordinate click (Zain PC: YouTube search icon ignored a
     // bare el.click()): full pointer sequence at the element
@@ -429,7 +461,11 @@
     try {
       stateAfter = [el.innerText || "", el.getAttribute && el.getAttribute("aria-pressed") || "",
         el.getAttribute && el.getAttribute("aria-checked") || "",
-        el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
+        el.getAttribute && el.getAttribute("aria-expanded") || "",
+        el.getAttribute && el.getAttribute("aria-selected") || "",
+        el.checked ? "checked" : "", el.className || "",
+        "value" in el ? String(el.value || "") : "",
+        typeof el.selectedIndex === "number" ? el.selectedIndex : ""].join("|");
     } catch (e) { stateAfter = "gone"; }
     var verified = before.url !== after.url || before.title !== after.title
       || before.hash !== after.hash || stateBefore !== stateAfter;
@@ -580,6 +616,10 @@
     const aliases = {
       "sign in": ["sign in", "log in", "login"],
       "log in": ["log in", "sign in", "login"],
+      login: ["login", "log in", "sign in"],
+      "sign up": ["sign up", "register", "create account", "create new account"],
+      register: ["register", "sign up", "create account", "create new account"],
+      "create account": ["create account", "create new account", "sign up", "register"],
       youtube: ["youtube", "youtube home"],
       "search button": ["search", "search button", "search icon"],
       "search icon": ["search", "search icon", "search button"],
@@ -643,7 +683,7 @@
       const parts = [el.getAttribute("aria-label"), el.getAttribute("placeholder"),
         el.name, el.id, el.getAttribute("autocomplete"), el.type];
       if (el.id) {
-        const lab = document.querySelector(`label[for='${el.id}']`);
+        const lab = (el.ownerDocument || document).querySelector(`label[for='${el.id}']`);
         if (lab) parts.push(lab.textContent);
       }
       const wrap = el.closest && el.closest("label");
@@ -671,6 +711,9 @@
       if (/\b(address|street)\b/.test(label)) return "address";
       if (/\b(city|town)\b/.test(label)) return "city";
       if (/\b(company|business|organisation|organization)\b/.test(label)) return "company";
+      if (/\b(country)\b/.test(label) || auto === "country name" || auto === "country") return "country";
+      if (/\b(language|locale)\b/.test(label)) return "language";
+      if (/\b(gender|sex)\b/.test(label) || auto === "sex") return "gender";
       if (/\b(message|comment|notes?|description|subject)\b/.test(label)) return "message";
       return "";
     };
@@ -683,26 +726,73 @@
     const pretty = { email: "email", phone: "phone number", name: "name",
       firstName: "first name", lastName: "last name", username: "username",
       address: "address", city: "city", company: "company", message: "message",
+      country: "country", language: "language", gender: "gender",
       password: "password", otp: "verification code", card: "card details", pin: "PIN" };
-    const fields = [...document.querySelectorAll("input, textarea")]
-      .filter((el) => {
+    // Document + open shadow roots (nested) + same-origin
+    // iframes, select dropdowns included. Cross-origin frames
+    // are tried by the background worker per-frame.
+    const fields = [];
+    let scanned = 0;
+    const collectFields = (root, offsetX, offsetY, depth) => {
+      if (depth > 6 || scanned > 4000) return;
+      let els = [];
+      try { els = [...root.querySelectorAll("input, textarea, select")]; } catch { return; }
+      for (const el of els) {
+        scanned += 1;
         const type = String(el.type || "").toLowerCase();
-        if (["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset"].includes(type)) return false;
-        if (el.disabled || el.readOnly || !visible(el)) return false;
+        if (["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset"].includes(type)) continue;
+        if (el.disabled || el.readOnly) continue;
         const r = el.getBoundingClientRect();
-        return r.width >= 30 && r.height >= 10;
-      })
-      .map((el) => ({ el, kind: kindOf(el, labelText(el)) }))
-      .filter((f) => f.kind && f.kind !== "search");
-    if (!fields.length) return { ok: true, filled: [], missing: [], sensitive: [], fieldsFound: 0, cursorVisible: false, visited: [] };
+        const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        let st = null;
+        try { st = win.getComputedStyle(el); } catch { /* keep */ }
+        if (r.width < 30 || r.height < 10) continue;
+        if (st && (st.display === "none" || st.visibility === "hidden")) continue;
+        const label = labelText(el);
+        const kind = kindOf(el, label);
+        if (kind && kind !== "search") fields.push({ el, kind, label, offsetX, offsetY });
+      }
+      let all = [];
+      try { all = [...root.querySelectorAll("*")]; } catch { return; }
+      for (const node of all) {
+        if (scanned > 4000) return;
+        scanned += 1;
+        try {
+          if (node.shadowRoot) collectFields(node.shadowRoot, offsetX, offsetY, depth + 1);
+          if (String(node.tagName || "").toLowerCase() === "iframe") {
+            let frameDoc = null;
+            try { frameDoc = node.contentDocument; } catch { frameDoc = null; }
+            if (frameDoc && frameDoc.documentElement) {
+              const fr = node.getBoundingClientRect();
+              collectFields(frameDoc, offsetX + fr.left, offsetY + fr.top, depth + 1);
+            }
+          }
+        } catch { /* cross-origin etc. */ }
+      }
+    };
+    collectFields(document, 0, 0, 0);
+    const pws = fields.filter((f) => f.kind === "password");
+    const btnTexts = [...document.querySelectorAll("button, input[type='submit']")]
+      .map((b) => norm(b.innerText || b.value || b.getAttribute("aria-label") || ""));
+    const signupBtn = btnTexts.some((t) => /^(sign up|register|create( new| an| your)? account|join now)$/.test(t));
+    const loginBtn = btnTexts.some((t) => /^(log in|sign in|login)$/.test(t));
+    const authForm = (pws.some((f) => /new password|confirm|repeat|create (a )?password/.test(f.label)) || pws.length >= 2)
+      ? "signup"
+      : pws.some((f) => /current password|enter your password/.test(f.label)) ? "login"
+      : pws.length === 1 && signupBtn && !loginBtn ? "signup"
+      : pws.length === 1 && loginBtn ? "login"
+      : /\/(signup|sign-up|register|registration|r\.php)\b/i.test(location.pathname) && pws.length ? "signup"
+      : /\/(login|signin|sign-in)\b/i.test(location.pathname) && pws.length ? "login"
+      : pws.length ? "unknown" : "none";
+    if (!fields.length) return { ok: true, filled: [], missing: [], sensitive: [], fieldsFound: 0, cursorVisible: false, visited: [], authForm, origin: location.origin, secureCard: false };
     const filled = [], missing = [], sensitive = [], visited = [];
     for (const f of fields) {
       const el = f.el;
       el.scrollIntoView({ block: "center", inline: "center" });
       await new Promise((r) => setTimeout(r, 250));
       const rect = el.getBoundingClientRect();
-      const tx = rect.left + Math.min(90, rect.width / 2);
-      const ty = rect.top + rect.height / 2;
+      const tx = (f.offsetX || 0) + rect.left + Math.min(90, rect.width / 2);
+      const ty = (f.offsetY || 0) + rect.top + rect.height / 2;
       visited.push({ kind: f.kind, x: Math.round(tx), y: Math.round(ty) });
       await glideTo(tx - 4, ty - 4, pretty[f.kind] || f.kind);
       if (["password", "otp", "card", "pin"].includes(f.kind)) {
@@ -715,17 +805,49 @@
         continue;
       }
       const value = String(valueFor(f.kind) || "");
+      if (el.tagName === "SELECT") {
+        const want = norm(value);
+        const opts = [...(el.options || [])];
+        let chosen = null; let chosenScore = -1;
+        for (const o of opts) {
+          if (o.disabled) continue;
+          const text = norm(o.textContent); const val = norm(o.value);
+          if (!want || (!text && !val)) continue;
+          let score = -1;
+          if (text === want || val === want) score = 100;
+          else if (text.startsWith(want) || val.startsWith(want)) score = 80;
+          else if (text.includes(want) || (val.length > 1 && want.includes(val))) score = 60;
+          if (score > chosenScore) { chosenScore = score; chosen = o; }
+        }
+        if (!value || !chosen) {
+          const selNow = el.selectedIndex >= 0 ? opts[el.selectedIndex] : null;
+          if (!value && selNow && norm(selNow.textContent)
+            && !/^(select|choose|please select)/.test(norm(selNow.textContent)))
+            filled.push(pretty[f.kind]);
+          else missing.push(pretty[f.kind]);
+          continue;
+        }
+        el.focus(); el.click();
+        el.value = chosen.value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 150));
+        if (el.value === chosen.value) filled.push(pretty[f.kind]);
+        else missing.push(pretty[f.kind]);
+        continue;
+      }
       if (!value) {
         if (!String(el.value || "").trim()) missing.push(pretty[f.kind]);
         continue;
       }
       if (String(el.value || "") === value) { filled.push(pretty[f.kind]); continue; }
       el.focus(); el.click();
-      try { document.execCommand("selectAll", false, null); } catch { /* noop */ }
+      const elDoc = el.ownerDocument || document;
+      try { elDoc.execCommand("selectAll", false, null); } catch { /* noop */ }
       let inserted = true;
       for (let i = 0; i < value.length; i += 1) {
         let okChar = false;
-        try { okChar = document.execCommand("insertText", false, value[i]); } catch { /* noop */ }
+        try { okChar = elDoc.execCommand("insertText", false, value[i]); } catch { /* noop */ }
         if (!okChar) { inserted = false; break; }
         if (i % 4 === 3) await new Promise((r) => setTimeout(r, 30));
       }
@@ -741,7 +863,8 @@
       else missing.push(pretty[f.kind]);
     }
     return { ok: true, filled, verified: filled.slice(), verifiedValues: Object.fromEntries(filled.map((k) => [k, details[k] || ""])), missing, sensitive,
-      fieldsFound: fields.length, visited,
+      fieldsFound: fields.length, visited, authForm, origin: location.origin,
+      secureCard: authForm !== "signup" && sensitive.includes("password"),
       cursorVisible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) };
   }
 
@@ -847,19 +970,31 @@
       case "secure-password": {
         // Password from Kelik's secure card only (Zain
         // 2026-12-16): user typed it there and pressed OK.
-        // Fill the highlighted password field masked, cursor
-        // visible, return booleans only. Submit (Next/Sign
-        // in click) only when the user said sign in.
+        // Bound to one origin by the host nonce: a mismatch,
+        // a signup (new/confirm) form, or several password
+        // fields with none highlighted fills NOTHING. Submit
+        // only via an exact Log in/Sign in button (Next/
+        // Continue fallback), never a generic submit.
         const pw = String(cmd.password || "");
         if (!pw) return { ok: false, filled: false, submitted: false, found: false };
+        if (cmd.expectedOrigin && location.origin !== cmd.expectedOrigin)
+          return { ok: false, filled: false, submitted: false, found: false, originMismatch: true };
         const els = [...document.querySelectorAll("input[type='password']")].filter(visible);
         if (!els.length) return { ok: false, filled: false, submitted: false, found: false };
-        const el = els.find((e) => /solid/.test(e.style.outline || "")) || els[0];
+        const pwLabel = (e) => norm(`${e.getAttribute("autocomplete") || ""} ${e.getAttribute("aria-label") || ""} ${e.getAttribute("placeholder") || ""} ${e.name || ""} ${e.id || ""}`).replace(/[-_]+/g, " ");
+        if (els.length >= 2 || els.some((e) => /new password|confirm|repeat|create (a )?password/.test(pwLabel(e))))
+          return { ok: false, filled: false, submitted: false, found: true, signupForm: true };
+        const highlighted = els.filter((e) => /solid/.test(e.style.outline || ""));
+        if (els.length > 1 && highlighted.length !== 1)
+          return { ok: false, filled: false, submitted: false, found: true, ambiguous: true };
+        const el = highlighted[0] || els[0];
         el.scrollIntoView({ block: "center", inline: "center" });
         await new Promise((r) => setTimeout(r, 250));
         const rect = el.getBoundingClientRect();
         await glideTo(rect.left + Math.min(90, rect.width / 2) - 4,
           rect.top + rect.height / 2 - 4, "password");
+        if (cmd.expectedOrigin && location.origin !== cmd.expectedOrigin)
+          return { ok: false, filled: false, submitted: false, found: false, originMismatch: true };
         el.focus(); el.click();
         try { document.execCommand("selectAll", false, null); } catch { /* noop */ }
         let inserted = true;
@@ -883,16 +1018,17 @@
           el.style.setProperty("outline-offset", "2px", "important");
         } catch { /* highlight best-effort */ }
         if (!cmd.submit) return { ok: true, filled: true, submitted: false, found: true };
-        const btn = [...document.querySelectorAll("button, input[type='submit']")]
-          .filter(visible)
-          .find((b) => /^(log ?in|sign ?in|login|continue|next)$/.test(
-            norm(b.innerText || b.value || b.getAttribute("aria-label") || ""))
-            || b.type === "submit");
+        const btns = [...document.querySelectorAll("button, input[type='submit']")].filter(visible);
+        const btnLabel = (b) => norm(b.innerText || b.value || b.getAttribute("aria-label") || "");
+        const btn = btns.find((b) => /^(log ?in|sign ?in|login)$/.test(btnLabel(b)))
+          || btns.find((b) => /^(continue|next)$/.test(btnLabel(b)));
         if (!btn) return { ok: true, filled: true, submitted: false, found: true, noButton: true };
         btn.scrollIntoView({ block: "center", inline: "center" });
         await new Promise((r) => setTimeout(r, 250));
         const br = btn.getBoundingClientRect();
         await glideTo(br.left + br.width / 2 - 4, br.top + br.height / 2 - 4, "sign in");
+        if (cmd.expectedOrigin && location.origin !== cmd.expectedOrigin)
+          return { ok: true, filled: true, submitted: false, found: true, originMismatch: true };
         btn.focus(); btn.click();
         await new Promise((r) => setTimeout(r, 600));
         return { ok: true, filled: true, submitted: true, found: true };
@@ -900,6 +1036,9 @@
       case "captcha-checkbox": {
         // Zain: user watches Kelik work — tick a simple
         // checkbox; puzzle/unverified is reported honestly.
+        if (document.querySelector("iframe[src*='recaptcha'][src*='bframe'], .rc-imageselect, [class*='imageselect']")
+          || /select all (images|squares)|click on all/i.test(document.body ? document.body.innerText : ""))
+          return { ok: false, attempted: false, solved: false, puzzle: true };
         const box = [...document.querySelectorAll(
           "input[type='checkbox'], [role='checkbox'], .recaptcha-checkbox-border, #recaptcha-anchor")]
           .filter(visible)
@@ -913,9 +1052,12 @@
         await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, "captcha");
         box.click();
         await new Promise((r) => setTimeout(r, 1500));
+        const token = document.querySelector(
+          "textarea[name='g-recaptcha-response'], input[name='h-captcha-response'], input[name='cf-turnstile-response']");
         const solved = box.checked === true
           || box.getAttribute("aria-checked") === "true"
-          || /recaptcha-checkbox-checked/.test(String(box.className || ""));
+          || /recaptcha-checkbox-checked/.test(String(box.className || ""))
+          || Boolean(token && token.value && token.value.length > 10);
         const puzzle = Boolean(document.querySelector(
           "iframe[src*='recaptcha'][title*='challenge'], .rc-imageselect, [class*='imageselect']"));
         return { ok: solved, attempted: true, solved, puzzle };
@@ -993,10 +1135,44 @@
         return showCursor(cmd.label || "here");
       case "scroll": {
         showCursor("scroll");
-        const before = window.scrollY;
-        window.scrollBy({ top: (cmd.direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8), behavior: "smooth" });
-        await new Promise((r) => setTimeout(r, 650));
-        return { ok: true, scrollYBefore: Math.round(before), scrollYAfter: Math.round(window.scrollY) };
+        // Nested scrollers included: app-shell pages (Spotify/
+        // Gmail/Facebook) never move window.scrollY — scroll
+        // the largest inner overflow container that can move.
+        const dir = cmd.direction === "up" ? -1 : 1;
+        const amount = Math.round(window.innerHeight * 0.8) * dir;
+        const doc = document.scrollingElement || document.documentElement;
+        const winBefore = window.scrollY;
+        const winRoom = dir > 0 ? doc.scrollHeight - window.innerHeight - winBefore : winBefore;
+        if (winRoom <= 20) {
+          let best = null; let bestArea = 0;
+          const all = document.querySelectorAll("*");
+          for (let i = 0; i < all.length && i < 4000; i += 1) {
+            const el = all[i];
+            try {
+              if (el === doc || el === document.body) continue;
+              if (el.scrollHeight - el.clientHeight < 40) continue;
+              const room = dir > 0
+                ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+              if (room <= 20) continue;
+              if (!/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width < 120 || r.height < 80 || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+              const area = Math.min(r.width, window.innerWidth) * Math.min(r.height, window.innerHeight);
+              if (area > bestArea) { bestArea = area; best = el; }
+            } catch { /* skip */ }
+          }
+          if (best) {
+            const before = best.scrollTop;
+            best.scrollBy(0, amount);
+            await new Promise((r) => setTimeout(r, 350));
+            return { ok: true, nested: true,
+              scrollYBefore: Math.round(before), scrollYAfter: Math.round(best.scrollTop) };
+          }
+        }
+        window.scrollBy(0, amount);
+        await new Promise((r) => setTimeout(r, 350));
+        return { ok: true, nested: false,
+          scrollYBefore: Math.round(winBefore), scrollYAfter: Math.round(window.scrollY) };
       }
       case "cursor-test": {
         await glideTo(Math.round(window.innerWidth / 2), Math.round(window.innerHeight / 2), "mouse test");

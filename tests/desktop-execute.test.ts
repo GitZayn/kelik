@@ -130,7 +130,10 @@ describe("approved plan execution", () => {
     const d = deps();
     const login = await executePlan({ kind: "use-login", request: "log in to my account" }, d);
     expect(login.ok).toBe(false);
-    expect(login.message).toContain("never types your passwords");
+    // Bare login with no site asks which site; the password
+    // still only ever comes from the secure card.
+    expect(login.message).toContain("secure card");
+    expect(login.message).toContain("never stored");
     const pay = await executePlan({ kind: "make-payment", request: "pay for this" }, d);
     expect(pay.ok).toBe(false);
     expect(pay.message).toContain("never makes payments");

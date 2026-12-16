@@ -40,8 +40,8 @@ describe("voice transcript dispatch (3.20.45)", () => {
   });
   it("desktop server times out agent/action/speak/transcribe", () => {
     const server = readFileSync(new URL("../desktop/server.cjs", import.meta.url), "utf8");
-    expect(server).toContain("withTimeout(options.runAgent");
-    expect(server).toContain("withTimeout(onApproved");
+    expect(server).toContain("withTimeout(agentPromise");
+    expect(server).toContain("withTimeout(actionPromise");
     expect(server).toContain("withTimeout(options.speak");
     expect(server).toContain("withTimeout(options.engine.transcribe");
   });
