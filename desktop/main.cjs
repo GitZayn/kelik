@@ -34,6 +34,7 @@ const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs"
 const { createExtensionBridge } = require("./extension-bridge.cjs");
 const googleRouting = require("./google-routing.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
+const { createTaskLog } = require("./task-log.cjs");
 const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGenericClickScript, buildCursorOverlayScript, buildTypeInSearchScript, buildSnapshotScript, buildClickByIdScript, buildTypeByIdScript, mergeSnapshots } = require("./click-finder.cjs");
 const { buildFillFormScript } = require("./form-filler.cjs");
 const { buildSecurePasswordScript } = require("./secure-password.cjs");
@@ -51,6 +52,36 @@ function getErrorLog() {
     catch { errorLog = { log: () => null }; }
   }
   return errorLog;
+}
+// Task outcome/step log (userData/kelik-tasks.log): every
+// browser task's ok/fail + step reasons, redacted. Local
+// always; central copy only with sharing consent + login
+// (flushed from noteCommand/onError where the token lives).
+let taskLog = null;
+const pendingTaskEvents = [];
+function getTaskLog() {
+  if (!taskLog) {
+    try { taskLog = createTaskLog(path.join(app.getPath("userData"), "kelik-tasks.log"), kelikVersion()); }
+    catch { taskLog = { log: () => null }; }
+  }
+  return taskLog;
+}
+function recordTaskOutcome(plan, result, surface, narratedSteps, startedAt) {
+  try {
+    const event = getTaskLog().log({
+      kind: (plan && plan.kind) || "unknown",
+      surface,
+      target: plan && (plan.target || plan.url || ""),
+      result: result || { ok: false, message: "no result" },
+      narratedSteps,
+      durationMs: Date.now() - startedAt,
+    });
+    if (event) {
+      pendingTaskEvents.push(event);
+      if (pendingTaskEvents.length > 50) pendingTaskEvents.splice(0, pendingTaskEvents.length - 50);
+    }
+  } catch { /* logging must never break Kelik */ }
+  return result;
 }
 process.on("uncaughtException", (e) => { getErrorLog().log("desktop", "uncaught_exception", e); });
 process.on("unhandledRejection", (e) => { getErrorLog().log("desktop", "unhandled_rejection", e); });
@@ -938,6 +969,10 @@ function undock(focus = true) {
 async function runApprovedPlan(plan) {
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
+  // Every outcome + step is task-logged (redacted).
+  const startedAt = Date.now();
+  const narratedSteps = [];
+  const narrate = (text) => { narratedSteps.push(String(text || "")); notify("Kelik", text); };
   try {
     // Extension first when paired+connected: work happens in the
     // user's own Chrome (their logins, visible cursor, Stop in
@@ -956,15 +991,16 @@ async function runApprovedPlan(plan) {
         + googleRouting.connectorHint(googleNeed.service, {
           oauthConfigured: Boolean(String(process.env.KELIK_GOOGLE_CLIENT_ID || "").trim()) });
       notify("Kelik — Chrome pairing needed", message);
-      return { ok: false, askUser: true, pairingCard: true,
+      return recordTaskOutcome(plan, { ok: false, askUser: true, pairingCard: true,
         googleService: googleNeed.service.id, message,
-        verification: { verified: false, evidence: "Google sign-in needs user Chrome extension; pairing card shown, Kelik Browser not attempted" } };
+        verification: { verified: false, evidence: "Google sign-in needs user Chrome extension; pairing card shown, Kelik Browser not attempted" } },
+        "chrome", narratedSteps, startedAt);
     }
     if (bridge && bridge.status && bridge.status().connected) dockForChrome();
     if (bridge) {
       const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
       const routed = await bridge.routePlan(plan, account, {
-        narrate: (text) => notify("Kelik", text),
+        narrate,
         askApproval: async (info) => {
           const answer = await dialog.showMessageBox(mainWindow || undefined, {
             type: "question", buttons: ["Approve", "Keep draft / stop"], defaultId: 1,
@@ -980,7 +1016,7 @@ async function runApprovedPlan(plan) {
         // Video playing / work done in Chrome: stay docked so
         // the tab stays visible. Ask/fail: Kelik front again.
         if (!routed.ok || routed.askUser) undock(true);
-        return routed;
+        return recordTaskOutcome(plan, routed, "chrome", narratedSteps, startedAt);
       }
       undock(false);
     }
@@ -998,7 +1034,7 @@ async function runApprovedPlan(plan) {
       listNetworkDevices,
       browserPage,
       browserControl,
-      narrate: (text) => notify("Kelik", text),
+      narrate,
       askApproval: async (info) => {
         const answer = await dialog.showMessageBox(mainWindow || undefined, {
           type: "question", buttons: ["Approve", "Keep draft / stop"], defaultId: 1,
@@ -1019,11 +1055,12 @@ async function runApprovedPlan(plan) {
     notify(result.ok ? "Kelik finished" : "Kelik could not do that", result.message);
     try { if (browserGuest) browserGuest.executeJavaScript(
       "var h=document.getElementById('kelik-working-host');if(h)h.remove();").catch(() => {}); } catch {}
-    return result;
+    return recordTaskOutcome(plan, result, "kelik-browser", narratedSteps, startedAt);
   } catch (error) {
     const message = String((error && error.message) || error);
     notify("Kelik could not do that", message);
-    return { ok: false, message };
+    getErrorLog().log("desktop", "plan_failed", error, (plan && plan.kind) || "");
+    return recordTaskOutcome(plan, { ok: false, message }, "desktop", narratedSteps, startedAt);
   }
 }
 
@@ -1192,6 +1229,7 @@ if (!gotLock) {
       const miniMod = await loadAgentModule("kelik-mini.js");
       const connectorsMod = await loadAgentModule("connectors.js");
       const errorLogMod = await loadAgentModule("error-log.js");
+      const taskLogMod = await loadAgentModule("task-log.js").catch(() => null);
       // Settings helpers first: the online-Mini check below reads
       // the account URL through loadNorm() during startup, so it
       // must exist before that block runs (TDZ crash fixed here).
@@ -1240,6 +1278,19 @@ if (!gotLock) {
         learningLoopMod.submitLearningSignals([signal], token, process.env,
           (loadNorm().account || {}).accountsUrl || "").catch(() => {});
       };
+      // Central task log: consent + login only, same gate as
+      // error reports. Pending events flush when a token is
+      // seen (noteCommand/onError); no consent = local only.
+      const flushTaskEvents = (token) => {
+        if (!taskLogMod || !token || !pendingTaskEvents.length) return;
+        const s = loadNorm();
+        if (!s.learning || !s.learning.shareSignals) return;
+        const batch = pendingTaskEvents.splice(0, pendingTaskEvents.length);
+        taskLogMod.reportTaskCentral(batch, token, true, process.env,
+          (s.account || {}).accountsUrl || "")
+          .then((ok) => { if (!ok) pendingTaskEvents.unshift(...batch.slice(-50)); })
+          .catch(() => { pendingTaskEvents.unshift(...batch.slice(-50)); });
+      };
       // Central chat learning (consent toggle, default OFF):
       // masked chat turns queue in this file only while the
       // toggle is ON and the user is logged in, upload in
@@ -1287,6 +1338,7 @@ if (!gotLock) {
         // Local log always; central copy only with sharing
         // consent + login (server re-checks both).
         onError: (code, e, route, token) => {
+          flushTaskEvents(token);
           const entry = getErrorLog().log("desktop", code, e, route);
           const s = loadNorm();
           if (entry && errorLogMod && token && s.learning && s.learning.shareSignals) {
@@ -1586,6 +1638,7 @@ if (!gotLock) {
           return { reply: `Doing what you did yesterday: ${commands.join("; ")}. ${done.join("; ")}`, execution: { ok: allOk, message: done.join("; ") }, needsPermission: false, readyToRun: false, plan: { kind: "status", request: text, summary: "Replayed learned workflow." }, card: null };
         } : undefined,
         noteCommand: learningMod ? (note, token) => {
+          flushTaskEvents(token);
           const s = loadNorm();
           if (!s.learning || !s.learning.enabled) return;
           s.learning.history = learningMod.addCommandNote(s.learning.history || [], note);

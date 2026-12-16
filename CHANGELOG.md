@@ -1,3 +1,8 @@
+## 3.20.59 — TEST (task outcome/step logging, 2026-12-16)
+- Every browser task now logs its outcome and each step's success/failure with a reason (done, captcha, pairing, secure-card, permission, user-control, not-found, timeout, network, unverified, refused) to kelik-tasks.log on this PC — logic failures like a search leak, unknown fill-form or missing cursor are visible with the step they died on, not just crash errors.
+- Redacted always: plan kind, surface (Chrome/Kelik Browser), target host only, step actions and verified flags. Raw command, typed text, emails, passwords, tokens and full URLs are never logged.
+- Central copy only with the existing sharing consent + login (Settings toggle, off by default); server re-checks consent and re-redacts (/tasks/report, admin read /admin/tasks, 90-day retention).
+
 ## 3.20.58 — TEST (realtime Chrome mirror + input lock, 2026-12-16)
 - Chrome tab share is realtime now: CDP screencast JPEG frames streamed over a localhost WebSocket into a live canvas in the side panel (measured 24 fps on an animated page in sandbox Chromium; panel shows measured fps). Old mirror was captureVisibleTab stills (~1fps, Chrome caps it at 2/sec) — that is now only the honest fallback, labelled "Still pictures ~2 fps" with the reason. Chrome shows its own "started debugging" banner while the live stream is attached; cancelling it switches to the labelled fallback.
 - Mirror tab strip shows only Kelik-group tabs; click to switch the streamed/working tab. User tabs are never listed or touched.

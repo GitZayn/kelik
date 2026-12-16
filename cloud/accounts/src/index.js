@@ -1458,6 +1458,34 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
   } catch { /* logging must never break the service */ }
 }
 
+// ---- Task outcome/step log (consent-gated) ----
+// Every browser task's ok/fail + step reasons, redacted
+// (kind, surface, host only, step actions). No raw command,
+// typed text, emails, passwords or full URLs are stored.
+async function logTask(env, userId, t) {
+  try {
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS task_logs (id TEXT PRIMARY KEY, user_id TEXT, kind TEXT, surface TEXT, ok INTEGER, ask_user INTEGER, reason TEXT, host TEXT, steps TEXT, duration_ms INTEGER, app_version TEXT, platform TEXT, created_at TEXT)").run();
+    const steps = (Array.isArray(t.steps) ? t.steps.slice(0, 40) : []).map((st) => ({
+      action: cleanField((st && st.action) || "step", 40) || "step",
+      ok: Boolean(st && st.ok),
+      ...(st && st.detail ? { detail: redactError(st.detail, 140) } : {}),
+    }));
+    await env.DB.prepare(
+      "INSERT INTO task_logs (id, user_id, kind, surface, ok, ask_user, reason, host, steps, duration_ms, app_version, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), userId, cleanField(t.kind || "unknown", 60),
+        cleanField(t.surface || "desktop", 24), t.ok ? 1 : 0, t.askUser ? 1 : 0,
+        cleanField(t.reason || "unknown", 40),
+        /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(String(t.host || "")) ? String(t.host).slice(0, 80) : "",
+        JSON.stringify(steps),
+        Number.isFinite(Number(t.durationMs)) ? Math.max(0, Math.round(Number(t.durationMs))) : null,
+        cleanField(t.appVersion || "", 24), cleanField(t.platform || "", 40),
+        new Date().toISOString()).run();
+    await env.DB.prepare(
+      "DELETE FROM task_logs WHERE created_at < ?").bind(new Date(Date.now() - 90*24*3600*1000).toISOString()).run();
+  } catch { /* logging must never break the service */ }
+}
+
   // ---- Website agent chat (Workers AI text model) ----
   // Same Kelik as desktop where the web allows: conversation
   // with context. PC-only work (mouse, apps, files, offline
@@ -1734,6 +1762,43 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
     const summary = {};
     for (const row of rows) summary[row.fingerprint] = (summary[row.fingerprint] || 0) + 1;
     return json(200, { errors: rows, summary });
+  }
+
+  // ---- Client task reports (consent-gated, same gate as
+  // error reports: sharing toggle + login, re-checked here) ----
+  if (request.method === "POST" && path === "/tasks/report") {
+    const user = await sessionUser(env, request);
+    if (!user) return json(401, { error: "Log in first." });
+    let consent = null;
+    try { consent = await env.DB.prepare(
+      "SELECT enabled FROM learning_consent WHERE user_id = ?").bind(user.id).first(); } catch { consent = null; }
+    if (!consent || !consent.enabled)
+      return json(403, { error: "Sharing is off. Turn it on in Settings first." });
+    const tasks = Array.isArray(body.tasks) ? body.tasks.slice(0, 20) : [];
+    let accepted = 0;
+    for (const t of tasks) {
+      if (!t || typeof t !== "object") continue;
+      await logTask(env, user.id, t);
+      accepted += 1;
+    }
+    return json(200, { ok: true, accepted });
+  }
+  if (request.method === "GET" && path === "/admin/tasks") {
+    if (!isAdmin(env, request)) return json(401, { error: "Admin token required." });
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+    let rows = [];
+    try {
+      const r = await env.DB.prepare(
+        "SELECT kind, surface, ok, ask_user, reason, host, steps, duration_ms, app_version, platform, created_at FROM task_logs ORDER BY created_at DESC LIMIT ?")
+        .bind(limit).all();
+      rows = (r && r.results) || [];
+    } catch { rows = []; }
+    const summary = {};
+    for (const row of rows) {
+      const key = `${row.kind}|${row.ok ? "ok" : row.reason}`;
+      summary[key] = (summary[key] || 0) + 1;
+    }
+    return json(200, { tasks: rows, summary });
   }
 
   // ---- Central learning dataset (consent-gated) ----
