@@ -277,7 +277,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.2");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.3");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -853,6 +853,8 @@ function createExtensionBridge(options = {}) {
       }
       if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
         return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
+      if (/\b(next song|change (the )?song|song change|gaana badlo|dusra gaana)\b/i.test(request) || target === "next song")
+        return stepOut(await stepBrowser.nextSongStepByStep(stepAdapter));
       if ((/\bsubscribe\b/i.test(request)||/\bsubscribe\b/i.test(target)) && !/\bunsubscribe\b/i.test(request+" "+target))
         return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);

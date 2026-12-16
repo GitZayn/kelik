@@ -1037,14 +1037,19 @@ async function executePlanInner(plan, deps = {}) {
       return fail("Kelik cannot install software on this system yet. Nothing was installed.");
     }
     case "create-website": {
-      // Zain: create website goes to Kelik Studio/builder
-      // INSIDE Kelik — brief form + live preview side panel.
-      // Never a browser, never a search.
+      // Zain 2026-12-16: NO Studio open. Details are collected
+      // and reported in chat; the site is generated as real
+      // .kelik source with the trained design rules and compiled
+      // to HTML with proof/budget/a11y checks — never a generic
+      // placeholder preview, never a browser/search.
       const spec = String(plan.request || target || "");
       const isApp = /\b(web ?app|dashboard|management|crm|system|invoices?|crud|database)\b/i.test(spec);
-      if (target === "__brief_form__" || (!isApp && spec.replace(/\b(create|make|build|design|website|site|page|for me|please|a|an|the|my)\b/gi, " ").trim().length < 8)) {
-        if (typeof deps.openStudioCreate === "function") deps.openStudioCreate("");
-        return done("Kelik Studio khul gaya hai side mein — brief form bharo, preview sath sath dikhega. Browser ya search par nahi gaya.");
+      const urdu = /\b(banao|bana do|chahiye|meri|mere|karo|hai)\b/i.test(spec);
+      if (target === "__brief_form__" || target === "__brief_chat__"
+          || (!isApp && spec.replace(/\b(create|make|build|design|website|site|page|for me|please|a|an|the|my)\b/gi, " ").trim().length < 8)) {
+        return { ok: true, askUser: true, message: urdu
+          ? "Zaroor bana deta hun, Studio nahi khulega — details yahin chat mein do: 1) Business/website ka naam? 2) Kis cheez ki website hai? 3) Kya kya chahiye — prices, booking, contact form? 4) Style/rang ya phone number? Ek message mein bata do, main bana kar details yahin dunga."
+          : "Of course — no Studio will open; give me the details here in chat: 1) Business/website name? 2) What is it for? 3) What should it include — prices, booking, contact form? 4) Any style/colours or a phone number? Answer in one message and I will build it and report the details here." };
       }
       const name = isApp ? businessApp.parseBusinessSpec(spec).slug + "-app"
         : slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
@@ -1054,29 +1059,81 @@ async function executePlanInner(plan, deps = {}) {
       if (isApp) {
         fs.writeFileSync(file, businessApp.buildBusinessAppHtml(spec));
         fs.writeFileSync(path.join(dir, "SPEC.md"), spec);
-      } else {
-        const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-        const briefText = spec.replace(/^create a website\.?\s*brief from user:\s*/i, "");
-        fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>body{font-family:system-ui,sans-serif;margin:0;color:#17352b}header{background:#ff7a59;color:#fff;padding:56px 24px;text-align:center}section{max-width:900px;margin:auto;padding:32px 24px;line-height:1.6}</style></head>\n<body>\n<header><h1>${title}</h1></header>\n<section><p>${briefText.replace(/</g, "&lt;")}</p></section>\n</body>\n</html>\n`);
-        fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
-      }
-      const built = fs.readFileSync(file, "utf8");
-      const qaReport = isApp ? businessApp.qaBusinessApp(spec, built) : null;
-      const qa = qaReport ? qaReport.checks.filter((c) => c.ok).map((c) => c.name) : [];
-      if (qaReport) {
+        const built = fs.readFileSync(file, "utf8");
+        const qaReport = businessApp.qaBusinessApp(spec, built);
+        const qa = qaReport.checks.filter((c) => c.ok).map((c) => c.name);
         fs.writeFileSync(path.join(dir, "QA.md"),
           `# QA report\n\nTested: ${qaReport.checks.length} checks. Passed: ${qaReport.passed}. Failed: ${qaReport.failed.length}.\n\n`
           + qaReport.checks.map((c) => `- ${c.ok ? "PASS" : "FAIL"} ${c.name}`).join("\n")
-          + "\n\nNot tested here: live browser clicking on this PC (open the preview and try login, add/edit/delete, search).\n");
+          + "\n\nNot tested here: live browser clicking on this PC.\n");
+        return done(`Your business app is built: ${file}\nQA ✓ ${qaReport.passed}/${qaReport.checks.length} checks passed (see QA.md): ${qa.join(", ")} (demo logins on the login screen, local database, CRUD add/edit/delete). No real payment was made. Studio nahi khula — koi change chahiye to yahin chat mein bata do.`);
       }
-      // Preview inside Kelik Studio side panel — not external
-      // browser, not Kelik Browser search.
-      let previewOpened = false;
-      if (typeof deps.openStudioCreate === "function") {
-        try { deps.openStudioCreate(spec); previewOpened = true; } catch {}
+      // Real Kelik language build: chat brief -> engine brief ->
+      // .kelik source (trained style/palette/page rules) ->
+      // compile every page to HTML with proof/budget/a11y.
+      let engine = null, briefMod = null;
+      for (const base of ["../dist", "./kelik/dist"]) {
+        try {
+          engine = await import(pathToFileURL(path.join(__dirname, base, "engine/index.js")).href);
+          briefMod = await import(pathToFileURL(path.join(__dirname, base, "agent/website-brief.js")).href);
+          break;
+        } catch { engine = null; briefMod = null; }
       }
-      if (isApp) return done(`Your business app is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}\nQA ✓ ${qaReport.passed}/${qaReport.checks.length} checks passed (see QA.md): ${qa.join(", ")} (demo logins on the login screen, local database, CRUD add/edit/delete). No real payment was made.`);
-      return done(`Your website is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}. Brief form mein details badlo, preview live update hoga, Build dabane se save ho jayega.`);
+      if (!engine || !briefMod)
+        return fail("Kelik could not load its website engine, so nothing was built. Nothing was faked as done.");
+      const brief = briefMod.parseChatWebsiteBrief(spec, target);
+      const generated = engine.generateSite(brief);
+      if (!generated.ok)
+        return fail("Kelik could not generate the website from those details: "
+          + generated.diagnostics.map((d) => d.message).join("; "));
+      for (const [rel, content] of Object.entries(generated.files)) {
+        const out = path.join(dir, rel);
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, content);
+      }
+      fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
+      const build = engine.buildProject(generated.files);
+      const pageLines = [];
+      let proofOk = 0, budgetOk = 0, a11yOk = 0;
+      for (const page of build.pages) {
+        const r = page.result;
+        if (r.html) {
+          const out = path.join(dir, page.path);
+          fs.mkdirSync(path.dirname(out), { recursive: true });
+          fs.writeFileSync(out, r.html);
+        }
+        const errors = r.diagnostics.filter((d) => d.severity === "error");
+        const proof = r.proof;
+        const budget = proof && proof.budget ? proof.budget[1] : null;
+        const contrastFail = proof ? proof.a11y.contrast.filter((c) => c[4] === false).length : -1;
+        if (proof) proofOk += 1;
+        if (budget !== false) budgetOk += 1;
+        if (contrastFail === 0) a11yOk += 1;
+        pageLines.push(`${page.path}: ${errors.length ? errors.length + " error(s)" : "compiled"}`
+          + `, ${r.bytes} bytes, proof ${proof ? "yes" : "no"}`
+          + `, budget ${budget === null ? "none set" : budget ? "within" : "OVER"}`
+          + `, a11y contrast ${contrastFail < 0 ? "n/a" : contrastFail === 0 ? "pass" : contrastFail + " failing"}`);
+      }
+      const design = generated.design || {};
+      const todos = (generated.todos || []).filter((t) => t.severity === "needed")
+        .map((t) => t.message);
+      const details = [
+        `Website built in chat — Studio nahi khula.`,
+        `Name: ${brief.name} (${brief.type})${brief.location && brief.location.city ? ", " + brief.location.city : ""}`,
+        `Design: ${design.layoutArchetypeLabel || design.archetype || "custom"}`
+          + (design.requestedStyle ? `, style ${design.requestedStyle}` : "")
+          + (design.requestedPalette ? `, palette ${design.requestedPalette}` : "")
+          + (design.pageFocus ? `, page focus ${design.pageFocus}` : "")
+          + `; sections: ${((design.layout || {}).sectionOrder || []).join(" → ")}`,
+        `Source (.kelik): ${dir}`,
+        `Compiled HTML: ${file}`,
+        `Pages (${build.pages.length}):\n${pageLines.join("\n")}`,
+        `Checks: proof ${proofOk}/${build.pages.length}, budget ${budgetOk}/${build.pages.length}, a11y contrast ${a11yOk}/${build.pages.length}.`,
+        todos.length ? `Still needed from you:\n- ${todos.join("\n- ")}` : "Nothing missing from the brief.",
+        `Koi change chahiye — rang, style, sections, prices — to yahin chat mein bata do, main update kar dunga.`,
+      ].join("\n");
+      return build.ok ? done(details)
+        : fail(details + "\nSome pages did not compile cleanly — see the page lines above.");
     }
     case "publish": {
       const opened = await openUrl(openExternal, "https://kelik-studio.vercel.app/");
@@ -1343,6 +1400,17 @@ async function executePlanInner(plan, deps = {}) {
           await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
         const result = await stepBrowser.clickSearchStepByStep(
+          kelikBrowserAdapter(deps, openExternal));
+        return stepResult(result, plan);
+      }
+      // Change/next song: current page only, never a search
+      // for the word "change" (Zain PC 2026-12-16).
+      if (/\b(next song|change (the )?song|song change|gaana badlo|dusra gaana)\b/.test(want) && deps.browserPage
+        && typeof deps.browserPage.snapshot === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function")
+          await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        const result = await stepBrowser.nextSongStepByStep(
           kelikBrowserAdapter(deps, openExternal));
         return stepResult(result, plan);
       }

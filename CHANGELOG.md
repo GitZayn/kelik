@@ -1,3 +1,14 @@
+## [3.20.65] — local release candidate (2026-12-16, not released)
+- MCP: Canva OAuth sign-in on Discover (PKCE, dynamic registration, loopback callback, tokens local only, clear sign-in errors — never generic "MCP server error"); Exa MCP routing — approved Exa search answers in chat instead of opening Google, explicit Google still honoured, Exa failure stated honestly.
+- Create website: no Studio open — details collected and reported in chat; chat brief generates real .kelik source with trained design rules (10 styles, 10 palettes, page focuses, UK design priors) and compiles to HTML with proof/budget/a11y checks.
+- Language regression suite (English/Roman Urdu/Urdu script/mixed/mis-heard, chat-vs-browser, MCP naming, subscribe/change-song, transfer/goal) + Kelik language layer checks (spec/compiler/package alignment, examples compile). Identity answers Kelik AI / Kelik Mini only.
+- Studio: version surfaces aligned to 3.20.65 (lib/dist/zip rebuilt); new Design ideas picker (style/palette/page focus/business type -> regenerate .kelik, compile, desktop+390 preview, proof/budget/contrast, Undo). Hosted Studio deploy still owed.
+- Browser 90% gate: scripts/browser-benchmark-90.mjs (50+ tasks, 20 local live pages, 3 runs, false-done=0) — sandbox measurement, live-site/Zain-PC proof still required; 90% is not claimed unless measured.
+- Licence copy corrected: source-available, not open source/MIT; use allowed, copying/cloning into another product not allowed; credits Zee Developers.
+- Chat/browser routing: subscribe on current page (never Subscribed/Unsubscribe), change song via Next/up-next with verification, transfer-learning and goal-plan prompts answered in chat.
+- VS Code: Kelik custom agent definition (.github/agents/kelik.agent.md) explaining what Kelik is, how it works, and where its knowledge comes from; extension VSIX rebuilt at 3.20.65.
+- Extension 1.6.3 (reload once after update).
+
 ## [3.20.64] — TEST (Zain fixes actually bundled, 2026-12-16)
 - Root cause of "kuch bhi nhi fix howa": the live 3.20.63 desktop installers were built from the old v3.20.63 tag commit, before the ad-skip/Jhol/Facebook/search fixes landed on main — so the downloaded app did not contain them. 3.20.64 is bundled from current code with every fix inside; installers must be rebuilt from this version, never reused from 3.20.63.
 - Ad skip: recovery loop no longer scrolls the page away from the player (wait/reload only); extension click-by-label never scroll-hunts Skip/Search and never smooth-scrolls a visible element. Real-Chromium QA: one Skip click, zero scroll (scripts/qa-zain-fixes-2026-12-16.cjs, sandbox fixtures).

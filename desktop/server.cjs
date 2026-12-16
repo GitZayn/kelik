@@ -458,7 +458,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       const load = () => { try { return JSON.parse(fsx.readFileSync(storePath, "utf8")); } catch { return []; } };
       const save = (list) => { fsx.mkdirSync(require("node:path").dirname(storePath), { recursive: true });
         fsx.writeFileSync(storePath, JSON.stringify(list), { mode: 0o600 }); };
-      const pub = (c) => { const { secrets, ...r } = c; return { ...r, hasSecrets: Boolean(secrets && Object.keys(secrets).length) }; };
+      const pub = (c) => { const { secrets, oauth, ...r } = c; return { ...r, hasSecrets: Boolean(secrets && Object.keys(secrets).length), signedIn: Boolean(oauth && oauth.accessToken) }; };
+      const mcpOpts = (cfg) => ({ openUrl: options.openExternalUrl,
+        onOAuthTokens: (tokens) => { const l = load(); const c = l.find((x) => x.id === cfg.id);
+          if (c) { c.oauth = tokens; save(l); } } });
       if (!storePath || !options.mcpClient) { json(res, 200, { available: false, servers: [] }); return; }
       if (req.method === "GET" && req.url === "/api/mcp/servers") { json(res, 200, { available: true, servers: load().map(pub) }); return; }
       readBody(req, async (body) => {
@@ -475,14 +478,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             list.push(cfg); save(list); json(res, 200, { ok: true, server: pub(cfg) });
           } else if (req.url === "/api/mcp/discover") {
             const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
-            json(res, 200, { ok: true, tools: await options.mcpClient.discoverMcpTools(cfg) });
+            json(res, 200, { ok: true, tools: await options.mcpClient.discoverMcpTools(cfg, mcpOpts(cfg)) });
           } else if (req.url === "/api/mcp/approve") {
             const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
             cfg.approvedTools = [...new Set([...(cfg.approvedTools || []), String(d.tool)])]; save(list);
             json(res, 200, { ok: true, server: pub(cfg) });
           } else if (req.url === "/api/mcp/call") {
             const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
-            json(res, 200, { ok: true, result: await options.mcpClient.callMcpTool(cfg, String(d.tool), d.args || {}) });
+            json(res, 200, { ok: true, result: await options.mcpClient.callMcpTool(cfg, String(d.tool), d.args || {}, mcpOpts(cfg)) });
           } else if (req.url === "/api/mcp/remove") {
             save(list.filter((c) => c.id !== d.id)); json(res, 200, { ok: true });
           } else json(res, 404, { ok: false, error: "Unknown MCP route." });
@@ -897,6 +900,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             let pack = "";
             try { pack = chatContextPack(text, options.settings ? options.settings.load() : undefined, voice); } catch {}
             if (pack) goal += "\n\n" + pack;
+            // Transfer-learning guidance joins the brain goal
+            // too (local route answers plain problem asks;
+            // brain-bound variants still get the structure).
+            try {
+              const tg = typeof voice.transferGuidance === "function" ? voice.transferGuidance(text) : "";
+              if (tg) goal += "\n\n" + tg;
+            } catch {}
             return goal;
           };
           const recordChat = (reply, intent, outcome) => {

@@ -1056,6 +1056,32 @@ function attachSecureCard(result, surface) {
     message: `${result.message} Secure card nahi de saka kyunke page ki site confirm nahi hui — login page khula rakh kar dobara bolo, password kahin nahi bhara.` };
   return { ...result, secureCardRequest: issued };
 }
+
+/** MCP servers store (Settings -> MCP Servers), local only. */
+function mcpStoreFile() { return path.join(app.getPath("userData"), "kelik-mcp-servers.json"); }
+function loadMcpServers() {
+  try { const v = JSON.parse(readFileSync(mcpStoreFile(), "utf8")); return Array.isArray(v) ? v : []; }
+  catch { return []; }
+}
+/** Approved Exa MCP search (Zain: Exa, not Google). Returns
+ * null when no approved Exa tool is configured; throws a
+ * clear error when Exa is configured but fails. */
+async function exaMcpSearch(query) {
+  const mcpClient = await loadAgentModule("mcp-client.js").catch(() => null);
+  if (!mcpClient || !mcpClient.exaSearchAnswer) return null;
+  const servers = loadMcpServers();
+  if (!mcpClient.findApprovedExaSearch(servers)) return null;
+  return mcpClient.exaSearchAnswer(servers, query, {
+    openUrl: (url) => shell.openExternal(url),
+    onOAuthTokens: (tokens) => {
+      const list = loadMcpServers();
+      const cfg = list.find((c) => mcpClient.findApprovedExaSearch([c]));
+      if (cfg) { cfg.oauth = tokens;
+        writeFileSync(mcpStoreFile(), JSON.stringify(list), { mode: 0o600 }); }
+    },
+  });
+}
+
 async function runApprovedPlan(plan) {
   const task = plan.__task || null;
   if (task && task.cancelled()) return task.result();
@@ -1073,6 +1099,32 @@ async function runApprovedPlan(plan) {
     // Extension first when paired+connected: work happens in the
     // user's own Chrome (their logins, visible cursor, Stop in
     // the popup). Not connected -> Kelik Browser below, as before.
+    // Exa MCP routing (Zain 2026-12-16): a plain web search
+    // answers through the approved Exa MCP tool in chat, NOT
+    // Google in a browser. Explicit Google/YouTube/browser/
+    // Chrome or "type in the search box" keeps the browser
+    // route below, exactly as asked.
+    if (plan.kind === "search-web"
+        && !/\b(google|youtube|browser|chrome)\b/i.test(String(plan.request || ""))
+        && !/\bsearch\s+(box|bar)\b/i.test(String(plan.request || ""))) {
+      const query = String(plan.target || "").trim();
+      if (query) {
+        try {
+          const exa = await exaMcpSearch(query);
+          if (exa) {
+            const done = { ok: true, message: exa.answer,
+              verification: { verified: true, evidence: "Exa MCP web search answered in chat; Google not opened" } };
+            notify("Kelik finished", "Searched with Exa.");
+            return recordTaskOutcome(plan, done, "mcp-exa", narratedSteps, startedAt);
+          }
+        } catch (e) {
+          const failed = { ok: false,
+            message: String((e && e.message) || e) + " Say \"search on Google\" if you want Google instead." };
+          notify("Kelik could not do that", failed.message);
+          return recordTaskOutcome(plan, failed, "mcp-exa", narratedSteps, startedAt);
+        }
+      }
+    }
     const bridge = getExtensionBridge();
     // Google sign-in routing (Zain 2026-12-16): Google blocks
     // embedded-browser sign-in, so Gmail/Drive/Calendar/Google
@@ -1529,6 +1581,9 @@ if (!gotLock) {
         extensionBridge: getExtensionBridge() || undefined, extensionFolder,
         mcpStorePath: path.join(app.getPath("userData"), "kelik-mcp-servers.json"),
         mcpClient: await loadAgentModule("mcp-client.js").catch(() => null),
+        // MCP OAuth sign-in (user pressed Discover tools): the
+        // provider login belongs in the user's own browser.
+        openExternalUrl: (url) => shell.openExternal(url),
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         studioCreateHtml: studioCreateMod ? studioCreateMod.studioCreateHtml : undefined,
         studioSave: async (d) => {
@@ -1619,7 +1674,7 @@ if (!gotLock) {
         } : undefined,
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
-        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined }) : null : undefined,
+        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined, mcpSearch: (q) => exaMcpSearch(q) }) : null : undefined,
         // Leads research: desktop search + live-check wiring
         // (leads-search.ts). Memory (given/rejected/replied/
         // do-not-contact) lives only in this PC's userData.

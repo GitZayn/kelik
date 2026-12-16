@@ -1402,15 +1402,20 @@ async function readPageStepByStep(adapter) {
 async function subscribeStepByStep(adapter) {
   const run = makeRunner(adapter);
   const snap = await run.settle("subscribe", "", "Looking at the page.");
-  if (!snap) return { ok: false, steps: run.steps, message: "I couldn't read this page, so I didn't click anything." };
+  if (!snap) return { ok: false, steps: run.steps, message: "No Kelik page is open to subscribe on yet — open the video first (say \"open YouTube\"), then say \"click subscribe\" and I'll click it on that page." };
   if (looksLikeLogin(snap)) return loginStop(run, "This page");
   const already = findElement(snap, [/^subscribed/], { clickable: true });
   if (already) return { ok: true, steps: run.steps, message: "You're already subscribed here.",
     verification: { verified: true, evidence: "Subscribed state already showing" } };
   const btn = findElement(snap, [/^subscribe( to .*)?$/], { clickable: true });
-  if (!btn) return { ok: false, steps: run.steps,
-    message: "I looked on this page but couldn't find a Subscribe button. Nothing was clicked." };
-  const clicked = await run.click(btn, "Subscribe", "Moving to Subscribe.");
+  // Snapshot slice can miss Subscribe below the fold: the
+  // click-finder scans the whole page (and refuses Subscribed/
+  // Unsubscribe). Only when no subscribed state was seen.
+  const clicked = btn
+    ? await run.click(btn, "Subscribe", "Moving to Subscribe.")
+    : await run.click(null, "Subscribe", "Moving to Subscribe.");
+  if (!btn && !clicked.clicked) return { ok: false, steps: run.steps,
+    message: `I looked on this page (${snap.title || snap.url || "current page"}) but couldn't find a Subscribe button. Open the video/channel page first, then say "click subscribe". Nothing was clicked.` };
   if (!clicked.clicked) return { ok: false, steps: run.steps, message: "I couldn't click Subscribe. Nothing else was clicked." };
   const after = await run.settle("subscribed", "", "Checking it subscribed.");
   const verified = Boolean(after) && (Boolean(findElement(after, [/^subscribed/], { clickable: true }))
@@ -1421,6 +1426,57 @@ async function subscribeStepByStep(adapter) {
         verification: { verified: true, evidence: "Subscribe clicked with visible cursor; subscribed state verified" } }
     : { ok: false, steps: run.steps, message: "I clicked Subscribe but the page didn't show a subscribed state, so I can't confirm it worked.",
         verification: { verified: false, evidence: "Subscribe clicked; no subscribed state observed" } };
+}
+
+
+/** "change song" / "next song" on the page already playing
+ * (Zain PC 2026-12-16: it searched for a song called
+ * "change"). Current-page only: Next button first, else the
+ * first up-next/related watch item that is not the current
+ * video. Verify the video actually changed. Never searches. */
+async function nextSongStepByStep(adapter) {
+  const run = makeRunner(adapter);
+  const snap = await run.settle("next song", "", "Looking at the playing page.");
+  if (!snap) return { ok: false, steps: run.steps,
+    message: "No song page is open yet — open a song first, then say \"change song\" and I'll move to the next one on that page." };
+  const curV = (String(snap.url || "").match(/[?&]v=([\w-]+)/) || [])[1] || "";
+  const nextBtn = findElement(snap, [/^next( video| track| song)?$/], { clickable: true });
+  let target = nextBtn; let label = "Next";
+  if (!target) {
+    const items = (snap.elements || []).filter((e) => {
+      if (!isClickable(e)) return false;
+      const href = String(e.href || "");
+      const name = elName(e);
+      if (!/youtube\.com\/watch|[?&]v=/.test(href)) return false;
+      if (/youtube\.com\/shorts\//.test(href)) return false;
+      if (curV && href.includes(`v=${curV}`)) return false;
+      if (name.length < 4) return false;
+      if (/^(home|shorts|subscriptions|library|history|search|subscribe|sign in|menu|settings|notifications)$/.test(name)) return false;
+      if (/sponsored|\bad\b/.test(name)) return false;
+      return true;
+    });
+    target = items.find((e) => e.inViewport !== false) || items[0] || null;
+    label = target ? String(target.name ?? target.text ?? "next video").slice(0, 80) : "Next";
+  }
+  if (!target) return { ok: false, steps: run.steps,
+    message: `I looked on this page (${snap.title || snap.url || "current page"}) but couldn't see a Next button or an up-next song. Open a song first, or tell me the next song's name and I'll play that.` };
+  const clicked = await run.click(target, label, "Changing to the next song.");
+  if (!clicked.clicked) return { ok: false, steps: run.steps,
+    message: "I found the next song but couldn't click it. Nothing else was clicked." };
+  const after = await run.settle("pause", "", "Checking the song changed.");
+  const afterV = after ? (String(after.url || "").match(/[?&]v=([\w-]+)/) || [])[1] || "" : "";
+  const changed = Boolean(after) && ((curV && afterV && afterV !== curV)
+    || (after.title && snap.title && after.title !== snap.title)
+    || clicked.verified);
+  const playing = Boolean(after) && ((after.video && after.video.paused === false)
+    || Boolean(findElement(after, [/^pause( video)?$/], { clickable: true })));
+  await run.verify("song changed", changed, changed ? "Song changed." : "Song change not confirmed.");
+  if (!changed) return { ok: false, steps: run.steps,
+    message: "I clicked for the next song but the page didn't show a different song, so I can't confirm it changed. It is on screen — tell me what you see.",
+    verification: { verified: false, evidence: "next clicked; video/title change not observed" } };
+  return { ok: true, steps: run.steps,
+    message: playing ? `Changed — now playing: ${after.title || label}` : `Changed to the next song: ${after.title || label}`,
+    verification: { verified: true, evidence: `video changed on screen${playing ? "; playing verified" : ""}` } };
 }
 
 const SAFE_FIELD_PATTERNS = [
@@ -2042,5 +2098,5 @@ module.exports = {
   classifyAuthForm, classifyAuthScreen, originOf,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep, facebookPostStepByStep, facebookPostEvidence, readPageStepByStep,
   runDecisionLoop, unexpectedScreenDecision, screenSummary,
-  subscribeStepByStep, registrationStepByStep, googleSignInStepByStep, loginStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
+  subscribeStepByStep, nextSongStepByStep, registrationStepByStep, googleSignInStepByStep, loginStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
 };

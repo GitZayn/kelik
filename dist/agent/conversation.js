@@ -52,7 +52,7 @@ export function isUrduScript(text) {
     return /[\u0600-\u06FF]/.test(String(text ?? ""));
 }
 export function isRomanUrduText(text) {
-    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam|zabardast|kamal|gussa|bakwas|udaas|pareshan|bore)\b/i.test(String(text ?? ""));
+    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam|zabardast|kamal|gussa|bakwas|udaas|pareshan|bore|banao|bana do|chahiye|mujhe|py|pe|par|ke saath|ke sath|yaad rakho|phans|banda|karun|dusra|agla|badlo|connect karo|se search)\b/i.test(String(text ?? ""));
 }
 const JOKES_UR = [
     "Ek aadmi doctor ke paas gaya: 'Doctor sahab, mujhe bhoolne ki bimari hai.' Doctor: 'Kab se hai?' Aadmi: 'Kya kab se hai?' Aur sunaoon?",

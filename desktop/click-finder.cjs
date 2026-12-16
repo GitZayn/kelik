@@ -221,6 +221,11 @@ async function kelikClickByLabel(want) {
   var scoreOf = function (e) {
     if (e.disabled || (e.getAttribute && e.getAttribute("aria-disabled") === "true")) return -1;
     var names = namesOf(e);
+    // "click subscribe" must NEVER click Subscribed/Unsubscribe
+    // (that opens the unsubscribe dialog): those names contain
+    // "subscribe" as a substring and scored 55 before.
+    if (W === "subscribe" && names.some(function (n) { return /^(subscribed|unsubscribe)\b/.test(n); })
+        && !names.some(function (n) { return n === "subscribe" || n.indexOf("subscribe to ") === 0; })) return -1;
     var best = -1;
     for (var i = 0; i < names.length; i++) {
       var n = names[i];
