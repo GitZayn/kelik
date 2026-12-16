@@ -250,7 +250,8 @@ export function settingsHtml(version = "") {
 var S=null;
 function el(id){return document.getElementById(id)}
 function applyTheme(){document.body.classList.toggle("light",el("theme").value==="light")}
-function fill(s){S=s;
+function ensureOption(id,value){if(!value)return;var sel=el(id);for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===value)return;var o=document.createElement("option");o.value=value;o.textContent=value;sel.appendChild(o)}
+function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption("voiceName",s.voice.voiceName);ensureOption("language",s.language);ensureOption("modelProvider",s.model.provider);
   el("voiceLanguage").value=s.voice.language;el("voiceRate").value=s.voice.rate;el("voicePitch").value=s.voice.pitch;
   el("voiceEngine").value=s.voice.engine||"auto";el("azureRegion").value=s.voice.azureRegion||"";el("azureVoice").value=s.voice.azureVoice||"";
   el("azureKey").value="";el("azureKeyRemove").checked=false;
@@ -334,7 +335,7 @@ function fill(s){S=s;
   applyTheme();
 }
 function collect(){return{version:1,
-  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value,engine:el("voiceEngine").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
+  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value||(el("voiceName").dataset.loaded?"":((S&&S.voice&&S.voice.voiceName)||"")),engine:el("voiceEngine").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
@@ -342,15 +343,16 @@ function collect(){return{version:1,
   learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,shareChats:el("shareChats").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
   screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
-  account:{name:el("accountName").value,email:el("accountEmail").value},
+  account:{name:el("accountName").value,email:el("accountEmail").value,accountsUrl:(S&&S.account&&S.account.accountsUrl)||undefined},
   connectors:(S&&S.connectors)||{},
   longMemory:{consent:el("longMemoryConsent").checked,retentionDays:el("longMemoryRetentionDays").value===""?90:Math.max(0,Math.min(3650,Math.floor(Number(el("longMemoryRetentionDays").value)||0))),items:(S&&S.longMemory&&S.longMemory.items)||[]},
   history:(S&&S.history)||[]};}
-function save(msg){fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
+function save(msg){if(!S){el("saved").textContent="Settings are still loading — wait a second, then save again. Nothing was changed.";return}fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
   .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
   .catch(function(){el("saved").textContent="Could not save. Is Kelik running on this computer?"})}
 el("saveBtn").addEventListener("click",function(){save()});
 el("testApiBtn").addEventListener("click",function(){
+  if(!S){el("saved").textContent="Settings are still loading — wait a second, then test again. Nothing was changed.";return}
   var out=el("apiTestResult");out.textContent="Testing API… saving settings, then one tiny call to the provider.";
   fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
   .then(function(r){return r.json()}).then(function(s){fill(s);return fetch("/api/settings/test-api",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})})
@@ -511,7 +513,7 @@ function loadVoices(selected){
     var sel=el("voiceName");var keep=sel.value;
     sel.innerHTML='<option value="">Best natural voice on this PC (recommended)</option>';
     ((d&&d.voices)||[]).forEach(function(v){var o=document.createElement("option");o.value=v.name;o.textContent=v.name+(v.culture?" ("+v.culture+")":"");sel.appendChild(o)});
-    sel.value=selected||keep||"";
+    sel.dataset.loaded="1";ensureOption("voiceName",selected);sel.value=selected||keep||"";
     if(!((d&&d.voices)||[]).length)el("voiceTestResult").textContent="No Windows voices listed here yet — Kelik will use the best voice it finds when it speaks.";
   }).catch(function(){});
 }

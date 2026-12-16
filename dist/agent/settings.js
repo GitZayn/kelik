@@ -174,32 +174,53 @@ export function redactSettings(s) {
         voice: { ...clean.voice, azureKeySaved: Boolean(azureKey), ...(azureKey ? { azureKeyHint: `••••${azureKey.slice(-4)}` } : {}) } };
 }
 /**
- * Merge a settings-page save with what is stored: a blank key
- * field keeps the saved key, "__REMOVE__" deletes it, a pasted
- * key replaces it.
+ * Merge a settings save with what is stored. Only fields the
+ * save actually carries change: a field ABSENT from the save
+ * keeps its stored value, so a partial save (one section, a
+ * page that has not loaded every field, a field the page has
+ * no control for like account.accountsUrl) can never wipe the
+ * rest back to defaults. A field present but blank is an
+ * intentional clear and does clear — except the two secret
+ * keys, where blank keeps the saved key and "__REMOVE__"
+ * deletes it. Connector state is server-owned (connect /
+ * disconnect have their own routes and tokens never round-trip
+ * through the page), so a save never resurrects a disconnected
+ * connector or drops a stored token.
  */
 export function mergeSettingsSave(current, incoming) {
-    const next = normalizeSettings(incoming);
-    const raw = incoming?.model?.apiKey;
-    if (raw === "__REMOVE__")
-        delete next.model.apiKey;
-    else if (!next.model.apiKey && current.model.apiKey)
-        next.model.apiKey = current.model.apiKey;
-    const rawAzure = incoming?.voice?.azureKey;
-    // Connector tokens never round-trip through the page: keep stored ones.
-    next.connectors = normalizeConnectors(incoming?.connectors ?? current.connectors);
-    for (const [id, stored] of Object.entries(current.connectors)) {
-        const n = next.connectors[id];
-        if (n && stored && !n.accessToken && stored.accessToken && n.connected) {
-            n.accessToken = stored.accessToken;
-            n.refreshToken = stored.refreshToken;
-            n.expiresAt = stored.expiresAt;
+    const stored = normalizeSettings(current);
+    if (!incoming || typeof incoming !== "object")
+        return stored;
+    const inc = incoming;
+    const merged = { ...stored };
+    const sections = ["voice", "permissions", "model", "privacy", "account", "learning", "screenLearning", "longMemory"];
+    for (const [key, value] of Object.entries(inc)) {
+        if (value === undefined || key === "connectors")
+            continue;
+        if (sections.includes(key) && value && typeof value === "object" && !Array.isArray(value)) {
+            const section = { ...stored[key] };
+            for (const [field, fieldValue] of Object.entries(value)) {
+                if (fieldValue !== undefined)
+                    section[field] = fieldValue;
+            }
+            merged[key] = section;
+        }
+        else {
+            merged[key] = value;
         }
     }
+    const next = normalizeSettings(merged);
+    next.connectors = stored.connectors;
+    const raw = inc.model?.apiKey;
+    if (raw === "__REMOVE__")
+        delete next.model.apiKey;
+    else if (!next.model.apiKey && stored.model.apiKey)
+        next.model.apiKey = stored.model.apiKey;
+    const rawAzure = inc.voice?.azureKey;
     if (rawAzure === "__REMOVE__")
         delete next.voice.azureKey;
-    else if (!next.voice.azureKey && current.voice.azureKey)
-        next.voice.azureKey = current.voice.azureKey;
+    else if (!next.voice.azureKey && stored.voice.azureKey)
+        next.voice.azureKey = stored.voice.azureKey;
     return next;
 }
 export function importSettings(json) {

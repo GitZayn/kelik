@@ -112,17 +112,35 @@ export function leadNameFromTitle(title, area) {
         name = name.replace(new RegExp(`\\s*[-,]\\s*${area.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"), "").trim();
     return name.slice(0, 80);
 }
-async function fetchText(fetchImpl, url, timeoutMs) {
+async function fetchText(fetchImpl, url, timeoutMs, signal) {
+    if (signal?.aborted)
+        return null;
+    // One controller for timeout + user stop, passed to fetch so
+    // the network request itself aborts; the race also stops us
+    // waiting on a fetch implementation that ignores the signal.
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
         const res = await Promise.race([
-            fetchImpl(url, { headers: UA }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
+            fetchImpl(url, { headers: UA, signal: controller.signal }),
+            new Promise((_, reject) => {
+                if (controller.signal.aborted)
+                    reject(new Error("aborted"));
+                else
+                    controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+            }),
         ]);
         const html = (await res.text()).slice(0, 600_000);
         return { ok: res.ok, status: res.status, url: res.url || url, html };
     }
     catch {
         return null;
+    }
+    finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
     }
 }
 /**
@@ -140,11 +158,13 @@ export async function searchLeadCandidates(req, opts = {}) {
         : [`${req.trade}${where}`, `${req.trade}${where} facebook whatsapp`];
     const results = [];
     for (const q of queries) {
-        const ddg = await fetchText(fetchImpl, `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, timeoutMs);
+        if (opts.signal?.aborted)
+            return [];
+        const ddg = await fetchText(fetchImpl, `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, timeoutMs, opts.signal);
         if (ddg?.ok)
             results.push(...parseDuckResults(ddg.html));
         if (!results.length) {
-            const bing = await fetchText(fetchImpl, `https://www.bing.com/search?format=rss&q=${encodeURIComponent(q)}`, timeoutMs);
+            const bing = await fetchText(fetchImpl, `https://www.bing.com/search?format=rss&q=${encodeURIComponent(q)}`, timeoutMs, opts.signal);
             if (bing?.ok)
                 results.push(...parseNewsRss(bing.html));
         }
@@ -192,7 +212,7 @@ export async function liveCheckLead(c, opts = {}) {
     if (c.websiteClass === "none") {
         // Own social page: WhatsApp + mobile must both be on the
         // live page itself. Login wall / block proves nothing.
-        const page = await fetchText(fetchImpl, url, timeoutMs);
+        const page = await fetchText(fetchImpl, url, timeoutMs, opts.signal);
         if (!page?.ok)
             return { ...c, whatsappEvidence: "none", liveCheckedAt: now };
         const text = stripTags(page.html);
@@ -211,13 +231,13 @@ export async function liveCheckLead(c, opts = {}) {
     // Own site (or builder presence — core excludes it from the
     // WhatsApp lane; live facts still recorded honestly).
     const httpsUrl = url.replace(/^http:/i, "https:");
-    let page = await fetchText(fetchImpl, httpsUrl, timeoutMs);
+    let page = await fetchText(fetchImpl, httpsUrl, timeoutMs, opts.signal);
     const flaws = [];
     if (!page) {
         // HTTPS unreachable: only claim insecure when plain HTTP
         // actually serves the site (a failed fetch alone may be a
         // bot block — never quoted as a flaw).
-        const httpPage = await fetchText(fetchImpl, httpsUrl.replace(/^https:/i, "http:"), timeoutMs);
+        const httpPage = await fetchText(fetchImpl, httpsUrl.replace(/^https:/i, "http:"), timeoutMs, opts.signal);
         if (!httpPage?.ok)
             return { ...c, flaws: [], liveCheckedAt: now };
         page = httpPage;
@@ -236,7 +256,7 @@ export async function liveCheckLead(c, opts = {}) {
         try {
             const contactUrl = new URL(contactHref, page.url);
             if (hostOf(contactUrl.href) === hostOf(page.url)) {
-                const contact = await fetchText(fetchImpl, contactUrl.href, timeoutMs);
+                const contact = await fetchText(fetchImpl, contactUrl.href, timeoutMs, opts.signal);
                 if (contact?.ok) {
                     html += contact.html;
                     text += ` ${stripTags(contact.html)}`;
@@ -286,7 +306,7 @@ const STATUS_WORDS = [
  */
 export function createLeadsHandler(opts) {
     let lastLeads = [];
-    return async (raw) => {
+    return async (raw, signal) => {
         const text = String(raw ?? "").trim();
         if (!text)
             return null;
@@ -317,10 +337,13 @@ export function createLeadsHandler(opts) {
             return null;
         const plan = leadsPlan(req).map((s, i) => `${i + 1}. ${s}`).join("\n");
         const memory = loadLeadsMemory(opts.memoryPath);
+        const runOpts = { ...opts, signal: signal ?? opts.signal };
         const { report, memory: next } = await runLeadsResearch(req, memory, {
-            search: (r) => searchLeadCandidates(r, opts),
-            liveCheck: (c) => liveCheckLead(c, opts),
-        }, (opts.now ?? Date.now)(), opts.draftOpts ?? {});
+            search: (r, sig) => searchLeadCandidates(r, { ...runOpts, signal: sig ?? runOpts.signal }),
+            liveCheck: (c, sig) => liveCheckLead(c, { ...runOpts, signal: sig ?? runOpts.signal }),
+        }, (opts.now ?? Date.now)(), opts.draftOpts ?? {}, runOpts.signal);
+        if (report.cancelled)
+            return formatLeadsReport(report); // no save, last list untouched
         saveLeadsMemory(opts.memoryPath, next);
         lastLeads = report.leads;
         return `${plan}\n\n${formatLeadsReport(report)}`;

@@ -94,9 +94,18 @@ export declare function redactSettings(s: KelikSettings): KelikSettings & {
     };
 };
 /**
- * Merge a settings-page save with what is stored: a blank key
- * field keeps the saved key, "__REMOVE__" deletes it, a pasted
- * key replaces it.
+ * Merge a settings save with what is stored. Only fields the
+ * save actually carries change: a field ABSENT from the save
+ * keeps its stored value, so a partial save (one section, a
+ * page that has not loaded every field, a field the page has
+ * no control for like account.accountsUrl) can never wipe the
+ * rest back to defaults. A field present but blank is an
+ * intentional clear and does clear — except the two secret
+ * keys, where blank keeps the saved key and "__REMOVE__"
+ * deletes it. Connector state is server-owned (connect /
+ * disconnect have their own routes and tokens never round-trip
+ * through the page), so a save never resurrects a disconnected
+ * connector or drops a stored token.
  */
 export declare function mergeSettingsSave(current: KelikSettings, incoming: unknown): KelikSettings;
 export declare function importSettings(json: string): KelikSettings;

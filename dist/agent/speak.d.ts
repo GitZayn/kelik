@@ -29,6 +29,8 @@ export interface SpeakOptions {
     timeoutMs?: number;
     execFileImpl?: ExecFileImpl;
     fetchImpl?: typeof fetch;
+    /** Stop button: abort synthesis; never fall back to another voice. */
+    signal?: AbortSignal;
 }
 /**
  * How natural a voice sounds, higher is better. Neural/natural

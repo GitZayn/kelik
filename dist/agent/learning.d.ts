@@ -107,6 +107,8 @@ export declare function alternatePlanFor(plan: LearnedPlan): LearnedPlan | null;
 export declare function shouldRetryAlternate(plan: LearnedPlan, result: {
     ok: boolean;
     message?: string;
+    timedOut?: boolean;
+    cancelled?: boolean;
 }): boolean;
 export interface RetryOutcome<R extends {
     ok: boolean;
@@ -128,6 +130,7 @@ export declare function runWithAlternateRetry<R extends {
     ok: boolean;
     message?: string;
     cancelled?: boolean;
+    timedOut?: boolean;
 }>(plan: LearnedPlan, execute: (plan: LearnedPlan) => Promise<R>): Promise<RetryOutcome<R>>;
 /**
  * The not-done list teaches the next attempt: if this exact phrase

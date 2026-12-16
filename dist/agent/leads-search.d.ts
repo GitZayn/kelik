@@ -35,6 +35,7 @@
 import { type DraftOptions, type LeadCandidate, type LeadsRequest } from "./leads-research.js";
 export type LeadsFetch = (url: string, init?: {
     headers?: Record<string, string>;
+    signal?: AbortSignal;
 }) => Promise<{
     ok: boolean;
     status: number;
@@ -47,6 +48,8 @@ export interface LeadsSearchOptions {
     /** Cap candidates live-checked per run (default 12). */
     maxCandidates?: number;
     now?: () => number;
+    /** Stop button: aborting ends search/live-checks promptly. */
+    signal?: AbortSignal;
 }
 export type HostClass = "social" | "builder" | "directory" | "own-site";
 export declare function classifyLeadHost(url: string): HostClass;
@@ -75,4 +78,4 @@ export interface LeadsHandlerOptions extends LeadsSearchOptions {
  * list shown. Returns null for anything else. Never sends:
  * approval only unlocks the draft + tap-to-send link.
  */
-export declare function createLeadsHandler(opts: LeadsHandlerOptions): (raw: string) => Promise<string | null>;
+export declare function createLeadsHandler(opts: LeadsHandlerOptions): (raw: string, signal?: AbortSignal) => Promise<string | null>;

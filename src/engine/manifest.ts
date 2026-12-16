@@ -47,7 +47,7 @@ const BRIEF_SCHEMA: Record<string, unknown> = {
       type: "object",
       properties: {
         phone: { type: "string" },
-        whatsapp: { type: "string", description: "Include the country code, e.g. +447729820644" },
+        whatsapp: { type: "string", description: "Include the country code, e.g. +44 7700 900123" },
         email: { type: "string" },
       },
     },

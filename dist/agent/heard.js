@@ -103,6 +103,13 @@ function editDistance(a, b) {
 }
 const COMMAND_WORDS = ["open", "close", "shut", "quit", "play", "search", "create", "make", "build", "click", "scroll", "type", "press", "move", "drag", "read", "write", "delete", "publish", "stop", "help", "hello", "chrome", "edge", "firefox", "youtube", "notepad", "calculator", "spotify", "whatsapp", "settings", "terminal", "paint", "paint 3d", "word", "excel", "mouse", "pasoori", "song", "music", "website", "google", "centre", "center", "left", "right", "down", "up", "double"];
 const PROTECTED = new Set(["pasoori", "youtube", "chrome", "notepad", "whatsapp", "spotify",
+    // Real words that sit one edit from a command word must never
+    // be "corrected" into it: pay->play turned "pay the bill" into
+    // a song, enter->centre broke "enter X in the search box".
+    // Negation/howto words are meaning, not mis-hearings.
+    "pay", "payment", "payments", "buy", "buying", "bill", "checkout", "transfer", "enter", "put", "box", "bar",
+    "never", "dont", "don't", "not", "mat", "nahi", "nahin", "how", "kaise", "kese", "kyun", "why", "explain", "tell",
+    "please", "song", "music", "gaana", "gana", "chalao", "lagao", "sunao", "likho", "bharo", "bhejo", "kholo", "karo",
     // "i use chrome for work" must not fuzzy-correct work->word;
     // subscribe/live/registration are real command words.
     "work", "subscribe", "live", "registration", "facebook", "browser", "form",

@@ -97,9 +97,9 @@ export declare function qualifyLead(c: LeadCandidate, req: LeadsRequest, memory:
 };
 export interface LeadsDeps {
     /** Search businesses for the request (browser layer). */
-    search: (req: LeadsRequest) => Promise<LeadCandidate[]>;
+    search: (req: LeadsRequest, signal?: AbortSignal) => Promise<LeadCandidate[]>;
     /** Open each candidate live and fill website/flaw/evidence facts. */
-    liveCheck: (c: LeadCandidate) => Promise<LeadCandidate>;
+    liveCheck: (c: LeadCandidate, signal?: AbortSignal) => Promise<LeadCandidate>;
 }
 export interface LeadsReport {
     request: LeadsRequest;
@@ -108,13 +108,15 @@ export interface LeadsReport {
     excluded: Partial<Record<ExclusionReason, number>>;
     leads: QualifiedLead[];
     shortfall: number;
+    /** True when the user stopped the run: nothing was recorded. */
+    cancelled?: boolean;
 }
 /**
  * Plan → search → live-check each candidate → gates → short list.
  * Qualified leads are recorded as "given" so they never repeat,
  * even before the user decides on them.
  */
-export declare function runLeadsResearch(req: LeadsRequest, memory: LeadsMemory, deps: LeadsDeps, now?: number, draftOpts?: DraftOptions): Promise<{
+export declare function runLeadsResearch(req: LeadsRequest, memory: LeadsMemory, deps: LeadsDeps, now?: number, draftOpts?: DraftOptions, signal?: AbortSignal): Promise<{
     report: LeadsReport;
     memory: LeadsMemory;
 }>;
