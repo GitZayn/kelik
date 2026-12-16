@@ -540,7 +540,7 @@ function installedPluginInfo(store, name) {
                 description: record.description ?? "",
                 category: record.category ?? "Other",
                 minKelik: "3.15",
-                license: "MIT",
+                license: "Not stated",
                 components: [],
                 settings: [],
                 data: [],

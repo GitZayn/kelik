@@ -126,8 +126,19 @@ async function workTab(command, createUrl) {
       if (t) return t;
       taskTabs.delete(command.taskId);
     }
-    // New task, no tab yet: always a fresh Kelik tab.
+    // New task that OPENS a site: always a fresh Kelik tab
+    // (parallel tasks never share/redo each other's tab).
     if (createUrl) return freshTaskTab(command, createUrl);
+    // Current-page follow-up ("click subscribe", "change
+    // song", "skip ad") names no site: it means the Kelik
+    // page already open. Bind this task to that page —
+    // returning null made subscribe say "couldn't read this
+    // page" while the video was right there (Zain PC
+    // 2026-12-16). Mirror-selected Kelik tab first.
+    const existing = (mirrorTabId != null
+        ? await chrome.tabs.get(mirrorTabId).catch(() => null) : null)
+      || await kelikTab(null).catch(() => null);
+    if (existing) { taskTabs.set(command.taskId, existing.id); return existing; }
     return null;
   }
   return kelikTab(createUrl || "about:blank");

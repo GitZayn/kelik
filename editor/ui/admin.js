@@ -393,6 +393,7 @@
     { id: "dashboard", label: "Dashboard", icon: "dashboard" },
     { id: "sites", label: "My Sites", icon: "globe" },
     { id: "create", label: "Create Website", icon: "plus" },
+    { id: "design-ideas", label: "Design ideas", icon: "palette" },
     { id: "edit", label: "Edit", icon: "edit", group: "Content" },
     { id: "builder", label: "Builder", icon: "builder", group: "Content" },
     { id: "posts", label: "Posts", icon: "posts", group: "Content" },
@@ -437,6 +438,7 @@
     dashboard: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
     globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
     plus: "M12 5v14M5 12h14",
+    palette: "M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.8-.6-1.2-.6-2 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.8-4-8.7-9-8.7zM7.5 10.5h.01M12 7.5h.01M16.5 10.5h.01",
     edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
     builder: "M4 4h16v16H4zM4 9h16M9 9v11",
     posts: "M6 2h8l4 4v16H6zM14 2v4h4M9 12h6M9 16h6",
@@ -660,6 +662,7 @@
     if (state.view === "source") return window.KelikParity.renderSource(main, parityCtx());
     if (state.view === "sites") return renderSites(main);
     if (state.view === "create") return renderCreate(main);
+    if (state.view === "design-ideas") return renderDesignIdeas(main);
     if (state.view === "edit") return renderEdit(main);
     if (state.view === "builder") return renderBuilder(main);
     if (state.view === "themes") return renderThemes(main);
@@ -856,6 +859,102 @@
     holder.appendChild(err);
   }
 
+  /* Design ideas picker (Zain 2026-12-16): same words/screen as
+   * hosted Studio. Apply creates a real website through the same
+   * brief API as Create Website, with the trained style/palette/
+   * page focus in the brief; previews are the compiled site's own
+   * preview route. Undo returns to the previous website. */
+  var designIdeasPreviousSiteId = null;
+  function renderDesignIdeas(main) {
+    var styles = ["Swiss grid", "Editorial magazine", "Minimal monochrome", "Warm handmade", "Bold brutalist", "Soft rounded", "Retro 1970s", "High-contrast dark", "Photo-led", "Illustration-led"];
+    var palettes = ["navy and amber", "forest and cream", "charcoal and lime", "terracotta and sand", "black and white with red", "teal and coral", "plum and blush", "cobalt and white", "olive and mustard", "slate and sky"];
+    var focuses = ["home page", "booking or enquiry flow", "pricing page", "services page", "admin dashboard", "customer portal", "mobile app home screen", "checkout and payment screen", "onboarding flow", "contact page", "about page", "booking page"];
+    function picker(values) {
+      return h("select", { class: "input" }, values.map(function (v) {
+        return h("option", { value: v, text: v });
+      }));
+    }
+    var current = state.sites.find(function (s) { return s.id === state.siteId; });
+    var name = textInput((current && current.name) || "My Website", {});
+    var type = h("select", { class: "input" }, []);
+    api("/api/packs").then(function (data) {
+      (data.packs || []).forEach(function (pack) {
+        type.appendChild(h("option", { value: pack.id, text: pack.label }));
+      });
+    }).catch(function () {});
+    var style = picker(styles);
+    var palette = picker(palettes);
+    var focus = picker(focuses);
+    var result = h("div", {});
+    var previewHolder = h("div", {});
+    function showPreviews(siteId) {
+      clear(previewHolder);
+      var src = apiBase() + "/api/site/" + encodeURIComponent(siteId) + "/preview/";
+      var desktop = h("iframe", { title: "Design idea desktop preview", style: "width:100%;height:420px;border:1px solid #ccc;border-radius:8px" });
+      desktop.src = src;
+      var phone = h("iframe", { title: "Design idea phone preview", style: "width:390px;max-width:100%;height:520px;border:1px solid #ccc;border-radius:8px" });
+      phone.src = src;
+      previewHolder.appendChild(h("h3", { text: "Desktop preview" }));
+      previewHolder.appendChild(desktop);
+      previewHolder.appendChild(h("h3", { text: "Phone preview (390px)" }));
+      previewHolder.appendChild(phone);
+    }
+    var undo = h("button", { class: "btn", type: "button", text: "Undo \u2014 back to previous site", onclick: function () {
+      if (!designIdeasPreviousSiteId) return;
+      selectSite(designIdeasPreviousSiteId);
+      designIdeasPreviousSiteId = null;
+      state.notice = { kind: "ok", text: "Undone \u2014 previous site restored." };
+      renderShell();
+    } });
+    undo.disabled = !designIdeasPreviousSiteId;
+    var apply = h("button", { class: "btn btn-primary", type: "button", text: "Apply design idea", onclick: function () {
+      apply.disabled = true;
+      clear(result);
+      result.appendChild(alertBox("info", "Generating real Kelik source and compiling\u2026"));
+      var brief = {
+        name: name.value.trim() || "My Website",
+        type: type.value || undefined,
+        design: { style: style.value + " style", palette: palette.value + " palette", pageFocus: focus.value },
+        request: focus.value + ", " + style.value + " style, " + palette.value + " palette",
+      };
+      api("/api/sites/create", { method: "POST", body: { brief: brief } }).then(function (data) {
+        apply.disabled = false;
+        clear(result);
+        if (!data.ok) {
+          result.appendChild(alertBox("bad", data.error || "Could not generate the design idea."));
+          return;
+        }
+        designIdeasPreviousSiteId = state.siteId;
+        selectSite(data.id);
+        result.appendChild(h("p", {}, [
+          h("strong", { text: "Applied: " }),
+          document.createTextNode(style.value + " \u00b7 " + palette.value + " \u00b7 " + focus.value),
+        ]));
+        result.appendChild(h("p", { text: "Real Kelik source generated and compiled by the Studio server \u2014 the previews are the compiled page. Undo brings the previous site back." }));
+        undo.disabled = false;
+        showPreviews(data.id);
+        refreshSites();
+      }).catch(function () {
+        apply.disabled = false;
+        clear(result);
+        result.appendChild(alertBox("bad", "Could not generate \u2014 Kelik Studio could not reach its server."));
+      });
+    } });
+    main.appendChild(h("h1", { text: "Design ideas" }));
+    main.appendChild(h("p", { class: "sub", text: "Pick a trained style, palette and page focus. Kelik regenerates real Kelik source, compiles it, and shows the result with proof, budget and contrast checks. Nothing is faked \u2014 the preview is the compiled page." }));
+    main.appendChild(h("div", { class: "card" }, [
+      field("Business name", name),
+      field("Business type", type),
+      field("Style (10 trained)", style),
+      field("Palette (10 trained)", palette),
+      field("Page focus", focus),
+      h("div", { class: "shop-actions" }, [apply, undo]),
+      result,
+    ]));
+    main.appendChild(previewHolder);
+    if (state.siteId) showPreviews(state.siteId);
+  }
+
   function renderCreate(main) {
     main.appendChild(h("h1", { text: "Create a website" }));
     main.appendChild(h("p", { class: "sub", text: "Nothing is required. Answer a few questions, start blank, or build your own theme — you can change everything afterwards." }));
@@ -947,7 +1046,7 @@
         body.appendChild(h("button", { class: "btn btn-ghost", type: "button", text: "+ Add a service", onclick: function () { brief.services.push({ name: "", price: "", description: "" }); drawServices(); } }));
       } else if (step === 3) {
         body.appendChild(h("h2", { text: "Contact & photos" }));
-        var phone = textInput(brief.contact.phone, { placeholder: "07729 820644" });
+        var phone = textInput(brief.contact.phone, { placeholder: "07700 900123" });
         phone.addEventListener("input", function () { brief.contact.phone = phone.value; });
         var email = textInput(brief.contact.email, { placeholder: "hello@example.co.uk" });
         email.addEventListener("input", function () { brief.contact.email = email.value; });

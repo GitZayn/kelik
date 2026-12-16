@@ -91,7 +91,7 @@
     "formatter",
     "website"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "./out/extension.js",
   "name": "kelik",
   "publisher": "zee-developers",
@@ -106,5 +106,5 @@
     "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
-  "version": "2.1.0"
+  "version": "3.20.65"
 }

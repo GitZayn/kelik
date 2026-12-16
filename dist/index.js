@@ -35,7 +35,7 @@ export { voiceToKelik, splitTranscript, closestCommand, resolveColour, normalize
 export { explain, renderExplainText, } from "./explain.js";
 export { AVAILABLE_LANGS, DEFAULT_LANG, isSupportedLang, translate, tr, localizeDiagnostic, localizeDiagnostics, translatedKeys, } from "./i18n/index.js";
 export { formatDiagnostics, hasErrors, } from "./diagnostics.js";
-export { buildProject, buildToolManifest, chunkColumns, deployPlan, deployProject, generateSite, getPack, PACK_IDS, PACKS, PAGE_KINDS, qaProject, qaProjectFiles, QA_VIEWPORTS, readProjectFiles, repairProject, repairProjectFiles, resolvePalette, slugifyName, stableJson, TONES, validateBrief, writeProjectFiles, } from "./engine/index.js";
+export { buildProject, buildToolManifest, DESIGN_PALETTES, DESIGN_PAGE_FOCUS, DESIGN_STYLES, UK_DESIGN_PRIORS, chunkColumns, deployPlan, deployProject, generateSite, getPack, PACK_IDS, PACKS, PAGE_KINDS, qaProject, qaProjectFiles, QA_VIEWPORTS, readProjectFiles, repairProject, repairProjectFiles, resolvePalette, slugifyName, stableJson, TONES, validateBrief, writeProjectFiles, } from "./engine/index.js";
 import { COMPILER_VERSION as ENGINE_VERSION } from "./grammar.js";
 export const VERSION = ENGINE_VERSION;
 // Kelik Studio (visual editor) core — pure, browser-safe section editing.
