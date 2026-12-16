@@ -41,7 +41,8 @@
         "from": "../dist",
         "to": "kelik/dist"
       },
-      "!**/*.map"
+      "!**/*.map",
+      "business-app.cjs"
     ],
     "linux": {
       "category": "Utility",
@@ -114,5 +115,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.63"
+  "version": "3.20.64"
 }

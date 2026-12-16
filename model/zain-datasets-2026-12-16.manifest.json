@@ -1,0 +1,124 @@
+{
+  "created": "2026-12-16",
+  "seed": 20261216,
+  "split": "stratified by business_type, deterministic seeded shuffle, 90% train / 10% test",
+  "dedupe": "exact normalized-content SHA-256 + semantic key (business|city / business|page|style|palette)",
+  "inputs": {
+    "/home/hatch/workspace/user/files/business_app_prompts_0_l8fg.txt": {
+      "records_raw": 10000,
+      "duplicates_removed": 0,
+      "records_kept": 10000
+    },
+    "/home/hatch/workspace/user/files/design_ideas_1_hs7w.txt": {
+      "records_raw": 200000,
+      "duplicates_removed": 0,
+      "records_kept": 200000
+    }
+  },
+  "outputs": {
+    "business-app-prompts-2026-12-16.train.jsonl": {
+      "rows": 9000,
+      "bytes": 20628077,
+      "sha256": "a423ea8135f7b6c92db9b0f2328bd13213119c24a37be3c9c4e5900425365087"
+    },
+    "business-app-prompts-2026-12-16.test.jsonl": {
+      "rows": 1000,
+      "bytes": 2291867,
+      "sha256": "af071a4c72c4481d56889261d39d46a37c9b31f59510c3365e6b81ec38115b93"
+    },
+    "design-ideas-2026-12-16.train.jsonl": {
+      "rows": 180000,
+      "bytes": 93983301,
+      "sha256": "20331115e2d266a47e438f2aef9467994bdacf261c3ad94ec6bbeed85a8f4eb7"
+    },
+    "design-ideas-2026-12-16.test.jsonl": {
+      "rows": 20000,
+      "bytes": 10441594,
+      "sha256": "fea8d4c9635df742bfbb4b00e95cad1ea21b881b47c2bc09b14f7a7d99829fab"
+    }
+  },
+  "distributions": {
+    "business_currency": {
+      "AED": 400,
+      "AUD": 800,
+      "CAD": 600,
+      "EUR": 2600,
+      "GBP": 1600,
+      "INR": 600,
+      "NZD": 400,
+      "PKR": 800,
+      "SAR": 400,
+      "SGD": 200,
+      "USD": 1200,
+      "ZAR": 400
+    },
+    "business_country": {
+      "Australia": 800,
+      "Canada": 600,
+      "France": 400,
+      "Germany": 600,
+      "India": 600,
+      "Ireland": 400,
+      "Italy": 400,
+      "Netherlands": 400,
+      "New Zealand": 400,
+      "Pakistan": 800,
+      "Saudi Arabia": 400,
+      "Singapore": 200,
+      "South Africa": 400,
+      "Spain": 400,
+      "UAE": 400,
+      "UK": 1600,
+      "USA": 1200
+    },
+    "business_types": 200,
+    "business_cities": 50,
+    "design_business_types": 200,
+    "design_page_types": {
+      "admin dashboard": 20000,
+      "booking or enquiry flow": 20000,
+      "checkout and payment screen": 20000,
+      "contact page": 20000,
+      "customer portal": 20000,
+      "home page": 20000,
+      "mobile app home screen": 20000,
+      "onboarding flow": 20000,
+      "pricing page": 20000,
+      "services page": 20000
+    },
+    "design_styles": {
+      "Swiss grid": 20000,
+      "bold brutalist": 20000,
+      "editorial magazine": 20000,
+      "high-contrast dark": 20000,
+      "illustration-led": 20000,
+      "minimal monochrome": 20000,
+      "photo-led": 20000,
+      "retro 1970s": 20000,
+      "soft rounded": 20000,
+      "warm handmade": 20000
+    },
+    "design_palettes": {
+      "black and white with red": 20000,
+      "charcoal and lime": 20000,
+      "cobalt and white": 20000,
+      "forest and cream": 20000,
+      "navy and amber": 20000,
+      "olive and mustard": 20000,
+      "plum and blush": 20000,
+      "slate and sky": 20000,
+      "teal and coral": 20000,
+      "terracotta and sand": 20000
+    }
+  },
+  "validation": {
+    "errors": [],
+    "business_train_rows": 9000,
+    "business_test_rows": 1000,
+    "design_train_rows": 180000,
+    "design_test_rows": 20000,
+    "train_test_overlap": 0
+  },
+  "licence_note": "User-supplied files (Zain, 2026-12-16); treated as own data. No third-party content identified.",
+  "leakage_note": "Templates are combinatorial: the same business_type (and, for design, page/style/palette values) appear in both splits; test rows are unseen combinations, not unseen categories. Do not quote test scores as unseen-business generalisation."
+}

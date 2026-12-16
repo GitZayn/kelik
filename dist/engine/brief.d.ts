@@ -197,6 +197,12 @@ export interface Brief {
      * an explicit reference design the user asked to match.
      */
     design?: {
+        /** Explicit design direction, e.g. "bold brutalist style". */
+        style?: string;
+        /** Explicit named palette, e.g. "navy and amber palette". */
+        palette?: string;
+        /** Page the design should lead with, e.g. "pricing page". */
+        pageFocus?: string;
         avoidFingerprints?: string[];
         reference?: {
             fingerprint?: string;

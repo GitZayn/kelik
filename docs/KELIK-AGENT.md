@@ -57,6 +57,41 @@ Kelik says so instead of guessing.
   The physical PC mouse/keyboard outside the browser is
   next update in 3.20.51.
 
+## Causal logic + common sense
+
+Kelik does not treat surface similarity as proof. A dedicated
+reasoning layer (`src/agent/causal-reasoning.ts`) checks cause
+claims explicitly:
+
+- cause before effect, a step-by-step mechanism, and the
+  counterfactual: if the cause is removed or changed, should the
+  effect change?
+- confounders/common causes, reverse causation and alternative
+  explanations before calling something a cause;
+- correlation and sequence are evidence to investigate, never
+  proof of causation by themselves;
+- stated causal chains are followed as direct or indirect paths;
+- valid logic is separated from look-alikes such as "all A are B,
+  therefore all B are A", affirming the consequent, and denying
+  the antecedent;
+- everyday constraints are applied before answering or acting:
+  heat, gravity and air resistance, water, power, object
+  properties, time order, location and permission/ownership.
+
+The same guidance is included in the configured model brain's
+system prompt and in reasoning goals. Before an action, Kelik is
+expected to name the expected effect, preconditions and side
+effects; after it, the observable effect must be verified. If the
+effect does not appear, the failed precondition or mechanism is
+diagnosed instead of repeating blindly.
+
+Honest limit: this is an explicit reasoning layer plus model
+guidance, not human understanding or AGI. The deterministic local
+part covers stated-premise logic, causal chains, evidence
+assessment and common everyday scenarios in English and Roman
+Urdu. Unknown factual why-questions still go to sources or the
+configured model rather than a local guess.
+
 ## `kelik agent`
 
 ```sh

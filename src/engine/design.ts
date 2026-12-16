@@ -98,6 +98,10 @@ export interface DesignPlan {
   rationale: string[];
   /** Signals found in the brief that drove the plan. */
   signals: string[];
+  /** Explicit user design direction actually applied, when given. */
+  requestedStyle?: string;
+  requestedPalette?: string;
+  pageFocus?: string;
   /** 0..100, higher = more generic. Iterated down by generateSite. */
   genericScore: number;
   iterations: number;
@@ -156,7 +160,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "cafe-bakery",
-    keywords: ["cafe", "café", "coffee", "bakery", "cakes", "brunch", "tea room", "patisserie"],
+    keywords: ["cafe", "café", "coffee", "bakery", "cakes", "brunch", "tea room", "patisserie", "catering", "food truck", "brewery", "coffee roastery", "mobile bar"],
     audience: "Neighbourhood regulars and brunch visitors",
     tone: "calm",
     palette: { brand: "#6B4226", accent: "#D9A441", paper: "#FFF9F0", ink: "#33241A" },
@@ -180,7 +184,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "salon-beauty", types: ["salon"],
-    keywords: ["salon", "beauty", "nails", "lashes", "brows", "hairdress", "spa", "facial", "aesthetics", "makeup"],
+    keywords: ["salon", "beauty", "nails", "nail studio", "lashes", "brows", "hairdress", "spa", "facial", "aesthetics", "makeup", "hair salon", "tattoo", "massage", "tanning"],
     audience: "Clients choosing somewhere that feels calm, clean and a little luxurious",
     tone: "calm",
     palette: { brand: "#7C3A5C", accent: "#C98BA6", paper: "#FDF7F9", ink: "#33222B" },
@@ -192,7 +196,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "fitness",
-    keywords: ["gym", "fitness", "personal trainer", "crossfit", "boxing", "yoga", "pilates", "martial", "bootcamp", "strength"],
+    keywords: ["gym", "fitness", "personal trainer", "personal training", "crossfit", "boxing", "yoga", "pilates", "martial", "bootcamp", "strength", "dance academy", "swimming school", "football coaching", "golf club", "sports club"],
     audience: "People deciding to get fit who respond to energy and proof",
     tone: "bold",
     palette: { brand: "#16181D", accent: "#B7E332", paper: "#FFFFFF", ink: "#16181D" },
@@ -204,7 +208,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "cleaning",
-    keywords: ["cleaning", "cleaners", "domestic clean", "end of tenancy", "carpet clean", "valeting", "detailing"],
+    keywords: ["cleaning", "cleaners", "domestic clean", "end of tenancy", "carpet clean", "valeting", "detailing", "window cleaning", "laundry", "dry cleaning"],
     audience: "Busy households and landlords who want fresh, reliable and fairly priced",
     tone: "friendly",
     palette: { brand: "#0E7C86", accent: "#F2B705", paper: "#F4FBFB", ink: "#12333A" },
@@ -216,7 +220,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "trades-home", types: ["trades"],
-    keywords: ["plumb", "electric", "boiler", "heating", "builder", "building", "roof", "joiner", "carpenter", "painter", "decorat", "handyman", "locksmith", "garden", "landscap", "driveway", "plaster"],
+    keywords: ["plumb", "electric", "hvac", "boiler", "heating", "builder", "building contractor", "roof", "joiner", "carpentry", "carpenter", "painter", "painting and decorating", "decorat", "handyman", "locksmith", "garden", "landscap", "driveway", "plaster", "pest control", "glazing", "flooring", "solar panel", "security system", "pool maintenance", "appliance repair", "removals", "waste collection", "scaffolding", "demolition", "kitchen fitting", "bathroom renovation", "lift maintenance", "fire safety", "drainage", "damp proofing", "tiling", "fencing", "paving", "generator service", "tree surgery", "equipment hire", "facilities management"],
     audience: "Homeowners with a problem now, comparing trust, price and speed",
     tone: "professional",
     palette: { brand: "#0F4C5C", accent: "#E36414", paper: "#FFFFFF", ink: "#17252B" },
@@ -228,7 +232,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "legal-professional",
-    keywords: ["solicitor", "law", "legal", "accountant", "accounting", "mortgage", "insurance", "consult", "adviser", "advisor", "surveyor", "architect"],
+    keywords: ["solicitor", "law firm", "legal", "accountant", "accountancy", "bookkeeping", "tax advisory", "immigration", "mortgage", "insurance", "consult", "adviser", "advisor", "surveyor", "quantity surveying", "architect", "civil engineering", "notary", "debt collection", "financial planning", "recruitment", "management consultancy", "hr consultancy", "market research", "translation agency", "copywriting"],
     audience: "Clients handing over something important who need gravitas and clarity",
     tone: "professional",
     palette: { brand: "#1B2A4A", accent: "#B08D3E", paper: "#FAF9F6", ink: "#1B2432" },
@@ -240,7 +244,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "health",
-    keywords: ["dental", "dentist", "clinic", "physio", "therapy", "optician", "pharmacy", "care home", "domiciliary", "veterinary", "vet "],
+    keywords: ["dental", "dentist", "clinic", "physio", "therapy", "optician", "pharmacy", "care home", "home care", "domiciliary", "veterinary", "vet ", "chiropractic", "psychology", "nutrition", "podiatry", "hearing care", "diagnostic laboratory", "fertility", "private gp"],
     audience: "Patients who need calm, cleanliness and an easy appointment",
     tone: "calm",
     palette: { brand: "#0B6E6E", accent: "#3FA7A3", paper: "#F6FBFB", ink: "#14333B" },
@@ -252,7 +256,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "tech",
-    keywords: ["software", "app ", "saas", "digital", "web design", "marketing", "seo", "it support", "cyber", "data", "automation", "ai "],
+    keywords: ["software", "app development", "saas", "digital marketing", "web development", "web design", "marketing", "seo", "it support", "cybersecurity", "cyber", "data", "automation", "ai ", "graphic design", "branding agency", "video production", "photography studio", "pr agency", "social media agency", "event marketing", "interior design", "3d printing", "print shop", "signage"],
     audience: "Business buyers comparing capability and proof",
     tone: "professional",
     palette: { brand: "#3B2FBF", accent: "#00A8A8", paper: "#FFFFFF", ink: "#17142E" },
@@ -264,7 +268,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "retail",
-    keywords: ["shop", "store", "boutique", "furniture", "sofa", "clothing", "jewellery", "flowers", "florist", "gifts"],
+    keywords: ["shop", "store", "boutique", "furniture", "sofa", "clothing", "jewellery", "flowers", "florist", "gifts", "butcher", "grocery", "electronics shop", "bookshop", "bicycle shop", "toy shop", "hardware store", "antique", "tailoring", "costume hire", "wholesale", "packaging supplier", "cosmetics manufacturer", "metal fabrication", "clothing manufacturer", "furniture manufacturer"],
     audience: "Shoppers browsing products and checking prices/visit details",
     tone: "friendly",
     palette: { brand: "#8A4B2A", accent: "#2E6E5E", paper: "#FBF7F1", ink: "#2A2019" },
@@ -276,7 +280,7 @@ const ARCHETYPES: Archetype[] = [
   },
   {
     id: "pet-services",
-    keywords: ["dog groom", "pet", "kennel", "dog walk", "puppy", "cat groom"],
+    keywords: ["dog grooming", "dog groom", "pet shop", "pet", "kennel", "boarding kennels", "dog walk", "puppy", "cat groom", "equestrian"],
     audience: "Pet owners who buy gentleness and trust",
     tone: "playful",
     palette: { brand: "#2E6E5E", accent: "#F0A202", paper: "#F7FBF7", ink: "#1E2E28" },
@@ -285,6 +289,66 @@ const ARCHETYPES: Archetype[] = [
     sectionPadding: "52px 0", headerDark: false, contentWidth: "1080px",
     emphasis: ["gentle handling", "price by size/breed if given", "reviews from owners"],
     rationale: "Leaf green and warm amber with a rounded display face — friendly to owners, soft like the service.",
+  },
+  {
+    id: "education",
+    keywords: ["tutoring", "language school", "music school", "nursery", "private school", "coding bootcamp", "vocational training", "art school", "exam preparation", "school", "academy", "training centre"],
+    audience: "Parents and learners choosing teaching they can trust",
+    tone: "friendly",
+    palette: { brand: "#2456A6", accent: "#F2A007", paper: "#F7FAFF", ink: "#172A44" },
+    typography: { heading: "Nunito", body: "Public Sans", headingWeight: "800", h1Size: "50px" },
+    hero: "split", sectionOrder: ORDER_TRUST, cardRadius: "18px", buttonRadius: "999px",
+    sectionPadding: "56px 0", headerDark: false, contentWidth: "1100px",
+    emphasis: ["courses and ages/levels", "teachers and results", "fees and enrolment"],
+    rationale: "Friendly blue and amber with rounded type — welcoming for parents, clear about courses and outcomes.",
+  },
+  {
+    id: "hospitality-events",
+    keywords: ["hotel", "guest house", "holiday let", "campsite", "travel agency", "tour operator", "wedding venue", "coworking", "escape room", "event planning", "dj hire", "entertainment agency", "photo booth", "marquee hire", "videography for weddings", "theatre", "cinema", "museum", "art gallery", "play centre", "church", "community centre", "library", "charity"],
+    audience: "Visitors and guests deciding where to stay, celebrate or spend time",
+    tone: "premium",
+    palette: { brand: "#234E3E", accent: "#C98A2D", paper: "#FBF7EE", ink: "#1E2B25" },
+    typography: { heading: "Fraunces", body: "Jost", headingWeight: "600", h1Size: "56px" },
+    hero: "full-bleed", sectionOrder: ORDER_PROOF, cardRadius: "16px", buttonRadius: "999px",
+    sectionPadding: "64px 0", headerDark: true, contentWidth: "1120px",
+    emphasis: ["atmosphere and photos", "dates, rooms or tickets", "booking in one tap"],
+    rationale: "Deep green and gold, editorial serif and photo-led hero — occasion and place sell the booking.",
+  },
+  {
+    id: "automotive-logistics",
+    keywords: ["courier", "taxi", "haulage", "chauffeur", "car rental", "school transport", "freight", "coach hire", "car repair", "garage", "car wash", "tyre shop", "motorcycle workshop", "car dealership", "marine repair", "farm machinery", "import and export", "vending machine", "water delivery"],
+    audience: "Drivers and businesses who need speed, reliability and a clear price",
+    tone: "bold",
+    palette: { brand: "#17202B", accent: "#F59E0B", paper: "#FFFFFF", ink: "#17202B" },
+    typography: { heading: "Archivo", body: "Inter", headingWeight: "800", h1Size: "54px" },
+    hero: "dark-band", sectionOrder: ORDER_TRUST, cardRadius: "10px", buttonRadius: "8px",
+    sectionPadding: "54px 0", headerDark: true, contentWidth: "1140px",
+    emphasis: ["services and coverage", "booking/quote route", "trust and turnaround"],
+    rationale: "Near-black with amber action colour and heavy type — road-ready, dependable, no-nonsense.",
+  },
+  {
+    id: "property-home",
+    keywords: ["property developer", "letting agency", "estate agency", "self storage", "block management", "funeral director"],
+    audience: "Buyers, tenants and families making a considered, emotional decision",
+    tone: "professional",
+    palette: { brand: "#24425C", accent: "#B7791F", paper: "#FAF8F4", ink: "#1D2A36" },
+    typography: { heading: "Source Serif 4", body: "Inter", headingWeight: "600", h1Size: "52px" },
+    hero: "split", sectionOrder: ORDER_PROOF, cardRadius: "12px", buttonRadius: "8px",
+    sectionPadding: "60px 0", headerDark: true, contentWidth: "1100px",
+    emphasis: ["listings or services", "local knowledge and proof", "valuation/contact route"],
+    rationale: "Slate-blue and restrained gold with a serif heading — calm, credible, local.",
+  },
+  {
+    id: "farm-outdoor",
+    keywords: ["arable farm", "dairy farm", "plant nursery", "farm", "recycling business"],
+    audience: "Trade and local buyers who value provenance and reliability",
+    tone: "calm",
+    palette: { brand: "#365314", accent: "#CA8A04", paper: "#F8FAF2", ink: "#26331B" },
+    typography: { heading: "Fraunces", body: "Public Sans", headingWeight: "600", h1Size: "52px" },
+    hero: "editorial", sectionOrder: ORDER_TRUST, cardRadius: "18px", buttonRadius: "999px",
+    sectionPadding: "62px 0", headerDark: false, contentWidth: "1060px",
+    emphasis: ["what is grown/produced", "provenance and season", "trade contact"],
+    rationale: "Leaf green and harvest gold, editorial story-first — provenance is the product.",
   },
 ];
 
@@ -568,6 +632,11 @@ const INDUSTRY_IMAGERY: Record<string, ImageryDirection> = {
   tech: { direction: "Product-led imagery: dashboard on a laptop in a real workspace, team collaborating; crisp and modern.", subjects: ["product dashboard on laptop", "team working around a screen", "founder portrait in office"], treatment: "framed" },
   retail: { direction: "Shopfront warmth: products styled in situ, hands browsing, owner in their shop; texture and detail.", subjects: ["styled product display", "customer browsing shelves", "owner in the shop doorway"], treatment: "framed" },
   "pet-services": { direction: "Gentle, joyful pet photography: happy groomed dogs, kind hands, bright clean salon; owners smiling at pickup.", subjects: ["freshly groomed happy dog", "gentle grooming in progress", "owner reunited with pet"], treatment: "framed" },
+  education: { direction: "Bright, real learning photography: teacher and students engaged, work on walls, welcoming rooms.", subjects: ["teacher helping a student", "students working together", "bright classroom or studio"], treatment: "framed" },
+  "hospitality-events": { direction: "Atmospheric place photography: the room, the view, guests enjoying it; golden light.", subjects: ["venue or room in golden light", "guests enjoying the space", "detail that sets the mood"], treatment: "full-bleed-photo" },
+  "automotive-logistics": { direction: "Crisp vehicle/workshop photography: clean bays, branded vehicles, hands on the job.", subjects: ["vehicle or fleet ready to go", "technician at work", "finished job handed over"], treatment: "duotone" },
+  "property-home": { direction: "Calm, bright property photography: kerb appeal, light rooms, local streets.", subjects: ["home exterior in daylight", "bright living space", "local high street"], treatment: "framed" },
+  "farm-outdoor": { direction: "Seasonal land photography: fields, produce close-ups, hands and soil; honest light.", subjects: ["field or crop in season", "fresh produce close-up", "hands working the land"], treatment: "arch-crop" },
   "generic-business": { direction: "Honest photography of the real business: the team at work, the premises, the finished result.", subjects: ["team at work", "business premises", "finished work for a customer"], treatment: "framed" },
 };
 
@@ -728,7 +797,7 @@ function hashName(name: string): number {
 
 function briefText(brief: Brief): string {
   return [
-    brief.name, brief.type, brief.tagline ?? "", brief.description ?? "",
+    brief.name, brief.type, brief.tagline ?? "", brief.description ?? "", brief.request ?? "",
     ...(brief.services ?? []).flatMap((s) => [s.name, s.description ?? ""]),
   ].join(" ").toLowerCase();
 }
@@ -743,6 +812,141 @@ function maxPrice(brief: Brief): number {
   return max;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Explicit design direction (2026-12-16, Zain's 200,000 design      */
+/* ideas: 200 businesses x 10 pages x 10 styles x 10 palettes).      */
+/* When the user names a style, palette or page, Kelik must USE it — */
+/* before this, "bold brutalist, black and white with red" was       */
+/* ignored and the industry template won. Exact phrases only, so     */
+/* ordinary brief words never trigger a style by accident. Owner     */
+/* brand colours still win over a named palette.                     */
+/* ------------------------------------------------------------------ */
+
+export interface DesignStyleDirection {
+  id: string; label: string; hero: HeroVariant; heading: string; body: string;
+  headingWeight: string; h1Size: string; letterSpacing?: string;
+  headingTransform?: "none" | "uppercase"; shape: ShapeLanguage;
+  cardRadius: string; buttonRadius: string; sectionPadding: string;
+  headerDark: boolean; contentWidth: string; treatment: ImageryTreatment;
+  rationale: string;
+}
+
+export const DESIGN_STYLES: DesignStyleDirection[] = [
+  { id: "swiss-grid", label: "Swiss grid", hero: "split", heading: "Archivo", body: "Inter", headingWeight: "700", h1Size: "52px", letterSpacing: "-0.02em", shape: "sharp", cardRadius: "2px", buttonRadius: "2px", sectionPadding: "56px 0", headerDark: false, contentWidth: "1200px", treatment: "minimal", rationale: "Swiss grid: strict columns, grotesque type, sharp corners, no decoration." },
+  { id: "editorial-magazine", label: "Editorial magazine", hero: "magazine", heading: "Playfair Display", body: "Inter", headingWeight: "700", h1Size: "62px", shape: "editorial", cardRadius: "4px", buttonRadius: "999px", sectionPadding: "64px 0", headerDark: false, contentWidth: "1140px", treatment: "collage", rationale: "Editorial magazine: masthead headline, serif display, collage imagery." },
+  { id: "minimal-monochrome", label: "Minimal monochrome", hero: "minimal", heading: "Inter", body: "Inter", headingWeight: "600", h1Size: "48px", letterSpacing: "-0.01em", shape: "sharp", cardRadius: "6px", buttonRadius: "6px", sectionPadding: "76px 0", headerDark: false, contentWidth: "960px", treatment: "minimal", rationale: "Minimal monochrome: quiet centred hero, one typeface, maximum whitespace." },
+  { id: "warm-handmade", label: "Warm handmade", hero: "editorial", heading: "Fraunces", body: "Nunito Sans", headingWeight: "600", h1Size: "54px", shape: "arch", cardRadius: "24px", buttonRadius: "999px", sectionPadding: "64px 0", headerDark: false, contentWidth: "1040px", treatment: "arch-crop", rationale: "Warm handmade: soft serif, arch crops, rounded cards, human feel." },
+  { id: "bold-brutalist", label: "Bold brutalist", hero: "bold-dark", heading: "Archivo", body: "Inter", headingWeight: "900", h1Size: "68px", letterSpacing: "-0.02em", headingTransform: "uppercase", shape: "sharp", cardRadius: "0px", buttonRadius: "0px", sectionPadding: "48px 0", headerDark: true, contentWidth: "1240px", treatment: "duotone", rationale: "Bold brutalist: heavy uppercase type, square corners, dark band, raw contrast." },
+  { id: "soft-rounded", label: "Soft rounded", hero: "centred", heading: "Nunito", body: "Nunito Sans", headingWeight: "800", h1Size: "50px", shape: "pill", cardRadius: "28px", buttonRadius: "999px", sectionPadding: "60px 0", headerDark: false, contentWidth: "1080px", treatment: "framed", rationale: "Soft rounded: pill buttons, big radii, friendly rounded type." },
+  { id: "retro-1970s", label: "Retro 1970s", hero: "centred", heading: "DM Serif Display", body: "DM Sans", headingWeight: "400", h1Size: "60px", shape: "arch", cardRadius: "20px", buttonRadius: "999px", sectionPadding: "60px 0", headerDark: false, contentWidth: "1060px", treatment: "duotone", rationale: "Retro 1970s: display serif, arch shapes, warm duotone imagery." },
+  { id: "high-contrast-dark", label: "High-contrast dark", hero: "full-bleed", heading: "Space Grotesk", body: "Inter", headingWeight: "700", h1Size: "60px", letterSpacing: "-0.02em", shape: "sharp", cardRadius: "10px", buttonRadius: "8px", sectionPadding: "64px 0", headerDark: true, contentWidth: "1180px", treatment: "full-bleed-photo", rationale: "High-contrast dark: full-bleed photo hero, dark header, sharp type." },
+  { id: "photo-led", label: "Photo-led", hero: "full-bleed", heading: "Archivo", body: "Inter", headingWeight: "800", h1Size: "58px", shape: "soft", cardRadius: "16px", buttonRadius: "999px", sectionPadding: "56px 0", headerDark: true, contentWidth: "1200px", treatment: "full-bleed-photo", rationale: "Photo-led: the photography carries the page, type stays bold and brief." },
+  { id: "illustration-led", label: "Illustration-led", hero: "split", heading: "Baloo 2", body: "Nunito Sans", headingWeight: "700", h1Size: "52px", shape: "pill", cardRadius: "24px", buttonRadius: "999px", sectionPadding: "56px 0", headerDark: false, contentWidth: "1100px", treatment: "collage", rationale: "Illustration-led: playful display type, pill shapes, collage imagery direction." },
+];
+
+export const DESIGN_PALETTES: Record<string, DesignPlan["palette"]> = {
+  "navy and amber": { brand: "#14264C", accent: "#D97706", paper: "#FFFFFF", ink: "#14213D" },
+  "forest and cream": { brand: "#1E4634", accent: "#B7791F", paper: "#FAF6EC", ink: "#1E2B23" },
+  "charcoal and lime": { brand: "#23272E", accent: "#84CC16", paper: "#FFFFFF", ink: "#1B1E24" },
+  "terracotta and sand": { brand: "#A44A2A", accent: "#2E6E5E", paper: "#F7EFE3", ink: "#33241B" },
+  "black and white with red": { brand: "#111111", accent: "#D92323", paper: "#FFFFFF", ink: "#111111" },
+  "teal and coral": { brand: "#0E6E6E", accent: "#E4572E", paper: "#F4FBFB", ink: "#12333A" },
+  "plum and blush": { brand: "#5C2E4D", accent: "#C2437B", paper: "#FDF4F7", ink: "#33222B" },
+  "cobalt and white": { brand: "#1D4ED8", accent: "#0E7490", paper: "#FFFFFF", ink: "#172554" },
+  "olive and mustard": { brand: "#4D5B2F", accent: "#CA8A04", paper: "#F8F7EC", ink: "#2B2F1E" },
+  "slate and sky": { brand: "#334155", accent: "#0284C7", paper: "#F8FAFC", ink: "#1E293B" },
+};
+
+/** Page focus -> section order, composition and emphasis lead. */
+export const DESIGN_PAGE_FOCUS: Record<string, { order: SectionKey[]; composition: string; emphasis: string }> = {
+  "home page": { order: ORDER_OFFER, composition: "offer-first", emphasis: "hero offer and primary call to action" },
+  "booking or enquiry flow": { order: ["steps", "services", "faq", "why", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "booking/enquiry steps with no dead ends" },
+  "pricing page": { order: ["services", "faq", "why", "reviews", "steps", "areas", "counters"], composition: "offer-first", emphasis: "prices and what is included, plainly" },
+  "services page": { order: ORDER_OFFER, composition: "offer-first", emphasis: "each service explained with its price" },
+  "admin dashboard": { order: ["counters", "services", "steps", "why", "reviews", "faq", "areas"], composition: "proof-first", emphasis: "key numbers first, dense but scannable" },
+  "customer portal": { order: ["steps", "faq", "services", "why", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "account tasks and help routes" },
+  "mobile app home screen": { order: ["services", "counters", "steps", "why", "reviews", "faq", "areas"], composition: "offer-first", emphasis: "thumb-first actions, one job per screen" },
+  "checkout and payment screen": { order: ["steps", "faq", "why", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "order summary, secure payment, no surprises" },
+  "onboarding flow": { order: ["steps", "why", "faq", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "one question at a time, progress always visible" },
+  "contact page": { order: ["areas", "faq", "services", "why", "reviews", "steps", "counters"], composition: "trust-first", emphasis: "phone, email, address and hours in one tap" },
+};
+
+export interface DesignDirection {
+  style?: DesignStyleDirection;
+  paletteName?: string;
+  palette?: DesignPlan["palette"];
+  pageFocus?: string;
+}
+
+/** Parse an explicit design idea ("Gym: home page, bold brutalist
+ * style, black and white with red palette") from brief fields or
+ * the user's own request words. Exact named phrases only. */
+export function parseDesignDirection(brief: Brief): DesignDirection {
+  const text = [
+    brief.design?.style ?? "", brief.design?.palette ?? "", brief.design?.pageFocus ?? "",
+    brief.request ?? "", brief.description ?? "", brief.tagline ?? "",
+  ].join(" ").toLowerCase();
+  const style = DESIGN_STYLES.find((st) =>
+    text.includes(`${st.label.toLowerCase()} style`) || text.includes(st.id.replace(/-/g, " ")));
+  const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name));
+  const pageFocus = Object.keys(DESIGN_PAGE_FOCUS)
+    .sort((a, b) => b.length - a.length)
+    .find((name) => text.includes(name));
+  return {
+    ...(style ? { style } : {}),
+    ...(paletteName ? { paletteName, palette: { ...(DESIGN_PALETTES[paletteName] as DesignPlan["palette"]) } } : {}),
+    ...(pageFocus ? { pageFocus } : {}),
+  };
+}
+
+function applyDesignDirection(plan: DesignPlan, brief: Brief): DesignPlan {
+  const dir = parseDesignDirection(brief);
+  if (!dir.style && !dir.palette && !dir.pageFocus) return plan;
+  const next: DesignPlan = {
+    ...plan,
+    palette: dir.palette ? { ...dir.palette } : plan.palette,
+    typography: dir.style ? {
+      heading: dir.style.heading, body: dir.style.body,
+      headingWeight: dir.style.headingWeight, h1Size: dir.style.h1Size,
+      ...(dir.style.letterSpacing ? { letterSpacing: dir.style.letterSpacing } : {}),
+      ...(dir.style.headingTransform ? { headingTransform: dir.style.headingTransform } : {}),
+    } : plan.typography,
+    layout: dir.style ? {
+      ...plan.layout, hero: dir.style.hero, shape: dir.style.shape,
+      cardRadius: dir.style.cardRadius, buttonRadius: dir.style.buttonRadius,
+      sectionPadding: dir.style.sectionPadding, headerDark: dir.style.headerDark,
+      contentWidth: dir.style.contentWidth,
+    } : { ...plan.layout },
+    imagery: dir.style ? { ...plan.imagery, treatment: dir.style.treatment } : plan.imagery,
+    ...(dir.style ? { requestedStyle: dir.style.id } : {}),
+    ...(dir.paletteName ? { requestedPalette: dir.paletteName } : {}),
+    ...(dir.pageFocus ? { pageFocus: dir.pageFocus } : {}),
+    rationale: [...plan.rationale],
+    signals: [...plan.signals],
+    emphasis: [...plan.emphasis],
+  };
+  if (dir.style) {
+    next.layoutArchetype = `${plan.archetype}-${dir.style.id}`;
+    next.layoutArchetypeLabel = dir.style.label;
+    next.rationale.push(`You asked for ${dir.style.label} style — ${dir.style.rationale}`);
+    next.signals.push(`"${dir.style.label} style" requested`);
+  }
+  if (dir.paletteName) {
+    next.rationale.push(`You asked for the ${dir.paletteName} palette — applied exactly (owner brand colours, if supplied, still win).`);
+    next.signals.push(`"${dir.paletteName} palette" requested`);
+  }
+  if (dir.pageFocus) {
+    const focus = DESIGN_PAGE_FOCUS[dir.pageFocus] as { order: SectionKey[]; composition: string; emphasis: string };
+    next.layout.sectionOrder = [...focus.order];
+    next.layout.composition = focus.composition;
+    next.emphasis = [focus.emphasis, ...next.emphasis.filter((e) => e !== focus.emphasis)];
+    next.rationale.push(`Page focus "${dir.pageFocus}": sections lead with ${focus.emphasis}.`);
+    next.signals.push(`"${dir.pageFocus}" requested`);
+  }
+  return next;
+}
+
 /**
  * Analyse the brief and choose the design. Pure + deterministic.
  */
@@ -754,7 +958,9 @@ export function planDesign(brief: Brief): DesignPlan {
   for (const a of ARCHETYPES) {
     let score = a.types?.includes(brief.type) ? 3 : 0;
     const hits = a.keywords.filter((k) => text.includes(k));
-    score += hits.length * 2;
+    // Longer, more specific phrases ("dog grooming") outrank a
+    // generic word ("salon") so the right industry wins.
+    score += hits.reduce((sum, h) => sum + 2 + Math.max(0, h.trim().split(/\s+/).length - 1), 0);
     if (score > bestScore) {
       bestScore = score;
       best = a;
@@ -766,7 +972,7 @@ export function planDesign(brief: Brief): DesignPlan {
 
   const rationale: string[] = [];
   let plan: DesignPlan;
-  const industryId = best !== null && bestScore >= 3 ? best.id : "generic-business";
+  const industryId = best !== null && bestScore >= 2 ? best.id : "generic-business";
   const { variant, matchedSignals } = selectLayoutVariant(industryId, brief);
   for (const s of matchedSignals.slice(0, 3)) signals.push(`"${s}" → ${variant.label} layout`);
   const fromVariant = (p: Omit<DesignPlan, "layoutArchetype" | "layoutArchetypeLabel" | "palette" | "typography" | "layout" | "imagery">): DesignPlan => ({
@@ -784,7 +990,7 @@ export function planDesign(brief: Brief): DesignPlan {
     },
     imagery: { ...variant.imagery, subjects: [...variant.imagery.subjects] },
   });
-  if (best !== null && bestScore >= 3) {
+  if (best !== null && bestScore >= 2) {
     rationale.push(best.rationale);
     rationale.push(`Layout archetype "${variant.label}" (${variant.id}): ${variant.rationale}`);
     plan = fromVariant({
@@ -863,6 +1069,7 @@ export function planDesign(brief: Brief): DesignPlan {
 
   // Owner brand colours win in the plan itself, not only later
   // in the generator.
+  plan = applyDesignDirection(plan, brief);
   plan = applyBrandColours(plan, brief);
   plan.genericScore = assessDesign(plan, brief);
   return plan;
@@ -881,8 +1088,10 @@ export function assessDesign(plan: DesignPlan, brief: Brief): number {
   if (plan.emphasis.length === 0) score += 10;
   if (!plan.layoutArchetype) score += 15; // pre-archetype template plan
   if (!plan.imagery?.direction) score += 5;
+  if (plan.requestedStyle) score -= 25;
+  if (plan.requestedPalette) score -= 15;
   void brief;
-  return Math.min(100, score);
+  return Math.max(0, Math.min(100, score));
 }
 
 /**
@@ -891,6 +1100,7 @@ export function assessDesign(plan: DesignPlan, brief: Brief): number {
  * by generateSite; bounded and deterministic.
  */
 export function refineDesign(plan: DesignPlan, brief: Brief): DesignPlan {
+  if (plan.requestedStyle || plan.requestedPalette) return plan;
   let current = plan;
   for (let i = 0; i < 2 && current.genericScore >= 40; i += 1) {
     // Re-choose a whole layout archetype (next-best for this
@@ -938,7 +1148,8 @@ export function designFingerprint(plan: DesignPlan): string {
     plan.layout.sectionOrder.join(">"), plan.layout.cardRadius,
     plan.layout.buttonRadius, plan.layout.sectionPadding,
     String(plan.layout.headerDark), plan.layout.contentWidth,
-    plan.imagery?.treatment ?? "",
+    plan.imagery?.treatment ?? "", plan.requestedStyle ?? "",
+    plan.requestedPalette ?? "", plan.pageFocus ?? "",
   ].join("|").toUpperCase();
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
@@ -1056,13 +1267,13 @@ export function applyBrandColours(plan: DesignPlan, brief: Brief): DesignPlan {
 export function varyDesign(plan: DesignPlan, brief: Brief, attempt = 0): DesignPlan {
   const seed = mix32(designSeed(brief) ^ Math.imul(attempt + 1, 0x9e3779b9));
   let base = plan;
-  if (attempt > 0) {
+  if (attempt > 0 && !plan.requestedStyle && !plan.requestedPalette) {
     const { variant } = selectLayoutVariant(plan.archetype, brief, attempt);
     base = applyVariant(plan, variant);
   }
   const hue = (seed % 37) - 18 + attempt * 17;
   const order = [...base.layout.sectionOrder];
-  if ((seed >>> 3) % 2 === 1) {
+  if (!base.pageFocus && (seed >>> 3) % 2 === 1) {
     // Vary the tail order only — the lead section is a deliberate
     // design decision (menu first, trust first) and stays put.
     const i = order.indexOf("faq"), j = order.indexOf("areas");
@@ -1081,8 +1292,8 @@ export function varyDesign(plan: DesignPlan, brief: Brief, attempt = 0): DesignP
       ...base.palette,
       // Owner brand colours are never shifted (applyBrandColours
       // re-applies them exactly after varying as a second guard).
-      brand: brief.brand?.primary ? base.palette.brand : shiftHue(base.palette.brand, hue),
-      accent: brief.brand?.accent || brief.brand?.secondary
+      brand: brief.brand?.primary || base.requestedPalette ? base.palette.brand : shiftHue(base.palette.brand, hue),
+      accent: brief.brand?.accent || brief.brand?.secondary || base.requestedPalette
         ? base.palette.accent : shiftHue(base.palette.accent, -hue),
     },
     layout: {

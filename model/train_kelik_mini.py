@@ -22,6 +22,15 @@ Outputs:
   src/agent/kelik-mini-weights.ts   (weights the shipped code loads)
   model/kelik-mini-metrics.json     (dataset size, accuracy, params)
 Deterministic: fixed seed, same data -> same weights.
+
+Transfer learning (cross-domain, 2026-12-16): train_model can start
+from a model pretrained on other domains (init_params/init_vocab),
+keep the shared word embeddings + hidden trunk, optionally reset the
+intent head, and fine-tune on a small target-domain set at a lower
+learning rate. model/transfer_learning.py measures this properly:
+leave-one-domain-out, few-shot target adaptation vs training from
+scratch on the same few examples. A transfer candidate still has to
+beat the shipped model before it ships (retrain_central gate).
 """
 
 import json
@@ -398,6 +407,35 @@ TEMPLATES: dict[str, list[str]] = {
         "random background television talking", "somebody else talking far away",
     ],
 }
+
+# ---- Cross-domain transfer map (2026-12-16) ----
+# Every intent belongs to one field/domain. Transfer learning
+# pretrains the shared trunk (embeddings + hidden layer) on source
+# domains, then fine-tunes on a brand-new target domain with only a
+# few examples per intent — knowledge learned in one area (browser
+# work, conversation) is reused to learn another (website building)
+# instead of starting from random weights every time.
+INTENT_DOMAINS = {
+    "website": ["create_website", "add_shop", "add_booking", "add_page",
+                "add_form", "change_design", "publish_site", "seo_help",
+                "backup_restore", "check_status"],
+    "browser_pc": ["open_app", "close_app", "open_browser", "open_website",
+                   "search_web", "play_music", "mouse_control",
+                   "keyboard_type", "open_and_type", "run_command",
+                   "install_app", "read_file", "write_file", "delete_file",
+                   "take_screenshot", "test_mouse", "test_microphone",
+                   "network_devices", "settings", "permissions",
+                   "stop_listening"],
+    "conversation": ["greeting_help", "conversation_chat", "fix_problem",
+                     "unknown_noise"],
+}
+DOMAIN_OF = {intent: domain for domain, intents in INTENT_DOMAINS.items()
+             for intent in intents}
+
+
+def domain_of(intent: str) -> str:
+    return DOMAIN_OF.get(intent, "conversation")
+
 
 PREFIXES = ["", "", "", "kelik ", "please ", "hey kelik ", "acha ", "zara "]
 SUFFIXES = ["", "", "", " please", " now", " jaldi", " kar do"]
@@ -882,20 +920,46 @@ def grouped_split(rows, rng, test_fraction=0.15):
     return train_rows, test_rows
 
 
-def train_model(rows, seed=SEED):
+def train_model(rows, seed=SEED, init_params=None, init_vocab=None,
+                init_head=True, init_hidden=True, epochs=None, lr=None,
+                freeze_embeddings=False, freeze_trunk=False,
+                heldout_rows=None, min_freq=None):
     """Stratified split, minibatch Adam, class weights. Returns
-    (params, vocab, test_acc, per_intent, train_acc, n_train, n_test)."""
+    (params, vocab, test_acc, per_intent, train_acc, n_train, n_test).
+
+    Transfer learning: pass init_params/init_vocab from a model
+    pretrained on source domains. The shared trunk (embeddings,
+    aligned by token, plus hidden layer) is reused; init_head=False
+    resets the intent head, which is right when the target domain's
+    intents were never trained (their head rows only ever received
+    negative gradient). Fine-tune with a lower lr and fewer epochs
+    than from-scratch training. heldout_rows trains on every row in
+    `rows` and evaluates on the given held-out set instead of
+    splitting (few-shot adaptation measurement).
+    """
     from collections import Counter
     rng = np.random.default_rng(seed)
+    epochs = EPOCHS if epochs is None else epochs
+    lr = LR if lr is None else lr
     intents = sorted(TEMPLATES.keys())
     intent_index = {name: i for i, name in enumerate(intents)}
     # Split by normalized utterance; repeated copies remain training-only weights.
-    train_rows, test_rows = grouped_split(rows, rng)
+    if heldout_rows is not None:
+        train_rows, test_rows = list(rows), list(heldout_rows)
+    else:
+        train_rows, test_rows = grouped_split(rows, rng)
     freq = Counter()
     for text, _ in train_rows:
         for tok in set(tokenize(text)):
             freq[tok] += 1
-    vocab = sorted(t for t, c in freq.items() if c >= (4 if "_" in t or "#" in t else 2))
+    if min_freq is None:
+        vocab = sorted(t for t, c in freq.items() if c >= (4 if "_" in t or "#" in t else 2))
+    else:
+        vocab = sorted(t for t, c in freq.items() if c >= min_freq)
+    if init_vocab:
+        # Keep every pretrained token so its embedding survives, even
+        # if the small target set never uses it.
+        vocab = sorted(set(vocab) | set(init_vocab))
     vocab_index = {t: i for i, t in enumerate(vocab)}
     print(f"dataset={len(rows)} train={len(train_rows)} test={len(test_rows)} vocab={len(vocab)} intents={len(intents)}", flush=True)
     def encode(rs):
@@ -912,20 +976,43 @@ def train_model(rows, seed=SEED):
     E = rng.normal(0, 0.5 / np.sqrt(EMBED_DIM), (len(vocab), EMBED_DIM))
     W1 = rng.normal(0, 1 / np.sqrt(EMBED_DIM), (EMBED_DIM, HIDDEN_DIM)); b1 = np.zeros(HIDDEN_DIM)
     W2 = rng.normal(0, 1 / np.sqrt(HIDDEN_DIM), (HIDDEN_DIM, len(intents))); b2 = np.zeros(len(intents))
+    if init_params is not None:
+        # Transfer: reuse the pretrained trunk. Embeddings align by
+        # token; new target-only tokens keep their random start.
+        src_E, src_W1, src_b1, src_W2, src_b2 = [np.array(x, dtype=float) for x in init_params]
+        if src_E.shape[1] != EMBED_DIM or src_W1.shape != W1.shape:
+            raise ValueError("init_params shape does not match Kelik Mini architecture")
+        if init_vocab:
+            for j, tok in enumerate(init_vocab):
+                if tok in vocab_index:
+                    E[vocab_index[tok]] = src_E[j]
+        if init_hidden:
+            W1, b1 = src_W1.copy(), src_b1.copy()
+        if init_head and src_W2.shape == W2.shape:
+            W2, b2 = src_W2.copy(), src_b2.copy()
     params = [E, W1, b1, W2, b2]
     m = [np.zeros_like(x) for x in params]; v = [np.zeros_like(x) for x in params]
     cnt = np.bincount(train_y, minlength=len(intents)).astype(float)
     cw = np.clip(np.sqrt(cnt.mean() / np.maximum(cnt, 1)), 0.5, 3.0)
     def forward(idx, seg, lens, n):
+        # Segment sum. idx is grouped by segment (encode/minibatch
+        # construction), so reduceat is exact and far faster than
+        # np.add.at; fall back when a row has no known tokens.
         pooled = np.zeros((n, EMBED_DIM))
-        if len(idx): np.add.at(pooled, seg, E[idx])
+        if len(idx):
+            counts = np.bincount(seg, minlength=n)
+            if (counts > 0).all():
+                seg_starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
+                pooled = np.add.reduceat(E[idx], seg_starts, axis=0)
+            else:
+                np.add.at(pooled, seg, E[idx])
         pooled /= lens[:, None]
         hidden = np.tanh(pooled @ W1 + b1)
         logits = hidden @ W2 + b2; logits -= logits.max(axis=1, keepdims=True)
         probs = np.exp(logits); probs /= probs.sum(axis=1, keepdims=True)
         return pooled, hidden, probs
     n = len(train_rows); step = 0
-    for epoch in range(1, EPOCHS + 1):
+    for epoch in range(1, epochs + 1):
         order = rng.permutation(n)
         for s0 in range(0, n, 1024):
             step += 1; sel = order[s0:s0 + 1024]
@@ -941,10 +1028,21 @@ def train_model(rows, seed=SEED):
             dW1 = pooled.T @ dhidden + WEIGHT_DECAY * W1; db1 = dhidden.sum(axis=0)
             dpooled = dhidden @ W1.T
             dE = np.zeros_like(E)
-            if len(idx): np.add.at(dE, idx, (dpooled / lens[:, None])[seg])
+            if len(idx):
+                # Scatter-add by token id via sort + reduceat (exact,
+                # much faster than np.add.at on the full embedding).
+                grads = (dpooled / lens[:, None])[seg]
+                sort_order = np.argsort(idx, kind="stable")
+                sorted_idx = idx[sort_order]
+                uniq, first = np.unique(sorted_idx, return_index=True)
+                dE[uniq] = np.add.reduceat(grads[sort_order], first, axis=0)
             for j, g in enumerate([dE, dW1, db1, dW2, db2]):
+                if j == 0 and freeze_embeddings:
+                    continue  # transferred embeddings stay as pretrained
+                if j in (1, 2) and freeze_trunk:
+                    continue  # linear-probe transfer: only the head learns
                 m[j] = 0.9 * m[j] + 0.1 * g; v[j] = 0.999 * v[j] + 0.001 * g ** 2
-                params[j] -= LR * (m[j] / (1 - 0.9 ** step)) / (np.sqrt(v[j] / (1 - 0.999 ** step)) + 1e-8)
+                params[j] -= lr * (m[j] / (1 - 0.9 ** step)) / (np.sqrt(v[j] / (1 - 0.999 ** step)) + 1e-8)
         if epoch % 55 == 0:
             print(f"epoch {epoch}", flush=True)
     train_pred = forward(tri, trseg, trlen, len(train_rows))[2].argmax(axis=1)

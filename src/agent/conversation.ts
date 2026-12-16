@@ -7,6 +7,9 @@
  */
 import type { ChatTurn } from "./chat-history.js";
 import { emotionGuidance } from "./emotion.js";
+import { CAUSAL_REASONING_GUIDANCE, isCausalReasoningQuestion } from "./causal-reasoning.js";
+import { adaptiveGuidance } from "./adaptive-capabilities.js";
+import { transferGuidance } from "./transfer-learning.js";
 
 export const MAX_CONTEXT_TURNS = 12;
 
@@ -32,8 +35,12 @@ export function conversationContext(turns: ChatTurn[] | undefined, max = MAX_CON
 export function goalWithContext(text: string, turns: ChatTurn[] | undefined): string {
   const ctx = conversationContext(turns);
   const mood = emotionGuidance(turns, text);
-  if (!ctx) return `${text}\n\n${mood}`;
-  return `${text}\n\n${mood}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
+  const reasoning = isCausalReasoningQuestion(text) ? `\n\n${CAUSAL_REASONING_GUIDANCE}` : "";
+  const adaptive = adaptiveGuidance(text);
+  const transfer = transferGuidance(text);
+  const adaptiveBlock = `${adaptive ? `\n\n${adaptive}` : ""}${transfer ? `\n\n${transfer}` : ""}`;
+  if (!ctx) return `${text}\n\n${mood}${reasoning}${adaptiveBlock}`;
+  return `${text}\n\n${mood}${reasoning}${adaptiveBlock}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
 }
 
 /** Search query for a follow-up question: last topic + current ask. */

@@ -25,6 +25,7 @@
  * intelligence with the shortcut parser.
  */
 import type { KelikSettings } from "./settings.js";
+import { CAUSAL_REASONING_GUIDANCE } from "./causal-reasoning.js";
 
 export type AgentTool =
   | "look" | "click" | "double_click" | "right_click" | "move" | "drag"
@@ -156,7 +157,8 @@ Rules:
 - Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
 - Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("sorry yar, samajh gaya" / "you're right, my mistake"). Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. If something could not be confirmed, say so plainly and kindly. Ask ONE natural follow-up only when it truly helps. Feel with the user: sad = calm empathy, no jokes; happy/excited = share the joy, light humour welcome; angry at you = plain sorry, own it, fix it; tired/stressed = soft, short, one small step. Remember their mood across the chat. Never claim to be human, never robotic, never a menu of options.
 - Search ONLY what the user said to search, never their whole prompt: search_web/play_song text is the query alone, with instruction and destination words stripped ("open Geo News in YouTube" -> play_song text "Geo News").
-- SCOPE (this version): you work only inside the Kelik app and Chrome/Kelik Browser. Installed PC apps (Notepad/notebook and others), files outside the browser, shell commands, installing software and Windows/taskbar search do NOT run yet — they come in the next update. If the goal needs one, say so honestly in the user's language (Roman Urdu: "ye abhi nahi chalega, next update mein ayega") and finish; never fake-open an app and never try another route to the same PC app.`;
+- SCOPE (this version): you work only inside the Kelik app and Chrome/Kelik Browser. Installed PC apps (Notepad/notebook and others), files outside the browser, shell commands, installing software and Windows/taskbar search do NOT run yet — they come in the next update. If the goal needs one, say so honestly in the user's language (Roman Urdu: "ye abhi nahi chalega, next update mein ayega") and finish; never fake-open an app and never try another route to the same PC app.
+- ${CAUSAL_REASONING_GUIDANCE}`;
 
 const TOOLS = new Set<string>([
   "look", "click", "double_click", "right_click", "move", "drag", "scroll",

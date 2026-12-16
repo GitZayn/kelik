@@ -885,15 +885,22 @@
             : { ok: false, layer: "structure", error: r.error || `I could not click ${cmd.targetId}. Nothing was clicked.` };
         }
         let el = findByLabel(cmd.label);
-        for (let attempt = 0; !el && attempt < 3; attempt += 1) {
+        // Zain PC: ad-skip scrolled the page hunting. Skip/search
+        // controls live in the player/header — never scroll-hunt
+        // for them; only hunt for ordinary off-screen content.
+        const noHunt = /skip|search/i.test(cmd.label || "");
+        for (let attempt = 0; !el && !noHunt && attempt < 3; attempt += 1) {
           if (attempt === 0) window.scrollTo(0, 0);
           else window.scrollBy(0, Math.round(innerHeight * 0.8));
           await new Promise((r) => setTimeout(r, 400));
           el = findByLabel(cmd.label);
         }
         if (!el) return { ok: false, error: `I could not find "${cmd.label}" on this page. Nothing was clicked.` };
-        el.scrollIntoView({ block: "center", behavior: "smooth" });
-        await new Promise((r) => setTimeout(r, 350));
+        const r0 = el.getBoundingClientRect();
+        if (!(r0.bottom > 0 && r0.top < innerHeight && r0.right > 0 && r0.left < innerWidth)) {
+          el.scrollIntoView({ block: "center", inline: "center" });
+          await new Promise((r) => setTimeout(r, 300));
+        }
         const rect = el.getBoundingClientRect();
         const beforeFp = fingerprint();
         const clickAck = await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, `click ${cmd.label}`);
@@ -919,8 +926,11 @@
         if (!el || !(/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable))
           return { ok: false, error: "I could not find a text field on this page. Nothing was typed." };
         if (isSecretField(el)) return { ok: false, secret: true, error: "That is a password or code field, so Kelik never types there. Please type it yourself \u2014 Kelik waits." };
-        el.scrollIntoView({ block: "center", behavior: "smooth" });
-        await new Promise((r) => setTimeout(r, 300));
+        const tr0 = el.getBoundingClientRect();
+        if (!(tr0.bottom > 0 && tr0.top < innerHeight && tr0.right > 0 && tr0.left < innerWidth)) {
+          el.scrollIntoView({ block: "center", inline: "center" });
+          await new Promise((r) => setTimeout(r, 300));
+        }
         const rect = el.getBoundingClientRect();
         const typeAck = await glideTo(rect.left + Math.min(90, rect.width / 2) - 4, rect.top + rect.height / 2 - 4,
           `type in ${labelOf(el) || "field"}`);

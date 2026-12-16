@@ -183,6 +183,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="fetch + report, do not train/publish")
     ap.add_argument("--signals-file", help="local fixture JSON instead of fetching (tests)")
+    ap.add_argument("--transfer", action="store_true",
+                    help="cross-domain transfer: warm-start the candidate "
+                         "from the shipped model's trunk (embeddings + "
+                         "hidden layer + head) and fine-tune at a lower "
+                         "learning rate instead of training from random "
+                         "weights; the ship gate is unchanged")
     args = ap.parse_args()
 
     base = os.environ.get("KELIK_LEARNING_URL", "https://accounts.kelik.zee-developers.co.uk")
@@ -214,7 +220,16 @@ def main() -> int:
     # grouped split keeps repeated weighted rows on the training side only.
     base_rows = clean_rows(build_dataset(np.random.default_rng(42)))
     rows = base_rows + weighted_rows(train_signals)
-    params, vocab, test_acc, _per, _train_acc, _n_train, _n_test = train_model(rows)
+    if args.transfer:
+        # Transfer learning: reuse everything the shipped model
+        # already learned (all domains) and adapt it to the new
+        # central signals, instead of relearning language from
+        # scratch. Same held-out gate decides whether it ships.
+        params, vocab, test_acc, _per, _train_acc, _n_train, _n_test = train_model(
+            rows, init_params=baseline_params, init_vocab=baseline_vocab,
+            init_head=True, epochs=30, lr=0.01)
+    else:
+        params, vocab, test_acc, _per, _train_acc, _n_train, _n_test = train_model(rows)
 
     def metrics_for(p, v, mixed):
         central = evaluate_rows(p, v, held_rows)
@@ -229,7 +244,8 @@ def main() -> int:
     baseline = metrics_for(baseline_params, baseline_vocab, shipped["testAccuracy"])
     ship, reason = decide(candidate, baseline)
     print(f"baseline={baseline}\ncandidate={candidate}\nship={ship}: {reason}")
-    report = {"signals": len(signals), "baseline": baseline,
+    report = {"signals": len(signals), "transfer": bool(args.transfer),
+              "baseline": baseline,
               "candidate": candidate, "ship": ship, "reason": reason}
     (ROOT / "model/learning-loop-report.json").write_text(json.dumps(report, indent=2) + "\n")
     if not ship:

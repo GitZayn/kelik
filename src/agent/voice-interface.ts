@@ -28,6 +28,7 @@ export {
 } from "./learning.js";
 import { predictKelikIntent } from "./kelik-mini.js";
 import { conversationReply, isConversationTalk } from "./conversation.js";
+import { causalReasoningReply, isCausalReasoningQuestion } from "./causal-reasoning.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
 import { knowledgeRoute, parseRememberCommand } from "./knowledge-routing.js";
@@ -783,6 +784,10 @@ export function isEverydayCommand(raw: string): boolean {
   // / web answer), never sent to a model brain that might
   // perform the very action mentioned.
   if (isNegatedCommand(raw) || isHowToQuestion(raw)) return true;
+  // Causal/logic/common-sense questions Kelik can settle from
+  // stated premises or everyday constraints stay local; the
+  // model brain must not turn a logic premise into an action.
+  if (raw.trim().length <= 700 && causalReasoningReply(raw) && isCausalReasoningQuestion(raw)) return true;
   if (ambiguousNameQuestion(raw) || personName(raw)) return true; // local/web answer, never brain loop
   // Kelik/coding docs + self-knowledge + remember-that answer
   // locally from the bundled corpus / settings, never the brain
@@ -906,6 +911,14 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
       summary: isRomanUrdu(request)
         ? "Theek hai, nahi karta. Kuch aur bolo to kar deta hun."
         : "Okay, I won't do that. Tell me what you'd like instead." };
+  }
+  // Causal logic + common sense: stated-premise logic, causal
+  // chains, correlation-vs-causation and everyday constraints
+  // are answered by the explicit reasoning layer, never by
+  // pattern-matching the action words inside the premise.
+  const causalReply = request.length <= 700 ? causalReasoningReply(request) : null;
+  if (causalReply && isCausalReasoningQuestion(request)) {
+    return { kind: "greeting", request, summary: causalReply };
   }
   // How-to is a question, never the action: "how to pay the
   // bill" / "payment kaise karun" / "how to play pasoori"

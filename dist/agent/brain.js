@@ -1,3 +1,4 @@
+import { CAUSAL_REASONING_GUIDANCE } from "./causal-reasoning.js";
 const DEFAULT_MODELS = {
     gemini: "gemini-2.5-flash",
     groq: "openai/gpt-oss-120b",
@@ -75,9 +76,10 @@ Rules:
 - STEP-BY-STEP RULE: direct navigation only opens the named website's home page. Every action after that is visible: cursor glides to the control, click, type character by character, settle, verify, next. Never use address-bar/ctrl+l URL shortcuts to search results, a video/watch page, Gmail compose or a signup page. Gmail: open Gmail home, click Compose, type To/Subject/body, STOP for draft approval, only then click Send and verify the sent confirmation. Login/OTP/captcha: ask_user.
 - Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.
 - Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
-- Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("sorry yar, samajh gaya" / "you're right, my mistake"). Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. If something could not be confirmed, say so plainly and kindly. Ask a short follow-up only when it helps.
+- Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("sorry yar, samajh gaya" / "you're right, my mistake"). Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. If something could not be confirmed, say so plainly and kindly. Ask ONE natural follow-up only when it truly helps. Feel with the user: sad = calm empathy, no jokes; happy/excited = share the joy, light humour welcome; angry at you = plain sorry, own it, fix it; tired/stressed = soft, short, one small step. Remember their mood across the chat. Never claim to be human, never robotic, never a menu of options.
 - Search ONLY what the user said to search, never their whole prompt: search_web/play_song text is the query alone, with instruction and destination words stripped ("open Geo News in YouTube" -> play_song text "Geo News").
-- SCOPE (this version): you work only inside the Kelik app and Chrome/Kelik Browser. Installed PC apps (Notepad/notebook and others), files outside the browser, shell commands, installing software and Windows/taskbar search do NOT run yet — they come in the next update. If the goal needs one, say so honestly in the user's language (Roman Urdu: "ye abhi nahi chalega, next update mein ayega") and finish; never fake-open an app and never try another route to the same PC app.`;
+- SCOPE (this version): you work only inside the Kelik app and Chrome/Kelik Browser. Installed PC apps (Notepad/notebook and others), files outside the browser, shell commands, installing software and Windows/taskbar search do NOT run yet — they come in the next update. If the goal needs one, say so honestly in the user's language (Roman Urdu: "ye abhi nahi chalega, next update mein ayega") and finish; never fake-open an app and never try another route to the same PC app.
+- ${CAUSAL_REASONING_GUIDANCE}`;
 const TOOLS = new Set([
     "look", "click", "double_click", "right_click", "move", "drag", "scroll",
     "type", "key", "open_app", "close_app", "open_url", "search_web",
@@ -212,14 +214,14 @@ export function extractModelText(provider, data) {
         return msg.map((c) => c?.text || "").join("");
     return "";
 }
-async function askModel(cfg, turn, fetchImpl) {
+async function askModel(cfg, turn, fetchImpl, signal) {
     const req = buildModelRequest(cfg, turn);
-    let res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
-    if (!res.ok && turn.screenshot) {
+    let res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal });
+    if (!res.ok && turn.screenshot && !signal?.aborted) {
         // Text-only model chosen: retry once without the picture,
         // plainly, instead of dying on the first step.
         const retry = buildModelRequest(cfg, { ...turn, screenshot: null });
-        res = await fetchImpl(retry.url, { method: "POST", headers: retry.headers, body: JSON.stringify(retry.body) });
+        res = await fetchImpl(retry.url, { method: "POST", headers: retry.headers, body: JSON.stringify(retry.body), signal });
     }
     if (!res.ok) {
         const detail = (await res.text().catch(() => "")).slice(0, 300);
@@ -312,6 +314,7 @@ export async function testModelApi(settings, options = {}) {
  * can fall back to the shortcut voice session and say why.
  */
 export async function runKelikAgent(goal, settings, host, options = {}) {
+    const signal = options.signal;
     const cfg = modelConfig(settings);
     if (!cfg)
         return { handled: false, ok: false, message: NO_MODEL_MESSAGE, steps: [], reason: "no-model" };
@@ -322,9 +325,14 @@ export async function runKelikAgent(goal, settings, host, options = {}) {
     const maxSteps = Math.min(40, Math.max(1, options.maxSteps ?? 25));
     const history = [];
     const steps = [];
+    const cancelled = () => ({ handled: true, ok: false, cancelled: true, steps, brain, message: "Rok diya — ye kaam band kar diya hai." });
+    if (signal?.aborted)
+        return cancelled();
     let lastSignature = "";
     let repeats = 0;
     for (let n = 1; n <= maxSteps; n++) {
+        if (signal?.aborted)
+            return cancelled();
         let screenshot = null;
         try {
             screenshot = await host.screenshot();
@@ -334,20 +342,26 @@ export async function runKelikAgent(goal, settings, host, options = {}) {
         }
         let action = null;
         try {
-            const text = await askModel(cfg, { goal, history, screenshot }, fetchImpl);
+            const text = await askModel(cfg, { goal, history, screenshot }, fetchImpl, signal);
             action = parseAgentAction(text);
             if (!action) {
                 // One repair chance: tell the model its reply was unusable.
+                if (signal?.aborted)
+                    return cancelled();
                 const retry = await askModel(cfg, {
                     goal, screenshot,
                     history: [...history, `Your last reply was not one valid JSON action: ${text.slice(0, 200)}. Reply with ONLY the JSON object.`],
-                }, fetchImpl);
+                }, fetchImpl, signal);
                 action = parseAgentAction(retry);
             }
         }
         catch (error) {
+            if (signal?.aborted)
+                return cancelled();
             return { handled: true, ok: false, steps, brain, message: "I couldn't do that just now. Please try again in a little while." };
         }
+        if (signal?.aborted)
+            return cancelled();
         if (!action) {
             return { handled: true, ok: false, steps, brain, message: "I could not work out a safe next step, so I stopped instead of guessing. Ask me again." };
         }
@@ -383,6 +397,8 @@ export async function runKelikAgent(goal, settings, host, options = {}) {
         }
         if (RISKY_TOOLS.has(action.tool) || options.confirmAlways) {
             const allowed = host.confirmRisky ? await host.confirmRisky(action).catch(() => false) : false;
+            if (signal?.aborted)
+                return cancelled();
             if (!allowed) {
                 const message = `I did not ${action.tool.replace(/_/g, " ")} — that needs your one-time yes, and it was not given. Nothing risky was done.`;
                 const step = { n, action, ok: false, message };
@@ -396,10 +412,17 @@ export async function runKelikAgent(goal, settings, host, options = {}) {
             result = { ok: Boolean(screenshot), message: screenshot ? "Looked at the screen." : "Screenshot was not available on this PC." };
         }
         else if (action.tool === "wait") {
-            await new Promise((r) => setTimeout(r, Math.min(30, action.seconds ?? 2) * 1000));
+            await new Promise((r) => {
+                const timer = setTimeout(r, Math.min(30, action.seconds ?? 2) * 1000);
+                signal?.addEventListener("abort", () => { clearTimeout(timer); r(); }, { once: true });
+            });
+            if (signal?.aborted)
+                return cancelled();
             result = { ok: true, message: `Waited ${action.seconds ?? 2} seconds.` };
         }
         else {
+            if (signal?.aborted)
+                return cancelled();
             try {
                 result = await host.act(action);
             }

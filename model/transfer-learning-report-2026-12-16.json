@@ -1,0 +1,234 @@
+{
+  "date": "2026-12-16",
+  "method": "leave-one-domain-out few-shot transfer: pretrain shared trunk 20 epochs on balanced source domains (cap 500/intent), reset head, fine-tune lr=0.03/60 epochs (validation-chosen; lr=0.01 underfit the reset head, frozen embeddings were far worse, source replay hurt); baseline = from scratch on identical few-shot examples; test rows never trained in any arm",
+  "domains": {
+    "website": [
+      "create_website",
+      "add_shop",
+      "add_booking",
+      "add_page",
+      "add_form",
+      "change_design",
+      "publish_site",
+      "seo_help",
+      "backup_restore",
+      "check_status"
+    ],
+    "browser_pc": [
+      "open_app",
+      "close_app",
+      "open_browser",
+      "open_website",
+      "search_web",
+      "play_music",
+      "mouse_control",
+      "keyboard_type",
+      "open_and_type",
+      "run_command",
+      "install_app",
+      "read_file",
+      "write_file",
+      "delete_file",
+      "take_screenshot",
+      "test_mouse",
+      "test_microphone",
+      "network_devices",
+      "settings",
+      "permissions",
+      "stop_listening"
+    ],
+    "conversation": [
+      "greeting_help",
+      "conversation_chat",
+      "fix_problem",
+      "unknown_noise"
+    ]
+  },
+  "fewShotPerIntent": [
+    5,
+    20
+  ],
+  "repeats": 3,
+  "zainSourceRows": 3096,
+  "results": {
+    "website": {
+      "testExamples": 895,
+      "sourceExamples": 7075,
+      "zeroShot": 0.0,
+      "fewShot": {
+        "5": {
+          "scratch": {
+            "mean": 0.6678,
+            "runs": [
+              0.6983,
+              0.6112,
+              0.6939
+            ]
+          },
+          "transfer": {
+            "mean": 0.6503,
+            "runs": [
+              0.7117,
+              0.6045,
+              0.6346
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.6782,
+            "runs": [
+              0.6872,
+              0.6726,
+              0.6749
+            ]
+          }
+        },
+        "20": {
+          "scratch": {
+            "mean": 0.8972,
+            "runs": [
+              0.8804,
+              0.9162,
+              0.895
+            ]
+          },
+          "transfer": {
+            "mean": 0.8968,
+            "runs": [
+              0.876,
+              0.9173,
+              0.8972
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.9169,
+            "runs": [
+              0.8927,
+              0.9229,
+              0.9352
+            ]
+          }
+        }
+      }
+    },
+    "browser_pc": {
+      "testExamples": 1556,
+      "sourceExamples": 4937,
+      "zeroShot": 0.0,
+      "fewShot": {
+        "5": {
+          "scratch": {
+            "mean": 0.5101,
+            "runs": [
+              0.554,
+              0.4884,
+              0.4878
+            ]
+          },
+          "transfer": {
+            "mean": 0.4651,
+            "runs": [
+              0.4666,
+              0.4467,
+              0.482
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.4739,
+            "runs": [
+              0.4634,
+              0.4814,
+              0.4769
+            ]
+          }
+        },
+        "20": {
+          "scratch": {
+            "mean": 0.7404,
+            "runs": [
+              0.705,
+              0.7648,
+              0.7513
+            ]
+          },
+          "transfer": {
+            "mean": 0.7215,
+            "runs": [
+              0.7198,
+              0.723,
+              0.7217
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.7181,
+            "runs": [
+              0.7243,
+              0.7102,
+              0.7198
+            ]
+          }
+        }
+      }
+    },
+    "conversation": {
+      "testExamples": 472,
+      "sourceExamples": 8632,
+      "zeroShot": 0.0,
+      "fewShot": {
+        "5": {
+          "scratch": {
+            "mean": 0.5247,
+            "runs": [
+              0.5064,
+              0.5424,
+              0.5254
+            ]
+          },
+          "transfer": {
+            "mean": 0.5862,
+            "runs": [
+              0.5953,
+              0.5953,
+              0.5678
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.5749,
+            "runs": [
+              0.5699,
+              0.6102,
+              0.5445
+            ]
+          }
+        },
+        "20": {
+          "scratch": {
+            "mean": 0.702,
+            "runs": [
+              0.6547,
+              0.75,
+              0.7013
+            ]
+          },
+          "transfer": {
+            "mean": 0.7436,
+            "runs": [
+              0.7669,
+              0.7225,
+              0.7415
+            ]
+          },
+          "transfer+zain": {
+            "mean": 0.6949,
+            "runs": [
+              0.7246,
+              0.6631,
+              0.697
+            ]
+          }
+        }
+      }
+    }
+  },
+  "seconds": 179.4,
+  "honestLimits": "Intent classification only. Measured result is mixed: transfer helps where the new field shares language with source fields and can hurt (negative transfer) where it does not \u2014 same-template few-shot from scratch is already strong. It does not add world knowledge and shipped weights are unchanged until a candidate beats them through the retrain_central gate."
+}

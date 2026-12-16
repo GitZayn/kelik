@@ -1,0 +1,167 @@
+{
+ "trained_on": 4500,
+ "held_out": 500,
+ "seed": 20261216,
+ "page_type_sequences": {
+  "services page": [
+   "hero",
+   "services",
+   "area",
+   "process",
+   "cta"
+  ],
+  "home page": [
+   "hero",
+   "process",
+   "area",
+   "cta"
+  ],
+  "contact page": [
+   "form",
+   "faq",
+   "process",
+   "contact"
+  ],
+  "about page": [
+   "hero",
+   "story",
+   "services",
+   "process",
+   "cta"
+  ],
+  "booking page": [
+   "hero",
+   "form",
+   "process",
+   "area",
+   "contact"
+  ],
+  "pricing page": [
+   "hero",
+   "pricing",
+   "process",
+   "faq",
+   "contact"
+  ]
+ },
+ "palette_colours": {
+  "charcoal and lime": {
+   "accent": "#B7E000",
+   "background": "#222222",
+   "text": "#F5F5F5"
+  },
+  "slate and sky": {
+   "accent": "#38BDF8",
+   "background": "#F5F8FB",
+   "text": "#1E293B"
+  },
+  "forest and cream": {
+   "accent": "#B5651D",
+   "background": "#F6F1E3",
+   "text": "#1F3D2B"
+  },
+  "olive and mustard": {
+   "accent": "#D9A404",
+   "background": "#F4F2E6",
+   "text": "#2E331C"
+  },
+  "black and red": {
+   "accent": "#C8102E",
+   "background": "#FFFFFF",
+   "text": "#0A0A0A"
+  },
+  "navy and amber": {
+   "accent": "#FCA311",
+   "background": "#FFFFFF",
+   "text": "#14213D"
+  },
+  "terracotta and sand": {
+   "accent": "#C1582F",
+   "background": "#F3E9DC",
+   "text": "#3B2A22"
+  },
+  "plum and blush": {
+   "accent": "#8E3563",
+   "background": "#FBF0F2",
+   "text": "#3D1F3A"
+  },
+  "cobalt and white": {
+   "accent": "#1747C9",
+   "background": "#FFFFFF",
+   "text": "#111827"
+  },
+  "teal and coral": {
+   "accent": "#FF6F61",
+   "background": "#F7FBFA",
+   "text": "#0B3C3A"
+  }
+ },
+ "style_desktop_padding_median": {
+  "high-contrast": 72,
+  "minimal": 64,
+  "photo-led": 64,
+  "bold brutalist": 72,
+  "illustration-led": 72,
+  "editorial": 72,
+  "warm handmade": 72,
+  "Swiss grid": 72,
+  "soft rounded": 72,
+  "retro 1970s": 72
+ },
+ "validation": {
+  "rows": 5000,
+  "parse_errors": [],
+  "schema_errors": 0,
+  "exact_duplicates": 0,
+  "input_duplicates": 0,
+  "unique_business": 196,
+  "unique_location": 25,
+  "unique_page_type": 6,
+  "unique_style": 10,
+  "unique_palette": 10,
+  "sections_per_row": {
+   "6": 1704,
+   "7": 1101,
+   "4": 554,
+   "5": 1641
+  },
+  "section_vocab": {
+   "hero": 4150,
+   "process": 3151,
+   "cta": 2910,
+   "faq": 2637,
+   "area": 2495,
+   "proof": 2417,
+   "services": 2339,
+   "pricing": 2237,
+   "contact": 2090,
+   "form": 1673,
+   "team": 1462,
+   "story": 791
+  },
+  "unique_section_sequences": 1136,
+  "unique_layouts": 3345,
+  "total_layouts": 28352,
+  "unique_headings": 4322,
+  "unique_buttons": 25,
+  "order_errors": 0,
+  "contrast_below_4_5": 0,
+  "tap_target_below_44": 0,
+  "pii_hits": 0,
+  "sha256": "69702c21004d4c30c97ba75a83a6e45a437209410dd36dec512fdbe903e84369"
+ },
+ "before": {
+  "f1": 0.4037,
+  "exact_seq": 0.002,
+  "first": 0.148,
+  "colour_exact": 0.076,
+  "pad_mae": 13.568
+ },
+ "after": {
+  "f1": 0.7843,
+  "exact_seq": 0.012,
+  "first": 1.0,
+  "colour_exact": 1.0,
+  "pad_mae": 13.744
+ }
+}

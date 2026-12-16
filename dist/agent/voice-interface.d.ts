@@ -24,7 +24,7 @@ export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "register-account" | "paint" | "conversation" | "question" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -146,6 +146,36 @@ export declare function parseCombinedSiteAction(text: string): {
  * on Zain's PC that is the taskbar search box.
  */
 export declare function parseWindowsSearchQuery(text: string): string | null;
+/**
+ * Negated command: "don't play pasoori", "pasoori mat chalao",
+ * "payment mat karo", "never buy this". The action word is
+ * present but the user said NOT to do it — running it anyway
+ * is the worst misroute. Returns true only for a clear
+ * negation tied to an action verb (EN or Roman Urdu).
+ */
+export declare function isNegatedCommand(text: string): boolean;
+/**
+ * How-to / explanation question about an action: "how to pay
+ * the bill", "payment kaise karun", "pasoori kaise chalate
+ * hain", "tell me how to play guitar". Asking HOW is a
+ * question to answer, never the action itself — "how to pay"
+ * must not pay and "how to play" must not play. An explicit
+ * command verb first ("search how to pay", "play …") keeps
+ * its command route; long build specs are not how-tos.
+ */
+export declare function isHowToQuestion(text: string): boolean;
+/**
+ * Type into the search box on the page: "type pasoori in the
+ * search box", "search box mein pasoori likho", "pasoori
+ * search box mein likho", "youtube search box mein pasoori
+ * likho", "click the search box". This is a page action with
+ * the query only — never a Windows search, never the whole
+ * prompt as the query.
+ */
+export declare function parseSearchBoxCommand(text: string): {
+    kind: VoiceIntentKind;
+    target: string;
+} | null;
 /**
  * "find best hotel" (Zain PC, 3.20.45) was understood as
  * play-song: bare "find" matched no search rule, so Mini

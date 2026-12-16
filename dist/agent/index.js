@@ -20,6 +20,7 @@ export * from "./action-verify.js";
 export * from "./reply-style.js";
 export * from "./image-point.js";
 export * from "./orchestrate.js";
+export * from "./goal-planner.js";
 export * from "./permissions.js";
 export * from "./voice-interface.js";
 export * from "./design-edit.js";
@@ -31,6 +32,10 @@ export * from "./settings-page.js";
 export * from "./kelik-mini.js";
 export * from "./learning-loop.js";
 export * from "./model-tiers.js";
+export * from "./causal-reasoning.js";
+export * from "./adaptive-capabilities.js";
+export * from "./transfer-learning.js";
+export * from "./watch-learn.js";
 export * from "./brain.js";
 export * from "./heard.js";
 // whisper.js is Node/desktop-only (downloads + spawns the offline

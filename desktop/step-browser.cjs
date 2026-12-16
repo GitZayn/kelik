@@ -679,7 +679,12 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       // Stuck: alternate route from current screen first —
       // scroll to other elements, browser Back/history, then
       // resume from checkpoint (completed steps never redo).
-      const strategies = ["wait", "scroll", "back", "scroll-up", "reload", "back", "wait", "reload"];
+      // Zain PC: ad-skip recovery scrolled the page away from
+      // the player. Flows that pass noScroll (skip ad) recover
+      // by wait/reload only — never scroll, never Back.
+      const strategies = opts.noScroll
+        ? ["wait", "wait", "reload", "wait", "wait", "reload", "wait", "wait"]
+        : ["wait", "scroll", "back", "scroll-up", "reload", "back", "wait", "reload"];
       const strategy = strategies[(ctx.retries - 1) % strategies.length];
       await run.narrate(`Abhi pura nahi hua, ruk nahi raha — doosra tareeqa try kar raha hun (${ctx.retries}). Screen phir parh raha hun.`);
       if (strategy === "scroll" && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
@@ -1881,7 +1886,7 @@ async function skipAdStepByStep(adapter) {
       message: "I looked at the page but couldn't see an ad to skip or a playing video. Open the video first, then say skip ad." };
   };
   const out = await runDecisionLoop(run, adapter, decide,
-    { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40 });
+    { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40, noScroll: true });
   return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions, message: out.message,
     verification: { verified: out.ok, evidence: out.ok ? "skip/recovery verified on screen: video playing" : "skip not verified on screen" } };
 }

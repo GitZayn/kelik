@@ -168,6 +168,12 @@ export interface Brief {
    * an explicit reference design the user asked to match.
    */
   design?: {
+    /** Explicit design direction, e.g. "bold brutalist style". */
+    style?: string;
+    /** Explicit named palette, e.g. "navy and amber palette". */
+    palette?: string;
+    /** Page the design should lead with, e.g. "pricing page". */
+    pageFocus?: string;
     avoidFingerprints?: string[];
     reference?: {
       fingerprint?: string;
@@ -770,7 +776,11 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
     if (!isRecord(input.design)) {
       err("KB1021", `"design" must be an object`, "design");
     } else {
-      const design: NonNullable<Brief["design"]> = {};
+      const design: NonNullable<Brief["design"]> = {
+        style: str(input.design.style, "design.style"),
+        palette: str(input.design.palette, "design.palette"),
+        pageFocus: str(input.design.pageFocus, "design.pageFocus"),
+      };
       if (Array.isArray(input.design.avoidFingerprints)) {
         design.avoidFingerprints = input.design.avoidFingerprints
           .filter((f): f is string => typeof f === "string" && f.trim() !== "")

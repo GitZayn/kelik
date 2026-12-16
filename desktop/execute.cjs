@@ -14,6 +14,7 @@ const fsDefault = require("node:fs");
 const { cleanUserMessage } = require("./error-log.cjs");
 const stepBrowser = require("./step-browser.cjs");
 const googleRouting = require("./google-routing.cjs");
+const businessApp = require("./business-app.cjs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -579,56 +580,6 @@ function findFile(fs, home, name) {
 }
 
 
-/** Full business app from a build spec: single-file preview
- * with local database (localStorage), login, dashboard,
- * customers/products/invoices/payments CRUD. No real payment. */
-function buildBusinessAppHtml(spec) {
-  const title = /business management/i.test(spec) ? "Business Management" : "My Web App";
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;background:#fff6ea;color:#17352b}
-header{background:#17352b;color:#fff;padding:16px 22px;display:flex;justify-content:space-between}
-main{padding:20px;max-width:1100px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
-.card{background:#fff;border:1px solid #f0ddc2;border-radius:14px;padding:16px}button{background:#ff7a59;color:#fff;border:0;padding:9px 14px;border-radius:9px;cursor:pointer}
-input,select{padding:9px;border:1px solid #ddd;border-radius:9px;margin:4px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
-nav button{background:#ffedd6;color:#17352b;margin-right:6px}</style></head><body>
-<header><strong>${title}</strong><span id="who"></span></header><main>
-<section id="login" class="card"><h2>Login</h2><p>Demo login: admin / admin</p>
-<input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password">
-<button onclick="login()">Login</button><p id="loginMsg"></p></section>
-<section id="app" style="display:none"><nav>
-<button onclick="show('dash')">Dashboard</button><button onclick="show('customers')">Customers</button>
-<button onclick="show('products')">Products</button><button onclick="show('invoices')">Invoices</button>
-<button onclick="show('payments')">Payments</button><button onclick="logout()">Logout</button></nav>
-<div id="dash"><h2>Dashboard</h2><div class="grid" id="stats"></div></div>
-<div id="crud"></div></section></main>
-<script>
-var DB=JSON.parse(localStorage.getItem("kelikBizDb")||"null")||{customers:[{name:"Sample Customer",phone:"",email:""}],
-products:[{name:"Sample Product",price:100,stock:10}],invoices:[{customer:"Sample Customer",amount:100,status:"Unpaid"}],
-payments:[{invoice:"INV-1",amount:50,method:"Cash"}]};
-function save(){localStorage.setItem("kelikBizDb",JSON.stringify(DB));renderStats()}
-function login(){if(u.value==="admin"&&p.value==="admin"){sessionStorage.kelikUser="admin";enter()}
-else loginMsg.textContent="Wrong username or password."}
-function logout(){sessionStorage.removeItem("kelikUser");location.reload()}
-function enter(){login.style.display="none";app.style.display="block";who.textContent="admin";renderStats();show("dash")}
-function renderStats(){var rev=DB.payments.reduce(function(a,x){return a+Number(x.amount||0)},0);
-stats.innerHTML=[["Customers",DB.customers.length],["Products",DB.products.length],
-["Invoices",DB.invoices.length],["Payments received",rev]].map(function(x){
-return '<div class="card"><h3>'+x[1]+'</h3><p>'+x[0]+'</p></div>'}).join("")}
-var FIELDS={customers:["name","phone","email"],products:["name","price","stock"],
-invoices:["customer","amount","status"],payments:["invoice","amount","method"]};
-function show(mod){dash.style.display=mod==="dash"?"block":"none";if(mod==="dash"){crud.innerHTML="";return}
-var f=FIELDS[mod];crud.innerHTML="<h2>"+mod+"</h2>"+f.map(function(x){
-return '<input id="f_'+x+'" placeholder="'+x+'">'}).join("")+'<button onclick="add(\''+mod+'\')">Add</button>'
-+"<table><tr>"+f.map(function(x){return "<th>"+x+"</th>"}).join("")+"<th></th></tr>"
-+DB[mod].map(function(r,i){return "<tr>"+f.map(function(x){return "<td>"+(r[x]||"")+"</td>"}).join("")
-+'<td><button onclick="del(\''+mod+"',"+i+')">Delete</button></td></tr>'}).join("")+"</table>"}
-function add(mod){var r={};FIELDS[mod].forEach(function(x){r[x]=document.getElementById("f_"+x).value});
-DB[mod].push(r);save();show(mod)}
-function del(mod,i){DB[mod].splice(i,1);save();show(mod)}
-if(sessionStorage.kelikUser)enter();
-</script></body></html>`;
-}
 function slug(text) {
   return String(text || "my-website").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "my-website";
 }
@@ -1095,13 +1046,13 @@ async function executePlanInner(plan, deps = {}) {
         if (typeof deps.openStudioCreate === "function") deps.openStudioCreate("");
         return done("Kelik Studio khul gaya hai side mein — brief form bharo, preview sath sath dikhega. Browser ya search par nahi gaya.");
       }
-      const name = isApp ? "business-management-app"
+      const name = isApp ? businessApp.parseBusinessSpec(spec).slug + "-app"
         : slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
       const dir = path.join(home, "Documents", "Kelik Websites", name);
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, "index.html");
       if (isApp) {
-        fs.writeFileSync(file, buildBusinessAppHtml(spec));
+        fs.writeFileSync(file, businessApp.buildBusinessAppHtml(spec));
         fs.writeFileSync(path.join(dir, "SPEC.md"), spec);
       } else {
         const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -1110,15 +1061,21 @@ async function executePlanInner(plan, deps = {}) {
         fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
       }
       const built = fs.readFileSync(file, "utf8");
-      const qa = isApp ? ["Login", "Dashboard", "customers", "products", "invoices", "payments"]
-        .filter((m) => built.toLowerCase().includes(m.toLowerCase())) : [];
+      const qaReport = isApp ? businessApp.qaBusinessApp(spec, built) : null;
+      const qa = qaReport ? qaReport.checks.filter((c) => c.ok).map((c) => c.name) : [];
+      if (qaReport) {
+        fs.writeFileSync(path.join(dir, "QA.md"),
+          `# QA report\n\nTested: ${qaReport.checks.length} checks. Passed: ${qaReport.passed}. Failed: ${qaReport.failed.length}.\n\n`
+          + qaReport.checks.map((c) => `- ${c.ok ? "PASS" : "FAIL"} ${c.name}`).join("\n")
+          + "\n\nNot tested here: live browser clicking on this PC (open the preview and try login, add/edit/delete, search).\n");
+      }
       // Preview inside Kelik Studio side panel — not external
       // browser, not Kelik Browser search.
       let previewOpened = false;
       if (typeof deps.openStudioCreate === "function") {
         try { deps.openStudioCreate(spec); previewOpened = true; } catch {}
       }
-      if (isApp) return done(`Your business app is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}\nQA ✓ modules verified: ${qa.join(", ")} (login admin/admin, local database, CRUD add/delete). No real payment was made.`);
+      if (isApp) return done(`Your business app is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}\nQA ✓ ${qaReport.passed}/${qaReport.checks.length} checks passed (see QA.md): ${qa.join(", ")} (demo logins on the login screen, local database, CRUD add/edit/delete). No real payment was made.`);
       return done(`Your website is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}. Brief form mein details badlo, preview live update hoga, Build dabane se save ho jayega.`);
     }
     case "publish": {

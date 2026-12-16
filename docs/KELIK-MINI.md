@@ -75,6 +75,39 @@ paid) still does the heavy reasoning; Kelik Mini is the free, private,
 offline first step that understands the request before anything leaves
 your computer.
 
+## Cross-domain transfer learning (2026-12-16)
+
+Applying knowledge learned in one area to a brand-new field:
+Mini's 35 intents are grouped into domains (website, browser/PC,
+conversation — `INTENT_DOMAINS` in `model/train_kelik_mini.py`).
+`model/transfer_learning.py` pretrains the shared trunk (word
+embeddings + hidden layer) on source domains, resets the intent
+head, and fine-tunes on a new domain with only 5 or 20 examples
+per intent. Zain's browser-task, business-app and UK-design
+datasets can join pretraining as auxiliary source data. The weekly
+central retrain can also warm-start from the shipped model instead
+of random weights (`model/retrain_central.py --transfer`); the
+ship gate is unchanged either way.
+
+Measured leave-one-domain-out (target field fully held out of
+pretraining, test rows never trained, baseline = from scratch on
+the identical few examples; full table in
+`model/transfer-learning-report-2026-12-16.md`):
+
+- Conversation as the new field: transfer 58.6% vs scratch 52.5%
+  (5/intent), 74.4% vs 70.2% (20/intent).
+- Website as the new field, with Zain's datasets in pretraining:
+  67.8% vs 66.8%, and 91.7% vs 89.7%.
+- Browser/PC as the new field: transfer was worse (46.5% vs
+  51.0%; 72.2% vs 74.0%) — negative transfer is real when the new
+  field's language differs from the source fields.
+- Zero-shot (no examples of the new field) is 0%: transfer needs
+  a few examples; it does not magically know an unseen field.
+
+Honest limit: intent classification only, no world knowledge
+added, and shipped weights are unchanged until a transfer
+candidate beats them through the measured gate.
+
 ## Central learning loop (dataset on Cloudflare, model online)
 
 The learning dataset does **not** live on user PCs. With explicit

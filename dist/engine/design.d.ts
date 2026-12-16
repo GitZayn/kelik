@@ -99,6 +99,10 @@ export interface DesignPlan {
     rationale: string[];
     /** Signals found in the brief that drove the plan. */
     signals: string[];
+    /** Explicit user design direction actually applied, when given. */
+    requestedStyle?: string;
+    requestedPalette?: string;
+    pageFocus?: string;
     /** 0..100, higher = more generic. Iterated down by generateSite. */
     genericScore: number;
     iterations: number;
@@ -157,6 +161,43 @@ export declare const DESIGN_PRIORS: Record<string, {
     testimonials: number;
     topColours: string[];
 }>;
+export interface DesignStyleDirection {
+    id: string;
+    label: string;
+    hero: HeroVariant;
+    heading: string;
+    body: string;
+    headingWeight: string;
+    h1Size: string;
+    letterSpacing?: string;
+    headingTransform?: "none" | "uppercase";
+    shape: ShapeLanguage;
+    cardRadius: string;
+    buttonRadius: string;
+    sectionPadding: string;
+    headerDark: boolean;
+    contentWidth: string;
+    treatment: ImageryTreatment;
+    rationale: string;
+}
+export declare const DESIGN_STYLES: DesignStyleDirection[];
+export declare const DESIGN_PALETTES: Record<string, DesignPlan["palette"]>;
+/** Page focus -> section order, composition and emphasis lead. */
+export declare const DESIGN_PAGE_FOCUS: Record<string, {
+    order: SectionKey[];
+    composition: string;
+    emphasis: string;
+}>;
+export interface DesignDirection {
+    style?: DesignStyleDirection;
+    paletteName?: string;
+    palette?: DesignPlan["palette"];
+    pageFocus?: string;
+}
+/** Parse an explicit design idea ("Gym: home page, bold brutalist
+ * style, black and white with red palette") from brief fields or
+ * the user's own request words. Exact named phrases only. */
+export declare function parseDesignDirection(brief: Brief): DesignDirection;
 /**
  * Analyse the brief and choose the design. Pure + deterministic.
  */

@@ -1,3 +1,7 @@
+import { emotionGuidance } from "./emotion.js";
+import { CAUSAL_REASONING_GUIDANCE, isCausalReasoningQuestion } from "./causal-reasoning.js";
+import { adaptiveGuidance } from "./adaptive-capabilities.js";
+import { transferGuidance } from "./transfer-learning.js";
 export const MAX_CONTEXT_TURNS = 12;
 const FOLLOW_UP = /\b(usko|usey|use|wo|woh|wahi|phir|aur|or|uske|uski|iska|iski|yeh|ye|it|that|this|them|those|same|again|more|other|next|phle|pehle wala|dusra|doosra)\b/i;
 const SHORT_FOLLOW = /^(haan|han|yes|ok|okay|theek|acha|accha|phir|aur|or|kyun|kyu|why|how|kaise|kese|kab|when|kahan|where|kitna|kitne|really|sach|acha\?|phir\?)[\s.!?]*$/i;
@@ -20,9 +24,14 @@ export function conversationContext(turns, max = MAX_CONTEXT_TURNS) {
 /** Goal for the brain: current message + earlier conversation. */
 export function goalWithContext(text, turns) {
     const ctx = conversationContext(turns);
+    const mood = emotionGuidance(turns, text);
+    const reasoning = isCausalReasoningQuestion(text) ? `\n\n${CAUSAL_REASONING_GUIDANCE}` : "";
+    const adaptive = adaptiveGuidance(text);
+    const transfer = transferGuidance(text);
+    const adaptiveBlock = `${adaptive ? `\n\n${adaptive}` : ""}${transfer ? `\n\n${transfer}` : ""}`;
     if (!ctx)
-        return text;
-    return `${text}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
+        return `${text}\n\n${mood}${reasoning}${adaptiveBlock}`;
+    return `${text}\n\n${mood}${reasoning}${adaptiveBlock}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
 }
 /** Search query for a follow-up question: last topic + current ask. */
 export function queryWithContext(text, turns) {
@@ -43,7 +52,7 @@ export function isUrduScript(text) {
     return /[\u0600-\u06FF]/.test(String(text ?? ""));
 }
 export function isRomanUrduText(text) {
-    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam)\b/i.test(String(text ?? ""));
+    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam|zabardast|kamal|gussa|bakwas|udaas|pareshan|bore)\b/i.test(String(text ?? ""));
 }
 const JOKES_UR = [
     "Ek aadmi doctor ke paas gaya: 'Doctor sahab, mujhe bhoolne ki bimari hai.' Doctor: 'Kab se hai?' Aadmi: 'Kya kab se hai?' Aur sunaoon?",
@@ -77,6 +86,10 @@ export function conversationReply(text) {
             return pick(JOKES_UR);
         return "جی، میں سن رہا ہوں۔ اور بتائیں، کیا چل رہا ہے؟";
     }
+    if (/\b(gussa|naraz|bakwas|bekar|useless|angry|frustrat)/i.test(low))
+        return ur ? "Sorry yar, meri galti hai. Batao kahan ghalat hua, abhi theek karke dikhata hun." : "You're right, sorry — my mistake. Tell me where it went wrong and I'll put it right now.";
+    if (/\b(zabardast|kamal|amazing|awesome|excited|jeet gaya|jeet gayi)/i.test(low))
+        return ur ? "Zabardast! Kamal kar diya yar. Batao, ab agla step kya hai?" : "Yes! Brilliant. What's our next move?";
     if (/\b(joke|funny|hasao|mazay ki baat|mazaq|latifa)\b/i.test(low))
         return ur ? pick(JOKES_UR) : pick(JOKES_EN);
     if (/\b(shukriya|thanks|thank you|meherbani|jazakallah)\b/i.test(low))
