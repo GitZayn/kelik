@@ -591,6 +591,7 @@ function createExtensionBridge(options = {}) {
       },
       scroll: async (direction) => actOwn({ type: "scroll", direction }),
       reload: async () => actOwn({ type: "reload" }),
+      back: async () => actOwn({ type: "back" }),
       tryCaptchaCheckbox: async () => {
         const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox", taskId: task ? task.id : undefined, __signal: signal }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };

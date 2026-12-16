@@ -381,6 +381,18 @@ async function runInTab(command) {
     setWorking(wt.id, true);
     workingTimer = setTimeout(() => setWorking(wt.id, false), 4000);
   }
+  if (command.type === "back") {
+    // Stuck recovery: browser Back/history from current screen,
+    // then the task resumes from its checkpoint (no restart).
+    const tab = await workTab(command, null);
+    if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab to go back in." };
+    try { await chrome.tabs.goBack(tab.id); } catch (e) {
+      return { ok: false, error: "Back history nahi hai is tab mein." };
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+    const now = await chrome.tabs.get(tab.id).catch(() => null);
+    return { ok: true, url: now ? now.url : "", title: now ? now.title : "" };
+  }
   if (command.type === "reload") {
     const tab = await workTab(command, null);
     if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab to reload." };

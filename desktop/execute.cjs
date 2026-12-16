@@ -632,6 +632,8 @@ function kelikBrowserAdapter(deps, openExternal) {
         ? page.tryCaptchaCheckbox().catch(() => null) : null,
     reload: async () => typeof page.reload === "function"
       ? page.reload().catch(() => null) : null,
+    back: async () => typeof page.goBack === "function"
+      ? page.goBack().catch(() => null) : null,
     scroll: async (dir) => typeof page.scroll === "function"
       ? page.scroll(dir).catch(() => null) : null,
     narrate: deps.narrate || deps.onNarration,

@@ -141,21 +141,33 @@ describe("scope lock 3.20.51: Chrome loop guard", () => {
       { ok: false, message: "That won't work yet — it will come in the next update." })).toBe(false);
   });
 
-  it("extension open-url same URL reuses the tab (no repeated open)", async () => {
-    const sent: string[] = [];
+  it("same task reuses its tab; new task gets a fresh tab (parallel rule)", async () => {
+    const sent: any[] = [];
     const bridge = createExtensionBridge({
       sendCommand: async (cmd: any) => {
-        sent.push(cmd.type);
+        sent.push(cmd);
         if (cmd.type === "read-page") return { ok: true, page: { url: "https://example.com/", title: "Example", fingerprint: "x" } };
-        return { ok: true };
+        return { ok: true, cursorShown: true };
       },
     });
-    const plan = { kind: "open-website", request: "open example.com in my chrome", target: "https://example.com/", destination: "chrome" };
+    const { createTaskManager } = require("../desktop/task-manager.cjs");
+    const tasks = createTaskManager();
+    const a = tasks.begin("open example");
+    const plan = { kind: "open-website", request: "open example.com in my chrome", target: "https://example.com/", destination: "chrome", __task: a };
     expect((await bridge.routePlan(plan, {})).ok).toBe(true);
-    const again = await bridge.routePlan(plan, {});
+    // Same task, same URL again: loop guard reuses, no second open.
+    // (freshTabPending is per routePlan call, so simulate the
+    // in-task retry through act directly with freshTab off.)
+    const again = await bridge.act({ type: "open-url", url: "https://example.com/", taskId: a.id });
     expect(again.ok).toBe(true);
-    expect(again.message).toMatch(/reusing the same tab/);
-    expect(sent.filter((t) => t === "open-url")).toHaveLength(1);
+    expect(again.message).toMatch(/reusing the same tab|Already on/);
+    // New task: fresh tab, old untouched.
+    const b = tasks.begin("open example again");
+    expect((await bridge.routePlan({ ...plan, __task: b }, {})).ok).toBe(true);
+    const opens = sent.filter((c) => c.type === "open-url");
+    expect(opens).toHaveLength(2);
+    expect(opens.every((c) => c.freshTab === true)).toBe(true);
+    expect(new Set(opens.map((c) => c.taskId))).toEqual(new Set([a.id, b.id]));
   });
 });
 

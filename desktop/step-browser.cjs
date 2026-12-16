@@ -426,8 +426,17 @@ function cancelledStepResult(run, decisions, ctx) {
 async function runDecisionLoop(run, adapter, decide, opts = {}) {
   const maxSteps = Math.max(opts.maxSteps || 18, 60); const deadline = Date.now() + (opts.maxMs || 5*60*1000);
   const decisions = [];
+  // Checkpoint (Zain): completed steps survive a failed
+  // attempt — retry resumes at the FAILED step only, never
+  // restarts from step one. adapter.checkpoint is shared
+  // across persistentRetry attempts of the same task.
+  const checkpoint = adapter.checkpoint || (adapter.checkpoint = {});
   const ctx = { waits: 0, scrolls: 0, typed: false, searched: false,
-    clickedResult: false, adWaits: 0, history: [] };
+    clickedResult: false, adWaits: 0, history: [], ...checkpoint };
+  const saveCheckpoint = () => {
+    for (const k of ["typed", "searched", "boxClicked", "clickedResult", "enterRetry", "opened"])
+      if (ctx[k]) checkpoint[k] = ctx[k];
+  };
   let snap = await run.settle(opts.hint || "", opts.host || "",
     opts.narration || "Looking at the screen.");
   const seen = new Map();
@@ -438,6 +447,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
     const decision = decide(snap, ctx) || { type: "fail",
       reason: "Screen parh kar agla step samajh nahi aaya.",
       message: "I read the screen but couldn't decide the next step, so I stopped instead of guessing." };
+    saveCheckpoint();
     const record = { step: i + 1, screen: screenSummary(snap),
       action: decision.type, label: decision.label || "",
       reason: decision.reason || "" };
@@ -458,13 +468,22 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
           message: (decision.message || "I stopped instead of guessing.")
             + (blocked ? "" : ` I tried ${ctx.retries} different ways, reading the screen each time, and this is genuinely blocked: ${decision.reason || "the page did not change"}.`),
           askUser: Boolean(decision.askUser) };
-      const strategies = ["wait", "scroll", "reset", "reload", "scroll-up", "reset", "wait", "reload"];
+      // Stuck: alternate route from current screen first —
+      // scroll to other elements, browser Back/history, then
+      // resume from checkpoint (completed steps never redo).
+      const strategies = ["wait", "scroll", "back", "scroll-up", "reload", "back", "wait", "reload"];
       const strategy = strategies[(ctx.retries - 1) % strategies.length];
       await run.narrate(`Abhi pura nahi hua, ruk nahi raha — doosra tareeqa try kar raha hun (${ctx.retries}). Screen phir parh raha hun.`);
       if (strategy === "scroll" && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
       if (strategy === "scroll-up" && typeof adapter.scroll === "function") await adapter.scroll("up").catch(() => null);
       if (strategy === "reload" && typeof adapter.reload === "function") { await adapter.reload().catch(() => null); await sleep(1200); }
-      if (strategy === "reset") { ctx.typed = false; ctx.searched = false; ctx.boxClicked = false; ctx.clickedResult = false; ctx.waits = 0; ctx.scrolls = 0; ctx.enterRetry = false; }
+      if (strategy === "back" && typeof adapter.back === "function") {
+        await run.narrate("Yahan atak gaya hun — Back ja kar doosre raste se wahi step resume kar raha hun, shuru se nahi.");
+        await adapter.back().catch(() => null); await sleep(900);
+      }
+      // Never reset completed steps: resume at the failed
+      // step only (checkpoint). Only wait counters refresh.
+      ctx.waits = 0; ctx.scrolls = 0;
       await sleep(adapter.settleMs ?? 700);
       snap = await run.snapshot(opts.hint || "", "Checking what changed.");
       continue;
@@ -478,7 +497,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
         return { ok: false, snap, decisions, ctx,
           message: `I tried "${decision.label}" and other ways ${ctx.retries} times, reading the screen each time, and it is genuinely blocked — the screen did not change.` };
       await run.narrate(`Ye tareeqa kaam nahi kiya, ruk nahi raha — screen parh kar doosra tareeqa try kar raha hun (${ctx.retries}).`);
-      ctx.typed = false; ctx.searched = false; ctx.boxClicked = false; ctx.waits = 0;
+      ctx.waits = 0; // completed steps stay checkpointed
       if (typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
       await sleep(adapter.settleMs ?? 700);
       snap = await run.snapshot(opts.hint || "", "Checking what changed.");
@@ -505,7 +524,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
         decision.reason, decision.opts || {});
       acted = r.typed && r.verified;
       if (decision.ctx) Object.assign(ctx, decision.ctx);
-      if (!acted) { ctx.retries = (ctx.retries || 0) + 1; ctx.typed = false; ctx.searched = false;
+      if (!acted) { ctx.retries = (ctx.retries || 0) + 1; ctx.typed = false;
         await run.narrate(`Likha confirm nahi hua, ruk nahi raha — screen parh kar phir try kar raha hun (${ctx.retries}).`); }
     } else if (decision.type === "scroll") {
       ctx.scrolls++;
@@ -611,6 +630,15 @@ async function playSongOnce(adapter, song) {
   // Current-tab context: already on YouTube -> work there,
   // NO reload/navigation (form/video state preserved).
   const cur = await adapter.snapshot("youtube").catch(() => null);
+  // Resume checkpoint from the actual screen: already on
+  // results/watch means those steps are done, never redo them.
+  adapter.checkpoint = adapter.checkpoint || {};
+  if (cur && /youtube\.com\/results/.test(String(cur.url || ""))) {
+    adapter.checkpoint.opened = true; adapter.checkpoint.typed = true; adapter.checkpoint.searched = true;
+  }
+  if (cur && /youtube\.com\/(watch|shorts\/)/.test(String(cur.url || ""))) {
+    adapter.checkpoint.opened = true; adapter.checkpoint.searched = true; adapter.checkpoint.clickedResult = true;
+  }
   if (!cur || !/youtube\.com/.test(String(cur.url || ""))) {
     const opened = await run.open("https://www.youtube.com/", "Opening YouTube.");
     if (!opened.ok) return { ok: false, steps: run.steps, decisions: [],

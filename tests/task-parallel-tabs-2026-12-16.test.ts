@@ -181,3 +181,40 @@ describe("Chrome connection stability (drop/connect loop fix)", () => {
     expect(bg).toContain("mirrorWsConnecting");
   });
 });
+
+describe("checkpoint resume + stuck back route", () => {
+  it("retry resumes failed step only; back route used; completed steps kept", async () => {
+    let backs = 0;
+    const adapter: any = {
+      settleMs: 1,
+      checkpoint: { opened: true, typed: true, searched: true },
+      snapshot: async () => ({ url: "https://www.youtube.com/results?search_query=pasoori", title: "pasoori - YouTube", elements: [], text: "" }),
+      back: async () => { backs += 1; return { ok: true }; },
+      scroll: async () => ({ ok: true }),
+      narrate: () => {},
+    };
+    const run = {
+      settle: async () => adapter.snapshot(),
+      snapshot: async () => adapter.snapshot(),
+      decide: async () => {},
+      narrate: async () => {},
+      click: async () => ({ clicked: true }),
+      type: async () => ({ typed: true, verified: true }),
+      steps: [],
+    };
+    let calls = 0;
+    const decide = (_snap: any, ctx: any) => {
+      calls += 1;
+      // Completed steps must still be checkpointed on every retry
+      expect(ctx.typed).toBe(true);
+      expect(ctx.searched).toBe(true);
+      if (calls <= 3) return { type: "fail", reason: "result not visible yet", message: "stuck" };
+      return { type: "done", message: "resumed and done" };
+    };
+    const out = await stepBrowser.runDecisionLoop(run, adapter, decide, { maxSteps: 20 });
+    expect(out.ok).toBe(true);
+    expect(backs).toBeGreaterThanOrEqual(1); // stuck -> Back/alternate, then resume
+    expect(adapter.checkpoint.typed).toBe(true);
+    expect(adapter.checkpoint.searched).toBe(true);
+  });
+});

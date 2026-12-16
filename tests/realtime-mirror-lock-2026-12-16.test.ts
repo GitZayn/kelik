@@ -24,7 +24,7 @@ describe("realtime mirror + input lock", () => {
   it("extension streams screencast frames, Kelik-group tabs only", () => {
     const bg = readFileSync(join(root, "extension/background.js"), "utf8");
     const manifest = JSON.parse(readFileSync(join(root, "extension/manifest.json"), "utf8"));
-    expect(manifest.version).toBe("1.5.0");
+    expect(manifest.version).toBe("1.6.0");
     expect(manifest.permissions).toContain("debugger");
     expect(bg).toContain("Page.startScreencast");
     expect(bg).toContain("screencastFrameAck");
