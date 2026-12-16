@@ -24,9 +24,12 @@ export { alternatePlanFor, applyLearned, applyLearnedRoute, isReplayRequest, lea
 import { predictKelikIntent } from "./kelik-mini.js";
 import { conversationReply, isConversationTalk } from "./conversation.js";
 import { causalReasoningReply, isCausalReasoningQuestion } from "./causal-reasoning.js";
+import { transferReply } from "./transfer-learning.js";
+import { decomposeGoal, describePlan } from "./goal-planner.js";
+export { transferGuidance, transferReply } from "./transfer-learning.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
-import { knowledgeRoute, parseRememberCommand } from "./knowledge-routing.js";
+import { knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./knowledge-routing.js";
 import { parseWorkCommand } from "./work-memory.js";
 import { leadsPlan, parseLeadsCommand } from "./leads-research.js";
 import { PAINTING_CLIENT_JS, parsePaintCommand } from "./painting.js";
@@ -449,7 +452,7 @@ export function parsePlaceSearchQuery(text) {
 }
 /** Roman Urdu markers — reply in the user's own mix. */
 export function isRomanUrdu(text) {
-    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|seekha|par|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|bore ho|ho raha|raha hun|rahi hai|rang|badlo|bara|chota|neela|laal|gulabi)\b/i.test(String(text ?? ""));
+    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|seekha|par|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|bore ho|ho raha|raha hun|rahi hai|rang|badlo|bara|chota|neela|laal|gulabi|banao|bana do|chahiye|mujhe|py|pe|yaad rakho|phans|banda|karun|dusra|agla|ke saath)\b/i.test(String(text ?? ""));
 }
 /**
  * Talk like a person, not a template: warm, short, in the
@@ -861,6 +864,90 @@ function parseVoiceIntentInner(raw) {
     if (causalReply && isCausalReasoningQuestion(request)) {
         return { kind: "greeting", request, summary: causalReply };
     }
+    // Transfer learning / plain-words problem (Zain PC 2026-12-16:
+    // "orders queue mein phans rahe hain, ek banda slow hai, kya
+    // karun?" went to the model brain and died with "could not
+    // work out a safe next step"). Answered locally by the
+    // transfer module; kind greeting = everyday, never the brain.
+    const transfer = request.length <= 700 ? transferReply(request) : null;
+    if (transfer)
+        return { kind: "greeting", request, summary: transfer };
+    // Goal plan ask ("mujhe clients chahiye, plan banao"): local
+    // goal planner, never a song/search guess.
+    if (/\b(plan banao|plan bana do|make (a |the )?plan|plan (for|to)|goal plan)\b/i.test(text)
+        && !/\b(website|app|dashboard|build|create)\b/i.test(text)) {
+        return { kind: "greeting", request, summary: describePlan(decomposeGoal(request)) };
+    }
+    // Identity / model (Zain rule): answered locally, Kelik AI +
+    // Kelik Mini only, never internet, never the online model.
+    // Urdu script mirrors in Urdu script.
+    if (/[\u0600-\u06FF]/.test(request)) {
+        if (/تم کون ہو|آپ کون ہیں|کس نے بنایا|تمہیں کس نے/.test(request))
+            return { kind: "greeting", request, summary: "میں Kelik AI ہوں، مجھے Zee Developers نے بنایا ہے۔ میں Kelik Mini پر چلتا ہوں، جو Kelik کا اپنا ماڈل ہے۔" };
+        if (/یوٹیوب/.test(request) && /(چلاؤ|لگاؤ|سناؤ)/.test(request)) {
+            const song = request.replace(/یوٹیوب\s*پر/, "").replace(/(گانا|گانا)?\s*(چلاؤ|لگاؤ|سناؤ)\s*$/, "").trim() || "song";
+            return { kind: "play-song", request, target: song, scope: "browser.use",
+                risk: SCOPE_RISK["browser.use"],
+                summary: "یوٹیوب کھول رہا ہوں، پھر سرچ بار میں لکھ کر بہترین والا کلک کروں گا۔",
+                reason: "Urdu-script YouTube play command." };
+        }
+        return { kind: "greeting", request, summary: "معذرت، یہ سمجھ نہیں آیا۔ ذرا واضح کہہ دیں، یا اردو/English میں لکھ دیں۔" };
+    }
+    const selfRoute = selfKnowledgeRoute(request);
+    if (selfRoute)
+        return { kind: selfRoute.kind, request, summary: selfRoute.summary };
+    // MCP naming (Exa/Canva): chat guidance, never a web search
+    // for the words. Exa search itself routes search-web with a
+    // clean query; the desktop host answers via approved Exa MCP
+    // instead of Google unless Google was explicitly asked.
+    if (/\bcanva\b/i.test(text) && /\b(mcp|connect|discover|sign ?in|login|add|karo|lagao)\b/i.test(text)) {
+        return { kind: "greeting", request, summary: isRomanUrdu(request)
+                ? "Canva MCP Settings → MCP Servers mein add karo: naam canva, address https://mcp.canva.com/mcp — phir Discover tools dabao, Canva ki apni sign-in page tumhare browser mein khulegi, sign in karte hi tools aa jayenge. Password Kelik ko kabhi nahi milta."
+                : "Add Canva in Settings → MCP Servers: name canva, address https://mcp.canva.com/mcp — then press Discover tools. Canva's own sign-in page opens in your browser; after sign-in the tools appear. Kelik never sees your password." };
+    }
+    if (/\bexa\b/i.test(text) && /\b(search|dhundo|find)\b/i.test(text)) {
+        const query = request.replace(/\bexa\s*mcp\s*(se|par|pe|with|via)?\b/gi, " ")
+            .replace(/\b(search|dhundo|find)\s*(karo|kar do)?\b/gi, " ").replace(/\s+/g, " ").trim();
+        if (query)
+            return { kind: "search-web", request, target: query, scope: "browser.use",
+                risk: SCOPE_RISK["browser.use"],
+                summary: isRomanUrdu(request) ? `Exa se search kar raha hun: ${query}` : `Searching via Exa: ${query}`,
+                reason: "Exa MCP named by user: approved Exa tool answers in chat, not Google." };
+    }
+    // Design-idea prompt ("gym home page, bold style, black
+    // white red") is a website build with trained design rules,
+    // never a web search.
+    if (/\b(home ?page|landing page|website|web site)\b/i.test(text)
+        && /\b(style|palette|bold|minimal|dark|light|colou?rs?|black|white|red|blue|green|gold|modern|classic)\b/i.test(text)
+        && !/\b(search|google|open|kholo)\b/i.test(text)) {
+        return { kind: "create-website", request, target: request, scope: "files.write",
+            risk: SCOPE_RISK["files.write"],
+            summary: isRomanUrdu(request)
+                ? "Website bana raha hun tumhare style/rang ke saath — details yahin chat mein dunga, Studio nahi khulega."
+                : "Building your website with that style and colours — details here in chat, no Studio will open.",
+            reason: "Design-idea prompt: trained style/palette/page rules build real .kelik source." };
+    }
+    // Unsubscribe is its own current-page click, never Subscribe
+    // and never a search for the word.
+    if (/^(unsubscribe|un-subscribe)( karo| kar do| please)?$/i.test(text)) {
+        return { kind: "mouse", request, target: "click unsubscribe", scope: "pc.mouse",
+            risk: SCOPE_RISK["pc.mouse"],
+            summary: isRomanUrdu(request) ? "Unsubscribe par click kar raha hun isi page par." : "Clicking Unsubscribe on this page.",
+            reason: "Unsubscribe command: current-page click only." };
+    }
+    // Change/next song on the page already playing (Zain PC:
+    // "change song" searched for a song called "change"). This
+    // is a current-page click, never play-song. A named target
+    // ("change song to pasoori") falls through to play-song.
+    if (/^(change|next|skip)( the)? (song|track|video|gaana|gana)( karo| kar do| please)?[.!?]*$/i.test(text)
+        || /^(song|gaana|gana|track) (change|badlo|badal do|next)( karo| kar do)?[.!?]*$/i.test(text)
+        || /^(dusra|doosra|agla) (song|gaana|gana|track)( chalao| lagao| sunao| karo)?[.!?]*$/i.test(text)
+        || /^(gaana|gana|song) badlo[.!?]*$/i.test(text)) {
+        return { kind: "mouse", request, target: "next song", scope: "pc.mouse",
+            risk: SCOPE_RISK["pc.mouse"],
+            summary: isRomanUrdu(request) ? "Agla gaana laga raha hun isi page se." : "Changing to the next song on this page.",
+            reason: "Next/change song is a current-page click (Next button or up-next item), never a search for the word change." };
+    }
     // How-to is a question, never the action: "how to pay the
     // bill" / "payment kaise karun" / "how to play pasoori"
     // get an answer with a source, not a payment or a song.
@@ -970,7 +1057,9 @@ function parseVoiceIntentInner(raw) {
     // (settings save path) and replaces this reply; without that
     // host step nothing is saved, and this summary says so honestly.
     if (parseRememberCommand(request)) {
-        return { kind: "greeting", request, summary: "I can remember that if long-term memory is on in Settings — turn on \"Remember my preferences and projects\" there, then tell me again. Nothing is saved while it is off." };
+        return { kind: "greeting", request, summary: isRomanUrdu(request)
+                ? "Yaad rakh sakta hun agar Settings mein long-term memory on ho — wahan \"Remember my preferences and projects\" on karke phir bata do. Off ho to kuch save nahi hota."
+                : "I can remember that if long-term memory is on in Settings — turn on \"Remember my preferences and projects\" there, then tell me again. Nothing is saved while it is off." };
     }
     // Chat iteration editing (design upgrade part C): "hero bara
     // karo", "rang badlo", "testimonials section add karo", "font
@@ -1623,12 +1712,14 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         const detailed = heard.length > 90 || meaningful.length >= 4;
         if (!detailed) {
             const reply = isRomanUrdu(heard)
-                ? "Zaroor bana deta hun. Pehle bas ye bata do: 1) Business ya website ka naam kya hai? 2) Kis cheez ki website hai — maslan driving school, salon, shop? 3) Kya kya chahiye — prices, booking, contact form? 4) Koi rang ya phone number jo site par aye? Ek hi message mein bata do, phir main bana dunga."
-                : "Of course — I will build it. First tell me: 1) What is the business or website name? 2) What is it for — for example a driving school, salon or shop? 3) What should it include — prices, booking, a contact form? 4) Any colours, or a phone number to show? Answer in one message and I will build it straight away.";
+                ? "Zaroor bana deta hun, Studio nahi khulega — details yahin chat mein do: 1) Business ya website ka naam kya hai? 2) Kis cheez ki website hai — maslan driving school, salon, shop? 3) Kya kya chahiye — prices, booking, contact form? 4) Koi rang ya phone number jo site par aye? Ek hi message mein bata do, phir main bana kar details yahin dunga."
+                : "Of course — no Studio will open; give me the details here in chat: 1) What is the business or website name? 2) What is it for — for example a driving school, salon or shop? 3) What should it include — prices, booking, a contact form? 4) Any colours, or a phone number to show? Answer in one message and I will build it and report the details here.";
             session.taskContext = { task: "create-website", step: "awaiting-website-brief", lastPlan: plan };
-            const formPlan = { ...plan, target: "__brief_form__", summary: reply };
-            session.approved.push(formPlan);
-            return finish(session, heard, reply, formPlan, { readyToRun: true });
+            // Chat-only question plan: NOT readyToRun, so nothing
+            // executes and no Studio/browser opens. The next answer
+            // is the brief and builds (see awaiting-website-brief).
+            const chatPlan = { ...plan, target: "__brief_chat__", summary: reply };
+            return finish(session, heard, reply, chatPlan);
         }
     }
     if (plan.kind === "list-permissions") {

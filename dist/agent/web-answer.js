@@ -238,6 +238,19 @@ export async function answerFromWeb(query, options = {}) {
     const timeAnswer = localTimeAnswer(query);
     if (timeAnswer)
         return { ok: true, answer: timeAnswer };
+    if (options.mcpSearch) {
+        try {
+            const exa = await options.mcpSearch(q);
+            if (exa && exa.answer)
+                return exa;
+        }
+        catch (e) {
+            // Exa is configured and approved but failed: say so
+            // honestly instead of silently searching elsewhere.
+            return { ok: false, answer: String(e?.message || e) +
+                    " Say \"search on Google\" if you want me to use Google instead." };
+        }
+    }
     const fetchImpl = options.fetchImpl || globalThis.fetch;
     const timeoutMs = options.timeoutMs ?? 12_000;
     const withTimeout = (p) => Promise.race([

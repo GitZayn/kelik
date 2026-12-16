@@ -62,6 +62,10 @@ export declare function localTimeAnswer(raw: string, now?: Date): string | null;
 export declare function answerFromWeb(query: string, options?: {
     fetchImpl?: FetchImpl;
     timeoutMs?: number;
+    /** Approved Exa MCP search (Zain: Exa, not Google). When it
+     * returns an answer it wins over every other web route;
+     * null = not configured, normal routes below. */
+    mcpSearch?: (q: string) => Promise<WebAnswer | null>;
 }): Promise<WebAnswer>;
 export declare function entityAnswer(message: string, historyText?: string): string | null;
 export {};

@@ -36,6 +36,8 @@ export interface TransferDomainGuess {
     confidence: number;
     matched: string[];
 }
+/** Word-boundary cue match: "karun" must not match sport cue "run". */
+export declare function cueMatches(lowText: string, cue: string): boolean;
 export declare function detectTransferDomain(text: string): TransferDomainGuess;
 export interface TransferPatternHit {
     pattern: TransferPattern;
@@ -120,6 +122,14 @@ export declare function transferForProblem(problem: string, opts?: {
 };
 export declare function describeTransferPlan(plan: TransferPlan, lang?: "en" | "roman-urdu"): string;
 export declare function isTransferLearningAsk(text: string): boolean;
+/**
+ * Local transfer reply for the chat route: principle, mapping,
+ * adapted steps and where the analogy breaks — answered here,
+ * never sent to the model brain to improvise (Zain PC: the
+ * brain answered "I could not work out a safe next step").
+ * Null when this is not a transfer/problem ask.
+ */
+export declare function transferReply(text: string, store?: TransferStore): string | null;
 export declare const TRANSFER_LEARNING_GUIDANCE: string;
 /** Guidance block for the brain goal; "" when transfer does not apply. */
 export declare function transferGuidance(text: string, store?: TransferStore): string;

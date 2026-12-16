@@ -55,6 +55,8 @@ export interface ExpandOptions {
     pages?: ProjectPage[];
     /** Public path of the page being compiled, e.g. "lessons.html". */
     pagePath?: string;
+    /** Project-relative source file of the page, e.g. "src/index.kelik" — INCLUDE resolves relative to its folder. */
+    sourceFile?: string;
     /** Web3Forms access key from kelik.json "forms" (never a secret). */
     web3formsKey?: string;
     /**

@@ -23,6 +23,7 @@ export { repairProjectFiles, } from "./repair.js";
 export { qaProjectFiles, QA_VIEWPORTS, TAP_TARGET_MIN, OVERFLOW_TOLERANCE, } from "./qa.js";
 export { deployPlan, deployProject, } from "./deploy.js";
 export { buildToolManifest } from "./manifest.js";
+export { DESIGN_PALETTES, DESIGN_PAGE_FOCUS, DESIGN_STYLES, UK_DESIGN_PRIORS, parseDesignDirection, ukPriorSectionOrder, } from "./design.js";
 /** Validate a brief against the known industry packs. */
 export function validateBrief(input) {
     return validateBriefCore(input, PACK_IDS);

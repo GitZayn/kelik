@@ -182,6 +182,16 @@ export interface DesignStyleDirection {
 }
 export declare const DESIGN_STYLES: DesignStyleDirection[];
 export declare const DESIGN_PALETTES: Record<string, DesignPlan["palette"]>;
+/** UK design training priors (Zain's 5,000-row UK dataset,
+ * 4,500 train / 500 held-out; section F1 0.404 -> 0.784).
+ * Page-type section sequences learned from the data, mapped
+ * onto Kelik section keys (hero/form/cta/contact are structural
+ * and always present; story -> why, process -> steps,
+ * area -> areas, pricing -> services). Wired into page-focus
+ * ordering below; style padding showed no gain in training
+ * (MAE 13.57 -> 13.74px) so it is deliberately NOT applied. */
+export declare const UK_DESIGN_PRIORS: Record<string, SectionKey[]>;
+export declare function ukPriorSectionOrder(pageFocus: string, fallback: SectionKey[]): SectionKey[];
 /** Page focus -> section order, composition and emphasis lead. */
 export declare const DESIGN_PAGE_FOCUS: Record<string, {
     order: SectionKey[];

@@ -676,6 +676,28 @@ export const DESIGN_PALETTES = {
     "olive and mustard": { brand: "#4D5B2F", accent: "#CA8A04", paper: "#F8F7EC", ink: "#2B2F1E" },
     "slate and sky": { brand: "#334155", accent: "#0284C7", paper: "#F8FAFC", ink: "#1E293B" },
 };
+/** UK design training priors (Zain's 5,000-row UK dataset,
+ * 4,500 train / 500 held-out; section F1 0.404 -> 0.784).
+ * Page-type section sequences learned from the data, mapped
+ * onto Kelik section keys (hero/form/cta/contact are structural
+ * and always present; story -> why, process -> steps,
+ * area -> areas, pricing -> services). Wired into page-focus
+ * ordering below; style padding showed no gain in training
+ * (MAE 13.57 -> 13.74px) so it is deliberately NOT applied. */
+export const UK_DESIGN_PRIORS = {
+    "home page": ["steps", "areas"],
+    "services page": ["services", "areas", "steps"],
+    "contact page": ["faq", "steps"],
+    "about page": ["why", "services", "steps"],
+    "booking page": ["steps", "areas"],
+    "pricing page": ["services", "steps", "faq"],
+};
+export function ukPriorSectionOrder(pageFocus, fallback) {
+    const prior = UK_DESIGN_PRIORS[pageFocus];
+    if (!prior)
+        return [...fallback];
+    return [...prior, ...fallback.filter((k) => !prior.includes(k))];
+}
 /** Page focus -> section order, composition and emphasis lead. */
 export const DESIGN_PAGE_FOCUS = {
     "home page": { order: ORDER_OFFER, composition: "offer-first", emphasis: "hero offer and primary call to action" },
@@ -688,6 +710,8 @@ export const DESIGN_PAGE_FOCUS = {
     "checkout and payment screen": { order: ["steps", "faq", "why", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "order summary, secure payment, no surprises" },
     "onboarding flow": { order: ["steps", "why", "faq", "services", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "one question at a time, progress always visible" },
     "contact page": { order: ["areas", "faq", "services", "why", "reviews", "steps", "counters"], composition: "trust-first", emphasis: "phone, email, address and hours in one tap" },
+    "about page": { order: ORDER_TRUST, composition: "trust-first", emphasis: "the story and the people behind the business" },
+    "booking page": { order: ["steps", "services", "faq", "why", "reviews", "areas", "counters"], composition: "steps-first", emphasis: "booking steps with no dead ends" },
 };
 /** Parse an explicit design idea ("Gym: home page, bold brutalist
  * style, black and white with red palette") from brief fields or
@@ -698,7 +722,8 @@ export function parseDesignDirection(brief) {
         brief.request ?? "", brief.description ?? "", brief.tagline ?? "",
     ].join(" ").toLowerCase();
     const style = DESIGN_STYLES.find((st) => text.includes(`${st.label.toLowerCase()} style`) || text.includes(st.id.replace(/-/g, " ")));
-    const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name));
+    const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name))
+        ?? (text.includes("black and red") ? "black and white with red" : undefined);
     const pageFocus = Object.keys(DESIGN_PAGE_FOCUS)
         .sort((a, b) => b.length - a.length)
         .find((name) => text.includes(name));
@@ -747,10 +772,10 @@ function applyDesignDirection(plan, brief) {
     }
     if (dir.pageFocus) {
         const focus = DESIGN_PAGE_FOCUS[dir.pageFocus];
-        next.layout.sectionOrder = [...focus.order];
+        next.layout.sectionOrder = ukPriorSectionOrder(dir.pageFocus, focus.order);
         next.layout.composition = focus.composition;
         next.emphasis = [focus.emphasis, ...next.emphasis.filter((e) => e !== focus.emphasis)];
-        next.rationale.push(`Page focus "${dir.pageFocus}": sections lead with ${focus.emphasis}.`);
+        next.rationale.push(`Page focus "${dir.pageFocus}": sections lead with ${focus.emphasis}. Section order follows the UK design training prior for a ${dir.pageFocus}.`);
         next.signals.push(`"${dir.pageFocus}" requested`);
     }
     return next;
