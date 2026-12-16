@@ -155,7 +155,7 @@ function combinedPlayQuery(request) {
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
   return cleanQuery(t).replace(/^(youtube|you tube|spotify)\s+/i, "").trim()
-    || "Pakistani song";
+    || "Pasoori Ali Sethi Shae Gill";
 }
 
 
@@ -700,7 +700,7 @@ async function executePlanInner(plan, deps = {}) {
       // cursor clicks the search bar, types, clicks Search,
       // title-matches a result, clicks it, verifies playing.
       // Never a results/watch URL, never a hidden fetch.
-      const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pakistani song";
+      const song = cleanQuery(plan.request && /\b(youtube|spotify|chalao|play|open|search)\b/i.test(plan.request) ? plan.request : target) || cleanQuery(target) || "Pasoori Ali Sethi Shae Gill";
       const result = await stepBrowser.playSongStepByStep(
         kelikBrowserAdapter(deps, openExternal), song);
       return stepResult(result, plan);
@@ -1181,6 +1181,17 @@ async function executePlanInner(plan, deps = {}) {
           await deps.browserPage.ensureOpen().catch((e) => {
             if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
         const result = await stepBrowser.skipAdStepByStep(
+          kelikBrowserAdapter(deps, openExternal));
+        return stepResult(result, plan);
+      }
+      // "search icon py click karo": Search click on current
+      // tab + results-load verify (Enter fallback in flow).
+      if (/search\s+(icon|button)/.test(want) && deps.browserPage
+        && typeof deps.browserPage.snapshot === "function") {
+        if (typeof deps.browserPage.ensureOpen === "function")
+          await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        const result = await stepBrowser.clickSearchStepByStep(
           kelikBrowserAdapter(deps, openExternal));
         return stepResult(result, plan);
       }

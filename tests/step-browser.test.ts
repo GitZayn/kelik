@@ -164,8 +164,8 @@ describe("song flow: cursor step by step, verified playing", () => {
     const { adapter } = fakeAdapter(fake);
     const r = await step.playSongStepByStep(adapter, "tum hi ho");
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("no result title matched");
-    expect(fake.commands.filter((c) => c.type === "click")).toHaveLength(2); // search box + Search only
+    expect(r.message).toContain("genuinely blocked");
+    expect(fake.commands.filter((c) => c.type === "click" && /Pasoori|Odnogo|Hotel/.test(String(c.label||"")))).toHaveLength(0); // retries, never wrong video
   });
 });
 

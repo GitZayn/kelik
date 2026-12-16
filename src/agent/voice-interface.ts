@@ -182,6 +182,9 @@ export interface VoiceSession {
   approved: VoiceActionPlan[];
   /** "Did you mean…?" waiting for yes/no (3.20.42). */
   pendingClarification?: { plan: VoiceActionPlan; heard: string };
+  /** Conversation state machine (Zain): site/account/task/step
+   * remembered across turns; short follow-ups continue it. */
+  taskContext?: { site?: string; account?: string; task?: string; step?: string; lastPlan?: VoiceActionPlan };
   log: { at: number; heard: string; reply: string }[];
   /**
    * Corrections learned on this PC (host seeds these from
@@ -351,7 +354,7 @@ export function parseCombinedPlayQuery(text: string): string | null {
   if (!openClause) return null;
   const q = cleanSearchQuery(t)
     .replace(/^(youtube|you tube|spotify)\s+/i, "").trim();
-  return q || "Pakistani song";
+  return q || "Pasoori Ali Sethi Shae Gill";
 }
 
 /**
@@ -497,7 +500,7 @@ function targetOf(kind: VoiceIntentKind, text: string): string | undefined {
   if (kind === "mouse") return text;
   if (kind === "play-song") {
     const song = cleanSearchQuery(text).replace(/^(gaana|song)\s+/i, "").trim();
-    return song && !/^(a|some|the)?\s*(song|music)?$/i.test(song) ? song.slice(0, 80) : "Pakistani song";
+    return song && !/^(a|some|the)?\s*(song|music)?$/i.test(song) ? song.slice(0, 80) : "Pasoori Ali Sethi Shae Gill";
   }
   if (kind === "search-web") return cleanSearchQuery(text);
   if (kind === "windows-search") return parseWindowsSearchQuery(text) ?? "";
@@ -564,7 +567,7 @@ export function planFromMini(
       // Bare "Break." played a song on Zain's PC: a song needs a
       // play/song word actually spoken, not Mini's guess alone.
       if (!/\b(play|put on|listen|chalao|lagao|sunao|song|music|gaana|youtube|spotify)\b/i.test(request)) return null;
-      return mk("play-song", "browser.use", cleanSearchQuery(slots.song ?? request) || "Pakistani song");
+      return mk("play-song", "browser.use", cleanSearchQuery(slots.song ?? request) || "Pasoori Ali Sethi Shae Gill");
     }
     case "search_web": {
       const q = cleanSearchQuery(slots.query ?? request);
@@ -901,7 +904,8 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
     : /\b(google calendar|calendar|calender)\b/i.test(googleText) ? ["calendar", "Google Calendar"]
     : /\bgoogle\b/i.test(googleText) ? ["google", "Google"] : null;
   const googleSignIn = Boolean(googleSvc)
-    && /\b(sign ?in|log ?in|login)\b/i.test(text)
+    && (/\b(sign ?in|log ?in|login)\b/i.test(text)
+      || /\b(open|kholo|khol do|go to)\b/i.test(text))
     && !/\b(dont|do not|mat)\b[^.]*\b(sign ?in|log ?in|login)\b/i.test(text)
     && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text);
   if (googleSignIn && googleSvc) {
@@ -946,11 +950,11 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
     return { kind: "fill-form", request, target: JSON.stringify(details), scope: "browser.use", risk: SCOPE_RISK["browser.use"],
       summary: isRomanUrdu(request)
         ? (/\bchrome\b/i.test(text)
-          ? "Chrome mein ja kar form bhar raha hun — password tum khud likhoge, wo main kabhi nahi likhta."
-          : "Form bhar raha hun — password tum khud likhoge, wo main kabhi nahi likhta.")
+          ? "Chrome mein form bhar raha hun — password ke step par secure card khud aa jayega, wahan likhna, main field mein bhar dunga, store kabhi nahi karunga."
+          : "Form bhar raha hun — password ke step par secure card khud aa jayega, wahan likhna, main field mein bhar dunga, store kabhi nahi karunga.")
         : (/\bchrome\b/i.test(text)
-          ? "Going to your Chrome and filling the form — the password stays yours to type; I never type passwords."
-          : "Filling the form for you — the password stays yours to type; I never type passwords."),
+          ? "Going to your Chrome and filling the form — at the password step the secure card will appear by itself; type it there and I will fill the field, never stored."
+          : "Filling the form for you — at the password step the secure card will appear by itself; type it there and I will fill the field, never stored."),
       reason: "Fill the visible form fields Kelik has details for; password/OTP/card always the user's step." };
   }
   // Combined open+play/search BEFORE the open-website shortcut:
@@ -1034,6 +1038,11 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
     return { kind: "open-browser", request, target: "https://www.google.com", scope: "browser.use", risk: SCOPE_RISK["browser.use"],
       summary: isRomanUrdu(request) ? "Kelik Browser khol raha hun. Us mein kya kholun?" : "Opening Kelik Browser. What should I open in it?",
       reason: "Open Kelik Browser; nothing was named to open yet." };
+  }
+  if (/^(search\s+(icon|button)\s+((py|pe|par)\s+)?click\s+(karo|kar do)|click\s+(the\s+)?search\s+(icon|button)|search\s+(icon|button)\s+dabao)$/i.test(text)) {
+    return { kind: "mouse", request, target: "click search", scope: "pc.mouse", risk: SCOPE_RISK["pc.mouse"],
+      summary: isRomanUrdu(request) ? "Search icon par click kar raha hun, phir results load hue ya nahi confirm karunga." : "Clicking the Search icon, then confirming the results loaded.",
+      reason: "Search icon click on the current tab; executor clicks Search (or Enter) and verifies results." };
   }
   // Bare "subscribe" / "subscribe karo" on a video page means
   // click the Subscribe button — never a web search for it.
@@ -1260,7 +1269,7 @@ export function parsePermissionAnswer(raw: string): { answer: "allow" | "deny"; 
 }
 
 function cloneSession(session: VoiceSession): VoiceSession {
-  return { policy: session.policy, pending: session.pending, pendingClarification: session.pendingClarification, approved: [...session.approved], log: [...session.log], learnedCorrections: [...(session.learnedCorrections ?? [])] };
+  return { policy: session.policy, pending: session.pending, pendingClarification: session.pendingClarification, taskContext: session.taskContext, approved: [...session.approved], log: [...session.log], learnedCorrections: [...(session.learnedCorrections ?? [])] };
 }
 
 function finish(session: VoiceSession, heard: string, reply: string, plan: VoiceActionPlan, extra: Partial<VoiceTurn> = {}): VoiceTurn {
@@ -1335,6 +1344,28 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
     if (answer) return answerVoicePermission(session, answer.answer, answer.duration, now, heard);
   }
 
+  // Conversation state machine: short follow-ups continue the
+  // remembered task — never reset, never scope-refuse.
+  const followUp = /^(open|kholo|khol do|yes|yeah|allow|allow once|ok|okay|continue|kar do|karo|go ahead|do it|give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim());
+  if (followUp && session.taskContext?.lastPlan) {
+    const plan = session.taskContext.lastPlan;
+    if (/secure card|card do/i.test(heard)) {
+      const site = session.taskContext.site || "the site";
+      const reply = isRomanUrdu(heard)
+        ? `${site} ke liye secure card de raha hun — password yahan likho, chat mein kabhi mat likho. OK dabate hi main wahi kaam aage karunga.`
+        : `Here is the secure card for ${site} — type the password there, never in chat. Press OK and I will continue the same task.`;
+      return finish(session, heard, reply, { ...plan, summary: reply });
+    }
+    session.approved.push(plan);
+    session.taskContext = { ...session.taskContext, step: "continuing" };
+    return finish(session, heard, isRomanUrdu(heard) ? `Theek hai, wahi kaam aage kar raha hun — ${plan.summary}` : `Okay, continuing the same task — ${plan.summary}`, plan, { readyToRun: Boolean(plan.scope) });
+  }
+  if (/^(give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim())) {
+    const reply = "Here is the secure card — type the password there, never in chat. Press OK and I will fill the highlighted field and continue.";
+    const plan: VoiceActionPlan = { kind: "fill-form", request: heard, target: "{}", scope: "browser.use", summary: reply };
+    return finish(session, heard, reply, plan);
+  }
+
   // Learned corrections change behaviour here: the same phrase
   // the user corrected before is understood as what they meant.
   const plan = parseVoiceIntent(applyLearned(heard, session.learnedCorrections ?? []));
@@ -1343,6 +1374,14 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
     return finish(session, heard, plan.summary, plan);
   }
 
+  {
+    const siteM = /\b(facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify|whatsapp)\b/i.exec(`${heard} ${plan.target || ""}`);
+    const emailM = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(heard);
+    if (plan.scope || siteM || emailM) session.taskContext = {
+      site: siteM ? siteM[1].toLowerCase() : session.taskContext?.site,
+      account: emailM ? emailM[0] : session.taskContext?.account,
+      task: plan.kind, step: plan.summary, lastPlan: plan };
+  }
   if (plan.kind === "list-permissions") {
     const grants = activeGrants(session.policy, now);
     const reply = grants.length === 0
@@ -1438,7 +1477,7 @@ export function voiceInterfaceHtml(version = ""): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Voice${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;height:100vh;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:24px 16px 96px}
+  *{box-sizing:border-box} body{margin:0;flex:none;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;height:100vh;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:24px 16px 96px}
   h1{font-size:28px;margin:8px 0 4px} .sub{color:#6f7d72;margin:0 0 24px;text-align:center}
   #mic{width:52px;height:52px;flex:0 0 52px;padding:0;border-radius:50%;border:0;background:#ff7a59;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(255,122,89,.35)}
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #e85d3d;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -1449,7 +1488,7 @@ export function voiceInterfaceHtml(version = ""): string {
   #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#52665a;margin:0 0 14px}
   .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
   button.act.alt{background:#ffedd6;color:#17352b} button.act.deny{background:#c2410c}
-  #log{width:100%;max-width:560px;margin-top:18px;display:flex;flex-direction:column;gap:8px}
+  #log{width:100%;max-width:560px;flex:none;margin-top:18px;margin-bottom:24px;padding-bottom:110px;display:flex;flex-direction:column;gap:8px}
   /* Chat bubbles: Kelik (agent) left, user right — Zain 2026-12-15 */
   .bubble{max-width:82%;padding:10px 14px 11px;border-radius:18px;line-height:1.45;font-size:15.5px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.25)}
   .bubble .who{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;opacity:.72;margin-bottom:3px}
@@ -1723,7 +1762,7 @@ function speakOnce(text){
     }catch(e){fallback()}
   });
 }
-function scrollChatBottom(){var go=function(){window.scrollTo({top:document.documentElement.scrollHeight,behavior:"smooth"})};requestAnimationFrame(function(){requestAnimationFrame(go)});setTimeout(go,700)}
+function scrollChatBottom(){var go=function(){var h=Math.max(document.body.scrollHeight,document.documentElement.scrollHeight);document.body.scrollTop=h;document.documentElement.scrollTop=h;window.scrollTo(0,h);var last=logEl&&logEl.lastElementChild;if(last&&last.scrollIntoView)last.scrollIntoView({block:"end"})};requestAnimationFrame(function(){requestAnimationFrame(go)});setTimeout(go,120);setTimeout(go,700)}window.scrollChatBottom=scrollChatBottom;
 var renderedMsgIds={},msgSeq=0;
 function bubble(role,text,imageDataUrl,force,msgId,imageName){
   text=dedupeSentences(text);

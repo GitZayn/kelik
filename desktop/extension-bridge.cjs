@@ -69,7 +69,7 @@ function combinedPlayQuery(request) {
     .replace(/\s+(search karo|search kar do|chalao|lagao|sunao|kholo)\s*$/i, "")
     .replace(/\s+(song|music|gaana)\s*$/i, "")
     .replace(/\s+/g, " ").trim();
-  return q || "Pakistani song";
+  return q || "Pasoori Ali Sethi Shae Gill";
 }
 
 
@@ -454,6 +454,10 @@ function createExtensionBridge(options = {}) {
       const combinedPlan = combinedActionPlan(plan);
       if (combinedPlan) plan = combinedPlan;
     }
+    // Zain rule: Kelik works in its OWN tab (Kelik group);
+    // user tabs untouched unless explicitly "current/this tab".
+    const explicitCurrentTab = /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
+    const actOwn = (cmd) => act({ ...cmd, useCurrentTab: explicitCurrentTab });
     const target = String(plan.target || "").trim();
     const request = String(plan.request || "");
     // Step-by-step adapter over the extension commands: the
@@ -462,33 +466,33 @@ function createExtensionBridge(options = {}) {
     const stepAdapter = {
       settleMs: options2.stepSettleMs,
       open: async (url) => {
-        const r = await act({ type: "open-url", url });
+        const r = await actOwn({ type: "open-url", url });
         return { ok: Boolean(r.ok), error: r.message };
       },
       snapshot: async (hint) => {
-        const r = await command({ type: "read-page", snapshotOpts: { taskHint: hint || "" } }, 15000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, type: "read-page", snapshotOpts: { taskHint: hint || "" } }, 15000);
         return r && r.ok ? r.page : null;
       },
       clickElement: async (id, label) => {
-        const r = await act({ type: "click", targetId: id, label });
+        const r = await actOwn({ type: "click", targetId: id, label });
         return { ...r, clicked: Boolean(r.clicked || r.ok) };
       },
       clickLabel: async (label) => {
-        const r = await act({ type: "click", label });
+        const r = await actOwn({ type: "click", label });
         return { ...r, clicked: Boolean(r.clicked || r.ok) };
       },
       typeElement: async (id, text, opts = {}) => {
-        const r = await act({ type: "type", targetId: id, text, submit: opts.submit, keepValue: opts.keepValue });
+        const r = await actOwn({ type: "type", targetId: id, text, submit: opts.submit, keepValue: opts.keepValue });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
       typeLabel: async (label, text, opts = {}) => {
-        const r = await act({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
+        const r = await actOwn({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
       scroll: async (direction) => act({ type: "scroll", direction }),
       reload: async () => act({ type: "reload" }),
       tryCaptchaCheckbox: async () => {
-        const r = await command({ type: "captcha-checkbox" }, 20000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox" }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };
       },
       narrate: options2.narrate || options.narrate,
@@ -505,7 +509,7 @@ function createExtensionBridge(options = {}) {
       const url = /^https?:\/\//i.test(target) ? target
         : target && /\./.test(target) ? `https://${target}`
         : "https://www.google.com";
-      const r = await act({ type: "open-url", url });
+      const r = await actOwn({ type: "open-url", url });
       return { ok: r.ok, message: r.message };
     }
     if (plan.kind === "play-song") {
@@ -518,7 +522,7 @@ function createExtensionBridge(options = {}) {
         || cleanDestinationQuery(request)
           .replace(/^(play|put on|listen to|watch|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
           .replace(/\s+(chalao|lagao|sunao)\s*$/i, "").trim();
-      const song = cleanedSong && !/^(a|some|the)?\s*(song|music)?$/i.test(cleanedSong) ? cleanedSong : "Pakistani song";
+      const song = cleanedSong && !/^(a|some|the)?\s*(song|music)?$/i.test(cleanedSong) ? cleanedSong : "Pasoori Ali Sethi Shae Gill";
       return stepOut(await stepBrowser.playSongStepByStep(stepAdapter, song));
     }
     if (plan.kind === "google-sign-in"
@@ -717,7 +721,7 @@ function createExtensionBridge(options = {}) {
   return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword,
     setPaused: (p) => { paused = Boolean(p); },
     setMirrorWanted: (w) => { mirrorWanted = Boolean(w); if (!mirrorWanted) mirrorFrame = null; return { ok: true, mirrorWanted }; },
-    getMirror: () => ({ ok: Boolean(mirrorFrame), mirrorWanted, frame: mirrorFrame,
+    getMirror: () => ({ ok: Boolean(mirrorFrame), mirrorWanted, frame: mirrorFrame, connected: Boolean(lastSeenAt && Date.now() - lastSeenAt < 30000), paused,
       stale: mirrorFrame ? Date.now() - mirrorFrame.at > 4000 : true }),
     mirrorClick: (x, y) => act({ type: "click-at", x, y }) };
 }

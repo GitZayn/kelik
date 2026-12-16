@@ -1,3 +1,13 @@
+## 3.20.57 — TEST (Zain PC scroll + search, 2026-12-16)
+- Chat auto-scroll fixed: scrolls the body container + latest bubble into view (latest message no longer cut under the message bar).
+- YouTube search: suggestion-rewritten search-box value accepted, Search icon clicked / Enter retry, results page load verified before claiming.
+- "search icon py click karo" clicks Search on the current tab and confirms results loaded.
+- Persistent retry (Zain rule): until verified done Kelik keeps trying varied strategies, screen re-read each attempt, progress updates; stops only on verified done / user stop / permission / hard captcha / login secure card / payment approval; safety bound 8 strategies + 5 min, then explains genuine block.
+- Own-tab rule: Kelik opens its own Chrome tab in a coloured "Kelik" tab group (extension 1.4.0), user tabs untouched/no refresh; only explicit "current/this tab" works there.
+- Conversation context: site/account/task/step remembered; "open/yes/allow/give secure card" continue same task, secure card auto at password step (never ask password in chat, never refuse typing from card); open Gmail routes Google sign-in in own Kelik tab group Chrome, marketing Sign in clicked.
+- Chrome mirror: no black blank/broken image, Kelik tab activated for capture, live/stale/connected state shown, one-tap Repair connection.
+- Bare "play a song" plays a popular named song (Pasoori) instead of generic "Pakistani" search; named songs unchanged.
+
 ## 3.20.56 — TEST (Zain PC fixes, 2026-12-16)
 - Search fragment leak fixed every gate ("open youtube in kelik browser and play odnogo" -> "odnogo song").
 - Chrome cursor root cause: extension was not bundled in installer; now bundled, synced to stable folder, v1.3.0 host access, version handshake + reload prompt, cursor visible ack (never claim unseen).

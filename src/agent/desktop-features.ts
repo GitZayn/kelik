@@ -55,7 +55,7 @@ export interface DesktopActionPlan { kind: string; scope: PcScope; summary: stri
 export function songPlan(query: string): DesktopActionPlan {
   const q = query.replace(/\b(in|on|inside)\s+(youtube|you tube|spotify|chrome|your browser|the browser)\b/gi, " ")
     .replace(/^(kelik[, ]*)?(open|play|watch|search|put on|listen to)(\s+(song|music|gaana))?\s+/i, "")
-    .replace(/\s+(song|music|gaana|chalao|lagao)\s*$/i, "").replace(/\s+/g, " ").trim() || "Pakistani song";
+    .replace(/\s+(song|music|gaana|chalao|lagao)\s*$/i, "").replace(/\s+/g, " ").trim() || "Pasoori Ali Sethi Shae Gill";
   return {
     kind: "play-song", scope: "browser.use", target: q,
     summary: `Opening YouTube, then searching for "${q}" step by step and clicking the best match.`,

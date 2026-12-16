@@ -66,10 +66,47 @@ async function activeTab() {
   return web[0] || tabs[0] || null;
 }
 
+// Zain rule: Kelik opens its OWN tab in a coloured "Kelik"
+// tab group and works only there. User tabs are never
+// touched/refreshed/navigated unless the command explicitly
+// says current/this tab (useCurrentTab).
+let kelikTabId = null;
+async function groupKelikTab(tab) {
+  try {
+    if (!chrome.tabs.group || !chrome.tabGroups) return;
+    const groupId = await chrome.tabs.group({ tabIds: [tab.id] });
+    await chrome.tabGroups.update(groupId, { title: "Kelik", color: "orange", collapsed: false });
+  } catch { /* grouping best-effort */ }
+}
+async function kelikTab(createUrl) {
+  if (kelikTabId != null) {
+    const t = await chrome.tabs.get(kelikTabId).catch(() => null);
+    if (t) return t;
+    kelikTabId = null;
+  }
+  const stored = await chrome.storage.local.get(["kelikTabId"]).catch(() => ({}));
+  if (stored && stored.kelikTabId != null) {
+    const t = await chrome.tabs.get(stored.kelikTabId).catch(() => null);
+    if (t) { kelikTabId = t.id; return t; }
+  }
+  if (!createUrl) return null;
+  const tab = await chrome.tabs.create({ url: createUrl, active: true });
+  kelikTabId = tab.id;
+  await chrome.storage.local.set({ kelikTabId }).catch(() => {});
+  await groupKelikTab(tab);
+  return tab;
+}
+async function workTab(command, createUrl) {
+  if (command && command.useCurrentTab) return activeTab();
+  return kelikTab(createUrl || "about:blank");
+}
 async function captureMirror() {
   try {
-    const tab = await activeTab();
+    const tab = await kelikTab(null).catch(() => null) || await activeTab();
     if (!tab || tab.windowId == null) return;
+    // captureVisibleTab only captures the ACTIVE tab: make the
+    // Kelik tab active in its window first (user tabs untouched).
+    if (!tab.active) { await chrome.tabs.update(tab.id, { active: true }).catch(() => {}); await new Promise((r) => setTimeout(r, 350)); }
     const image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 55 });
     await bridgeFetch("/mirror", { method: "POST",
       body: JSON.stringify({ image, url: tab.url || "", title: tab.title || "" }) });
@@ -87,14 +124,14 @@ async function setWorking(tabId, on) {
   }
 }
 async function runInTab(command) {
-  const wt = await activeTab().catch(() => null);
+  const wt = await workTab(command, null).catch(() => null);
   if (wt && wt.id != null && command.type !== "working-stop") {
     if (workingTimer) clearTimeout(workingTimer);
     setWorking(wt.id, true);
     workingTimer = setTimeout(() => setWorking(wt.id, false), 4000);
   }
   if (command.type === "reload") {
-    const tab = await activeTab();
+    const tab = await workTab(command, null);
     if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab to reload." };
     await chrome.tabs.reload(tab.id);
     await new Promise((r) => setTimeout(r, 1800));
@@ -102,14 +139,12 @@ async function runInTab(command) {
     return { ok: true, reloaded: true };
   }
   if (command.type === "open-url") {
-    const tab = await activeTab();
-    // Reuse the existing tab/window (even a new-tab page):
-    // creating a fresh tab per command was part of the
-    // "Chrome opens unlimited times" loop. Only create when
-    // there is genuinely no tab at all.
+    // Own Kelik tab (grouped, highlighted); user tabs untouched.
+    const tab = command.useCurrentTab ? await activeTab() : await kelikTab(command.url);
     if (tab && tab.id != null) {
       if (tab.url !== command.url)
         await chrome.tabs.update(tab.id, { url: command.url, active: true });
+      if (!command.useCurrentTab) await groupKelikTab(tab);
       // Chrome FRONT (Zain: Kelik upar rehta hai, tab dab jata
       // hai): focus Chrome window on every open.
       if (tab.windowId != null)
@@ -120,7 +155,7 @@ async function runInTab(command) {
     // Wait for load, make sure the content script is in the
     // tab (tabs opened before install/reload have none), then
     // SHOW the mouse — Zain: cursor Chrome mein nahi aata tha.
-    const opened = await activeTab();
+    const opened = command.useCurrentTab ? await activeTab() : await kelikTab(null);
     if (opened && opened.id != null && /^https?:/.test(opened.url || command.url || "")) {
       for (let i = 0; i < 20; i += 1) {
         const t = await chrome.tabs.get(opened.id).catch(() => null);
@@ -144,8 +179,8 @@ async function runInTab(command) {
     }
     return { ok: true, cursorShown: false };
   }
-  const tab = await activeTab();
-  if (!tab || tab.id == null) return { ok: false, error: "No Chrome tab is open. Open a website first, then ask Kelik again." };
+  const tab = await workTab(command, null);
+  if (!tab || tab.id == null) return { ok: false, error: "Kelik tab is not open yet. Ask Kelik to open a website first." };
   if (!/^https?:/.test(tab.url || "")) {
     return { ok: false, error: "Kelik cannot work on this Chrome page. Open a normal website tab first." };
   }
@@ -211,7 +246,7 @@ async function pollLoop() {
   polling = false;
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => frameSnapshots.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => { frameSnapshots.delete(tabId); if (tabId === kelikTabId) kelikTabId = null; });
 // Pairing persistence: token in chrome.storage.local survives
 // Chrome restart + extension update. MV3 workers sleep, so an
 // alarm wakes us to reconnect by itself — no new code, ever,

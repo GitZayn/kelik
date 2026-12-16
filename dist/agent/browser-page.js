@@ -72,7 +72,7 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
 </div>
 <div id="controlBanner" role="status">You have control — Kelik is paused in this browser and will not click, type or navigate. Press “Give control to Kelik” and it continues from this same page.</div>
 <div id="title">Loading…</div>
-<div id="mirror" style="display:none;flex:1;overflow:auto;background:#111;position:relative"><img id="mirrorImg" alt="Your Chrome tab, live" style="width:100%;display:block;cursor:pointer"><div id="mirrorMsg" style="color:#fff;padding:14px;font-size:14px">Connecting to your Chrome tab… pair the Kelik extension in Settings if this stays blank.</div></div>
+<div id="mirror" style="display:none;flex:1;overflow:auto;background:#fff6ea;position:relative"><img id="mirrorImg" alt="Your Chrome tab, live" style="width:100%;display:none;cursor:pointer"><div id="mirrorMsg" style="color:#17352b;padding:18px;font-size:15px;line-height:1.5">Connecting to your Kelik tab in Chrome…<br><button id="mirrorRepair" type="button" style="margin-top:12px;padding:10px 18px;border-radius:999px;border:0;background:#ff7a59;color:#fff;font-weight:700;cursor:pointer">Repair connection</button></div></div>
 <webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
 <div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#ff7a59;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
 <div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
@@ -140,12 +140,19 @@ document.getElementById("chromeTab").addEventListener("click",function(){
   if(mirrorOn){title.textContent="Your Chrome tab (live mirror) — click in the picture to click in Chrome. Video plays in Chrome itself.";
     var tick=function(){if(!mirrorOn)return;
       fetch("/api/extension/mirror").then(function(r){return r.json()}).then(function(d){
-        if(d&&d.frame&&d.frame.image){var img=document.getElementById("mirrorImg");img.src=d.frame.image;
-          document.getElementById("mirrorMsg").style.display="none";
-          if(d.frame.title)title.textContent="Chrome: "+d.frame.title;}
+        var msg=document.getElementById("mirrorMsg"),img=document.getElementById("mirrorImg");
+        if(d&&d.frame&&d.frame.image&&!d.stale){img.src=d.frame.image;img.style.display="block";msg.style.display="none";
+          if(d.frame.title)title.textContent="Chrome (Kelik tab): "+d.frame.title;}
+        else{img.style.display="none";msg.style.display="block";
+          msg.firstChild.textContent=d&&d.connected===false?"Chrome extension is not connected yet. Tap Repair connection — one tap, then Allow in the extension popup if Chrome asks.":d&&d.paused?"Kelik is paused in Chrome. Tap Repair connection to resume.":"Waiting for the first picture from your Kelik tab in Chrome… if this stays, tap Repair connection.";}
       }).catch(function(){}).finally(function(){mirrorTimer=setTimeout(tick,900)});};
     tick();
   } else if(mirrorTimer)clearTimeout(mirrorTimer);
+});
+document.getElementById("mirrorRepair").addEventListener("click",function(){
+  var msg=document.getElementById("mirrorMsg");msg.firstChild.textContent="Repairing… pairing again automatically.";
+  fetch("/api/extension/repair",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){});
+  fetch("/api/extension/mirror-wanted",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wanted:true})}).catch(function(){});
 });
 document.getElementById("mirrorImg").addEventListener("click",function(e){
   var r=e.target.getBoundingClientRect();

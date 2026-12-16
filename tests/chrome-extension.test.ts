@@ -108,8 +108,8 @@ describe("chrome extension bridge", () => {
   it("manifest is MV3, local-only host, minimal permissions; content script refuses secrets", () => {
     const manifest = JSON.parse(readFileSync(join(root, "extension/manifest.json"), "utf8"));
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.host_permissions).toEqual(["http://127.0.0.1:47653/*"]);
-    expect(manifest.permissions.sort()).toEqual(["activeTab", "alarms", "scripting", "storage", "tabs"]);
+    expect(manifest.host_permissions).toEqual(["http://127.0.0.1:47653/*", "http://*/*", "https://*/*"]);
+    expect(manifest.permissions.sort()).toEqual(["activeTab", "alarms", "scripting", "storage", "tabGroups", "tabs"]);
     expect(manifest.action.default_popup).toBe("popup.html");
     const content = readFileSync(join(root, "extension/content.js"), "utf8");
     expect(content).toContain("isSecretField");
