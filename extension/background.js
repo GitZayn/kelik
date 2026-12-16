@@ -475,7 +475,7 @@ async function runInTab(command) {
       }
       return main;
     }
-    if (command.type === "click" && command.frameId) {
+    if ((command.type === "click"||command.type==="type") && command.frameId) {
       return await chrome.tabs.sendMessage(tab.id,
         { kelikCommand: true, command: { ...command, __frameTargeted: true } },
         { frameId: command.frameId });

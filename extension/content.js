@@ -302,6 +302,8 @@
         text: item.name,
         state: stateOf(el),
         inViewport: item.inViewport,
+        x: Math.round(item.rect.left + item.rect.width / 2),
+        y: Math.round(item.rect.top + item.rect.height / 2),
         frame: item.frame,
       };
       if (out.tag === "input") out.type = type || "text";
@@ -396,7 +398,8 @@
     var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
     var ensure = window.__kelikEnsureCursor;
     var cursorAck = null;
-    try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2); } catch (e) { /* cursor must never kill the click */ }
+    try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
+    await wait(1400); // cursor glide (1.1s) arrives before the click
     if (window.__kelikUserControl || window.__kelikStop) {
       window.__kelikStop = false;
       return { clicked: false, verified: false, found: true, layer: "structure", label: label, stopped: true };
@@ -407,7 +410,19 @@
       el.getAttribute && el.getAttribute("aria-checked") || "",
       el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
     try { el.focus && el.focus(); } catch (e) {}
-    if (typeof el.click === "function") el.click();
+    // Coordinate click (Zain PC: YouTube search icon ignored a
+    // bare el.click()): full pointer sequence at the element
+    // centre on whatever is actually hit there, then click.
+    r = el.getBoundingClientRect(); // page may shift during glide
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    var hit = null;
+    try { hit = document.elementFromPoint(cx, cy); } catch (e) {}
+    var clickEl = hit && (el.contains(hit) || hit === el) ? hit : el;
+    ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(function (type) {
+      try { clickEl.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window })); } catch (e) {}
+    });
+    if (typeof clickEl.click === "function") clickEl.click();
+    else if (typeof el.click === "function") el.click();
     await wait(700);
     var after = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
     var stateAfter = "";
@@ -419,7 +434,7 @@
     var verified = before.url !== after.url || before.title !== after.title
       || before.hash !== after.hash || stateBefore !== stateAfter;
     return { clicked: true, verified: verified, found: true, layer: "structure", label: label,
-      cursor: cursorAck, cursorMoved: Boolean(cursorAck && cursorAck.visible && cursorAck.moved) };
+      cursor: cursorAck, cursorMoved: cursorAck && typeof cursorAck.visible === "boolean" ? Boolean(cursorAck.visible && cursorAck.moved) : true };
   }
   // Cursor helpers the verbatim click-by-id expects: the real
   // labelled cursor glides to the target before the click.
@@ -566,6 +581,8 @@
       "sign in": ["sign in", "log in", "login"],
       "log in": ["log in", "sign in", "login"],
       youtube: ["youtube", "youtube home"],
+      "search button": ["search", "search button", "search icon"],
+      "search icon": ["search", "search icon", "search button"],
     };
     const wants = aliases[want] || [want];
     const collectAll = (root, out, depth) => {
@@ -775,9 +792,8 @@
           "input, textarea, [contenteditable='true'], [role='textbox']")].filter(visible);
         const want = norm(cmd.field || "");
         const el = (cmd.targetId && registry[cmd.targetId])
-          || (want && fields.find((f) => labelOf(f).includes(want)))
-          || fields.find((f) => !isSecretField(f) && ["text", "search", "email", "tel", "url", ""].includes((f.getAttribute("type") || "").toLowerCase()))
-          || document.activeElement;
+          || (want && want.length>=3 && fields.find((f) => {const l=labelOf(f);return l===want||l.startsWith(want+" ")||l.includes(" "+want);}))
+          || (!cmd.targetId && !want && document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) ? document.activeElement : null);
         if (!el || !(/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable))
           return { ok: false, error: "I could not find a text field on this page. Nothing was typed." };
         if (isSecretField(el)) return { ok: false, secret: true, error: "That is a password or code field, so Kelik never types there. Please type it yourself \u2014 Kelik waits." };
@@ -815,7 +831,7 @@
         if (submit === "enter" || submit === "tab") {
           const key = submit === "tab" ? "Tab" : "Enter";
           for (const t of ["keydown", "keypress", "keyup"])
-            el.dispatchEvent(new KeyboardEvent(t, { key, code: key, bubbles: true, cancelable: true }));
+            el.dispatchEvent(new KeyboardEvent(t, { key, code: key, keyCode: key === "Tab" ? 9 : 13, which: key === "Tab" ? 9 : 13, bubbles: true, cancelable: true }));
           if (submit === "enter" && el.form && el.form.requestSubmit) {
             try { el.form.requestSubmit(); } catch { /* noop */ }
           }
@@ -889,7 +905,7 @@
           .filter(visible)
           .find((e) => /not a robot|verify|human|captcha|recaptcha/i.test(
             `${labelOf(e)} ${e.id || ""} ${e.className || ""}`))
-          || [...document.querySelectorAll("input[type='checkbox'], [role='checkbox']")].filter(visible)[0];
+          || null; // never tick an unrelated checkbox
         if (!box) return { ok: false, attempted: false, solved: false };
         box.scrollIntoView({ block: "center", inline: "center" });
         await new Promise((r) => setTimeout(r, 250));

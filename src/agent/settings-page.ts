@@ -368,7 +368,7 @@ el("screenLearningEnabled").addEventListener("change",function(){save(el("screen
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;if(backup.learning)backup.learning.shareChats=false;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;if(backup.voice)delete backup.voice.azureKey;if(backup.learning)backup.learning.shareChats=false;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
@@ -435,14 +435,15 @@ function loadConnectors(){
   }).catch(function(){el("connectorList").innerHTML='<p class="hint">Could not load connectors. Is Kelik running on this computer?</p>'});
 }
 loadConnectors();
+function escHtml(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function loadMcp(){
   fetch("/api/mcp/servers").then(function(r){return r.json()}).then(function(d){
     var box=el("mcpList");
     if(!d||d.available===false){box.innerHTML='<p class="hint">MCP client is not available in this build.</p>';return;}
     if(!d.servers.length){box.innerHTML='<p class="hint">No MCP servers yet. Add one below.</p>';return;}
     box.innerHTML=d.servers.map(function(s){
-      return '<div class="row"><strong>'+s.name+'</strong><span class="hint">'+(s.url||s.command||"")+'</span>'
-      +'<span class="hint">Approved: '+((s.approvedTools||[]).join(", ")||"none")+'</span>'
+      return '<div class="row"><strong>'+escHtml(s.name)+'</strong><span class="hint">'+escHtml(s.url||s.command||"")+'</span>'
+      +'<span class="hint">Approved: '+escHtml((s.approvedTools||[]).join(", ")||"none")+'</span>'
       +'<button type="button" data-mcp-discover="'+s.id+'">Discover tools</button>'
       +'<button type="button" data-mcp-remove="'+s.id+'">Remove</button></div>'
       +'<div id="mcpTools-'+s.id+'"></div>';}).join("");
@@ -451,9 +452,9 @@ function loadMcp(){
       fetch("/api/mcp/discover",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:id})})
       .then(function(r){return r.json()}).then(function(d){
         el("mcpTools-"+id).innerHTML=d.ok?d.tools.map(function(t){
-          return '<div class="row"><span>'+t.name+'</span><span class="hint">'+(t.description||"")+'</span>'
+          return '<div class="row"><span>'+escHtml(t.name)+'</span><span class="hint">'+escHtml(t.description||"")+'</span>'
           +'<button type="button" data-mcp-approve="'+id+"|"+t.name+'">Approve tool</button></div>';}).join("")
-          :'<p class="hint">'+(d.error||"Discover failed.")+'</p>';
+          :'<p class="hint">'+escHtml(d.error||"Discover failed.")+'</p>';
         el("mcpTools-"+id).querySelectorAll("[data-mcp-approve]").forEach(function(ab){
           ab.addEventListener("click",function(){var parts=ab.getAttribute("data-mcp-approve").split("|");
             fetch("/api/mcp/approve",{method:"POST",headers:{"content-type":"application/json"},

@@ -427,6 +427,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (!options.engine) { json(res, 501, { ok: false, unavailable: true, error: "Hearing engine is not available here." }); return; }
       // One spoken sentence as base64 WAV: allow up to ~3 MB.
       readBody(req, async (body) => {
+        let task = null;
         try {
           const data = JSON.parse(body || "{}");
           const wav = Buffer.from(String(data.wavBase64 || ""), "base64");
@@ -489,6 +490,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       // Windows SAPI reply voice: Electron speechSynthesis often
       // has no voices, so Kelik must still answer out loud.
       readBody(req, async (body) => {
+        let task = null;
         try {
           const data = JSON.parse(body || "{}");
           if (typeof options.speak !== "function") { json(res, 501, { ok: false, unavailable: true }); return; }
@@ -570,6 +572,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         return;
       }
       readBody(req, async (body) => {
+        let task = null;
         try {
           const data = JSON.parse(body || "{}");
           const question = String(data.text || "").slice(0, 500);
@@ -610,6 +613,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         return;
       }
       readBody(req, async (body) => {
+        let task = null;
         try {
           const data = JSON.parse(body || "{}");
           const prompt = String(data.prompt || "").trim().slice(0, 300);
@@ -658,13 +662,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     }
     if (req.method === "POST" && req.url === "/api/voice") {
       readBody(req, async (body) => {
+        let task = null;
         try {
           const data = JSON.parse(body || "{}");
           // New command = NEW parallel task, fresh tab/context.
           // Previous tasks keep running in their own tabs.
           // Permission answers continue the most recent task.
           const isAnswer = typeof data.answer === "string" && data.answer;
-          const task = isAnswer ? (tasks.current() || tasks.begin("permission-answer"))
+          task = isAnswer ? (tasks.current() || tasks.begin("permission-answer"))
             : tasks.begin(typeof data.text === "string" ? data.text : "command");
           data.__task = task;
           // Conversation context: continue this chat, never reset.
@@ -720,7 +725,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               ? "Learning ki details Settings mein hain — wahan Learning section kholo."
               : "Learning details live in Settings — open the Learning section there.";
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
-            return;
+            if (task) tasks.finish(task); return;
           }
           // Leads research (options.leads): search + live-check
           // each business, WhatsApp-evidence / major-flaw gates,
@@ -736,13 +741,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const reply = await withTimeout(options.leads(data.text.trim()), 150000, "Leads research");
               if (reply) {
                 json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: reply }, card: null });
-                return;
+                if (task) tasks.finish(task); return;
               }
             } catch (e) {
               logError("leads_research_failed", e, "/api/voice");
               const reply = "Leads research could not finish just now — nothing was sent and no lead was marked. Check your internet connection and ask again.";
               json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: reply }, card: null });
-              return;
+              if (task) tasks.finish(task); return;
             }
           }
           // Kaam yaad rakhna: reminders + project resume, run
@@ -756,7 +761,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               && /\b(summary|summarise|summarize|read|parho|parh kar|batao|what does|kya likha)\b/i.test(attached[1] + " read")) {
               const reply = voice.summarizeFileText(attached[2].trim(), attached[3]);
               json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "file-summary", request: attached[2].trim(), summary: reply }, card: null });
-              return;
+              if (task) tasks.finish(task); return;
             }
             if (options.work && typeof voice.parseWorkCommand === "function"
               && typeof voice.runWorkCommand === "function") {
@@ -764,7 +769,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               if (cmd) {
                 const reply = voice.runWorkCommand(options.work, cmd);
                 json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "work-memory", request: data.text.trim(), summary: reply }, card: null });
-                return;
+                if (task) tasks.finish(task); return;
               }
             }
           }
@@ -802,7 +807,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
             } catch { /* reply stays the honest not-saved line */ }
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
-            return;
+            if (task) tasks.finish(task); return;
           }
           // Image generation: "tasveer banao ..." -> user's own
           // API key or Cloudflare Workers AI (options.generateImage
@@ -832,7 +837,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   plan: { kind: "image-generate", request: data.text.trim(), summary: made.reply },
                   card: null,
                 });
-                return;
+                if (task) tasks.finish(task); return;
               }
             } catch { /* fall through to normal chat */ }
           }
@@ -849,7 +854,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           if (typeof data.text === "string" && typeof options.replay === "function") {
             const replayed = await options.replay(data.text).catch(() => null);
-            if (replayed) { json(res, 200, { ...replayed, chatId: recordChat(replayed.reply) }); return; }
+            if (replayed) { json(res, 200, { ...replayed, chatId: recordChat(replayed.reply) }); if (task) tasks.finish(task); return; }
           }
           if (typeof data.text === "string" && typeof options.applyLearned === "function") {
             try { data.text = options.applyLearned(data.text); } catch {}
@@ -867,7 +872,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   plan: { kind: "agent", request: data.text.trim(), summary: cleanUserMessage(agent.message) },
                   steps: agent.steps || [], card: null, chatId: recordChat(cleanUserMessage(agent.message), "agent", agent.ok ? "done" : "failed"),
                 });
-                return;
+                if (task) tasks.finish(task); return;
               }
               if (agent && agent.reason === "no-model" && agent.message) {
                 // Still try shortcuts for simple things; the
@@ -1011,7 +1016,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             tasks: tasks.status(),
             card: voice.pendingPermissionCard(session),
           });
+          if (task) tasks.finish(task);
         } catch (e) {
+          if (task) tasks.finish(task);
           logError("voice_turn_failed", e, "/api/voice");
           json(res, 400, { reply: "Sorry, I could not understand that. Please try again." });
         }

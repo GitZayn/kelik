@@ -134,7 +134,7 @@ function combinedActionPlan(plan) {
     || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
   if (typeSearch) return { ...plan, kind: "search-web",
     target: cleanCombinedQuery(typeSearch[1]) || typeSearch[1].trim() };
-  if (/\bsubscribe\b/i.test(req))
+  if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   if (/\bclick\b/i.test(req) || /\bscroll\b/i.test(req))
     return { ...plan, kind: "mouse", target: req };
@@ -254,7 +254,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.0");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.1");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -386,6 +386,7 @@ function createExtensionBridge(options = {}) {
       __signal: cmd ? cmd.__signal : undefined }, 10000);
     return r && r.ok ? r.page : null;
   };
+  const hostMatches=(u,w)=>{try{const h=new URL(u).hostname.replace(/^www\./,"");return h===w||h.endsWith("."+w);}catch{return false;}};
   const changed = (a, b) => Boolean(a && b) && (a.url !== b.url || a.title !== b.title || a.fingerprint !== b.fingerprint);
 
   /**
@@ -423,14 +424,14 @@ function createExtensionBridge(options = {}) {
       // never refresh/navigate away (state preserved).
       const cur = cmd.freshTab ? null : await snapshot(cmd).catch(() => null);
       const wantHost = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-      if (!cmd.freshTab && cur && wantHost && String(cur.url || "").includes(wantHost))
+      if (!cmd.freshTab && cur && wantHost && hostMatches(cur.url,wantHost))
         return { ok: true, verified: true, layer: "structure", reused: true, page: cur,
           message: `Already on ${cur.title || cmd.url} in your Chrome — working on this tab, no reload.` };
       const r = await command(cmd);
       if (!r.ok) return r;
       const page = await snapshot(cmd);
       const host = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-      const verified = Boolean(page && host && page.url.includes(host));
+      const verified = Boolean(page && host && hostMatches(page.url,host));
       const out = verified
         ? { ok: true, verified: true, layer: "structure", cursorVisible: Boolean(r.cursorShown),
             message: `Opened ${cmd.url} in your Chrome (title: ${(page && page.title) || "?"}).`
@@ -443,7 +444,7 @@ function createExtensionBridge(options = {}) {
       try { return await run; } finally { if (lastOpen.inFlight === run) lastOpen.inFlight = null; }
     }
     if (cmd.type === "click") {
-      const before = await snapshot(cmd);
+      const before = cmd.targetId ? null : await snapshot(cmd); // targetId: before-snapshot would reassign eIDs
       const r = await command(cmd);
       if (!r.ok) return { ...r, message: r.error || `I could not find "${cmd.label}" in your Chrome tab. Nothing was clicked.` };
       await new Promise((res) => setTimeout(res, 700));
@@ -573,16 +574,16 @@ function createExtensionBridge(options = {}) {
         const r = await command({ useCurrentTab: explicitCurrentTab, type: "read-page", taskId: task ? task.id : undefined, __signal: signal, snapshotOpts: { taskHint: hint || "" } }, 15000);
         return r && r.ok ? r.page : null;
       },
-      clickElement: async (id, label) => {
-        const r = await actOwn({ type: "click", targetId: id, label });
+      clickElement: async (id, label, el) => {
+        const r = await actOwn({ type: "click", targetId: el&&el.frameId?el.frameElementId:id, label, frameId: el?el.frameId:undefined, expectedName: el?(el.name||el.text||""):"", expectedHref: el?(el.href||""):"" });
         return { ...r, clicked: Boolean(r.clicked || r.ok) };
       },
       clickLabel: async (label) => {
         const r = await actOwn({ type: "click", label });
         return { ...r, clicked: Boolean(r.clicked || r.ok) };
       },
-      typeElement: async (id, text, opts = {}) => {
-        const r = await actOwn({ type: "type", targetId: id, text, submit: opts.submit, keepValue: opts.keepValue });
+      typeElement: async (id, text, opts = {}, el) => {
+        const r = await actOwn({ type: "type", targetId: el&&el.frameId?el.frameElementId:id, text, submit: opts.submit, keepValue: opts.keepValue, frameId: el?el.frameId:undefined, expectedName: el?(el.name||el.text||""):"" });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
       typeLabel: async (label, text, opts = {}) => {
@@ -687,7 +688,7 @@ function createExtensionBridge(options = {}) {
       if (siteUrl) await actOwn({ type: "open-url", url: siteUrl });
       if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
         return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
-      if (/\bsubscribe\b/i.test(request) || /\bsubscribe\b/i.test(target))
+      if ((/\bsubscribe\b/i.test(request)||/\bsubscribe\b/i.test(target)) && !/\bunsubscribe\b/i.test(request+" "+target))
         return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);
       if (scroll) { const r = await act({ type: "scroll", direction: scroll[1].toLowerCase() }); return { ok: r.ok, message: r.message }; }

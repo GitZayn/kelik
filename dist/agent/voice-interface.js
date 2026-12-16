@@ -34,7 +34,7 @@ export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, sum
 export { parseLeadsCommand, leadsPlan, runLeadsResearch, formatLeadsReport, loadLeadsMemory, saveLeadsMemory, setLeadStatus, canSend } from "./leads-research.js";
 export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
-import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
+import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
 /** Chrome named as a place ("in my chrome", "mere chrome pe",
  * "chrome mein …"), or named at all alongside another action. */
@@ -1191,10 +1191,10 @@ export function parsePermissionAnswer(raw) {
     if (/\b(always|every time|from now on|session|this time only)\b/.test(text) && /\b(yes|allow|approve|okay|ok|sure)\b/.test(text)) {
         return { answer: "allow", duration: "once" };
     }
-    if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it)\b/.test(text)) {
+    if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it|haan|han|ji|theek hai|kar do|karo|allow karo)\b/.test(text)) {
         return { answer: "allow", duration: "once" };
     }
-    if (/^(no|nope|deny|don'?t|do not|not now|never|stop|cancel)\b/.test(text)) {
+    if (/^(no|nope|deny|don'?t|do not|not now|never|stop|cancel|nahi|nahin|na|mat karo|rehne do|band karo)\b/.test(text)) {
         return { answer: "deny", duration: "once" };
     }
     return null;
@@ -1270,11 +1270,20 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         const answer = parsePermissionAnswer(heard);
         if (answer)
             return answerVoicePermission(session, answer.answer, answer.duration, now, heard);
+        if (/^(open|kholo|continue|yes|ok|okay)$/i.test(heard.trim())) {
+            // "open/continue" never approves a risky pending action.
+            const plan = session.pending;
+            return finish(session, heard, `${plan.summary} Permission chahiye — allow karne ke liye "haan" ya Allow once dabao, warna "nahi".`, plan, { needsPermission: true });
+        }
+        session.pending = undefined; // new command supersedes stale permission
     }
     // Conversation state machine: short follow-ups continue the
     // remembered task — never reset, never scope-refuse.
     const followUp = /^(open|kholo|khol do|yes|yeah|allow|allow once|ok|okay|continue|kar do|karo|go ahead|do it|give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim());
-    if (followUp && session.taskContext?.lastPlan) {
+    const awaitingKinds = ["fill-form", "gmail-compose", "register-account", "create-website"];
+    if (followUp && session.taskContext?.lastPlan
+        && (/secure card|card do/i.test(heard) || awaitingKinds.includes(session.taskContext.lastPlan.kind)
+            || /^awaiting/.test(session.taskContext.step || ""))) {
         const plan = session.taskContext.lastPlan;
         if (/secure card|card do/i.test(heard)) {
             const site = session.taskContext.site || "the site";
@@ -1284,7 +1293,7 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
             return finish(session, heard, reply, { ...plan, summary: reply });
         }
         session.approved.push(plan);
-        session.taskContext = { ...session.taskContext, step: "continuing" };
+        session.taskContext = { ...session.taskContext, step: "continuing", lastPlan: undefined };
         return finish(session, heard, isRomanUrdu(heard) ? `Theek hai, wahi kaam aage kar raha hun — ${plan.summary}` : `Okay, continuing the same task — ${plan.summary}`, plan, { readyToRun: Boolean(plan.scope) });
     }
     if (/^(give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim())) {
@@ -1293,7 +1302,10 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         return finish(session, heard, reply, plan);
     }
     if (session.taskContext?.step === "awaiting-website-brief"
-        && !/^(stop|cancel|band karo|rehne do)$/i.test(heard.trim())) {
+        && /^(stop|cancel|band karo|rehne do|open|kholo|play|chalao|search|google|close|band)\b/i.test(heard.trim())) {
+        session.taskContext = undefined; // new command escapes brief state
+    }
+    if (session.taskContext?.step === "awaiting-website-brief") {
         const briefPlan = { kind: "create-website",
             request: `Create a website. Brief from user: ${heard}`,
             target: heard, scope: "files.write",
@@ -1352,8 +1364,10 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         session.pending = undefined;
         return finish(session, heard, plan.summary, plan);
     }
-    if (plan.kind === "stop")
+    if (plan.kind === "stop") {
         session.pending = undefined;
+        session.taskContext = undefined;
+    }
     // Scope lock: PC-app/file/shell commands get the honest
     // next-update reply immediately — no permission card for
     // something this version will not run, nothing executed.
@@ -1391,7 +1405,9 @@ export function answerVoicePermission(sessionIn, answer, duration = "once", now 
     }
     session.pending = undefined;
     if (answer === "deny") {
-        session.policy = denyPermission(session.policy, plan.scope, now);
+        // Deny is this once only — never a standing block.
+        if (session.taskContext?.lastPlan === plan)
+            session.taskContext = undefined;
         return finish(session, heard, `Okay, I will not do that. I have not touched your PC.`, plan);
     }
     // Once only, whatever duration was asked for.
@@ -1514,6 +1530,14 @@ export function voiceInterfaceHtml(version = "") {
   @keyframes kPulse{0%,100%{opacity:1}50%{opacity:.35}}
   @keyframes kThink{0%,100%{transform:translateY(0);opacity:.45}50%{transform:translateY(-5px);opacity:1}}
   @keyframes kSpeak{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1.15)}}
+  /* Emotions (Zain): mascot face follows the user's mood */
+  #mascot[data-mood="happy"] .bob,#mascot[data-mood="excited"] .bob{animation:kNod .7s ease-in-out infinite}
+  #mascot[data-mood="excited"] .ant-ball{fill:#ffb020}
+  #mascot[data-mood="sad"] .bob{animation:kBob 5s ease-in-out infinite}
+  #mascot[data-mood="sad"] .eyes{transform:translateY(3px)}
+  #mascot[data-mood="sad"] .smile{transform:translateY(3px) scaleY(-.55);transform-origin:100px 136px}
+  #mascot[data-mood="tired"] .eye{animation-duration:2.2s}
+  #mascot[data-mood="stressed"] .ant-ball{fill:#ffb020}
   @media (prefers-reduced-motion:reduce){#mascot *{animation:none!important}}
 
   /* Chat history sidebar — hamburger opens it (Zain 2026-12-15) */
@@ -1658,6 +1682,20 @@ function stripOwnEcho(text){
   if(hit/aw.length>=0.4&&rest.length>=2)return rest.join(" ");
   return text;
 }
+
+var kelikMood="neutral";
+function readMoodClient(t){t=String(t||"").toLowerCase();
+ if(/gussa|naraz|bakwas|bekar|useless|angry|frustrat/.test(t))return"sad";
+ if(/udaas|udas|dukh|rona|lonely|sad|cry|akela|akeli/.test(t))return"sad";
+ if(/thak|neend|tired|exhaust|sleepy/.test(t))return"tired";
+ if(/pareshan|tension|stress|worried|anxious|ghabra/.test(t))return"stressed";
+ if(/zabardast|kamal|amazing|awesome|excited|maza aa/.test(t))return"excited";
+ if(/khush|happy|great|jeet|won|shukriya|thanks|mubarak/.test(t))return"happy";
+ if(/bore|boring|bored/.test(t))return"excited";
+ return kelikMood;}
+function applyMood(t){kelikMood=readMoodClient(t);var m=document.getElementById("mascot");if(m)m.setAttribute("data-mood",kelikMood);
+ var pr={happy:[1.02,1.08],excited:[1.06,1.12],sad:[0.92,0.96],tired:[0.9,0.97],stressed:[0.94,0.98],neutral:[1,1]}[kelikMood]||[1,1];
+ voicePrefs.rate=pr[0];voicePrefs.pitch=pr[1];}
 function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x;var m=document.getElementById("mascot");if(m){var k=String(x).toLowerCase();m.setAttribute("data-state",k.indexOf("listen")>=0?"listening":k.indexOf("think")>=0||k.indexOf("work")>=0?"thinking":k.indexOf("speak")>=0?"speaking":"idle")}}
 function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
 function speakNative(text){
@@ -1732,7 +1770,7 @@ function bubble(role,text,imageDataUrl,force,msgId,imageName){
   if(msgId)renderedMsgIds[msgId]=1;
   lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}}if(text){var b=document.createElement("span");b.textContent=text;d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
 function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
-function send(payload,heard,typed){
+function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
   if(busy&&skey&&skey===inFlightKey)return Promise.resolve();
   inFlightKey=skey;var turnId="t"+Date.now()+"-"+(++msgSeq);

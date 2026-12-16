@@ -229,7 +229,7 @@ function combinedActionPlan(plan) {
     || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
   if (typeSearch) return { ...plan, kind: "search-web",
     target: cleanQuery(typeSearch[1]) || typeSearch[1].trim() };
-  if (/\bsubscribe\b/i.test(req))
+  if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   if (/\bclick\b/i.test(req))
     return { ...plan, kind: "mouse", target: req };
@@ -1211,7 +1211,7 @@ async function executePlanInner(plan, deps = {}) {
       }
       // Subscribe step-by-step on the current page: snapshot,
       // cursor glide to Subscribe, click, verify subscribed.
-      if (/\bsubscribe\b/.test(want) && deps.browserPage
+      if (/\bsubscribe\b/.test(want) && !/\bunsubscribe\b/.test(want) && deps.browserPage
         && typeof deps.browserPage.snapshot === "function") {
         await openSiteFirst(plan, openExternal);
         if (typeof deps.browserPage.ensureOpen === "function") {

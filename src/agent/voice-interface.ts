@@ -1259,10 +1259,10 @@ export function parsePermissionAnswer(raw: string): { answer: "allow" | "deny"; 
   if (/\b(always|every time|from now on|session|this time only)\b/.test(text) && /\b(yes|allow|approve|okay|ok|sure)\b/.test(text)) {
     return { answer: "allow", duration: "once" };
   }
-  if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it)\b/.test(text)) {
+  if (/^(yes|yeah|yep|allow|approve|okay|ok|sure|go ahead|do it|haan|han|ji|theek hai|kar do|karo|allow karo)\b/.test(text)) {
     return { answer: "allow", duration: "once" };
   }
-  if (/^(no|nope|deny|don'?t|do not|not now|never|stop|cancel)\b/.test(text)) {
+  if (/^(no|nope|deny|don'?t|do not|not now|never|stop|cancel|nahi|nahin|na|mat karo|rehne do|band karo)\b/.test(text)) {
     return { answer: "deny", duration: "once" };
   }
   return null;
@@ -1342,12 +1342,21 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
   if (session.pending) {
     const answer = parsePermissionAnswer(heard);
     if (answer) return answerVoicePermission(session, answer.answer, answer.duration, now, heard);
+    if (/^(open|kholo|continue|yes|ok|okay)$/i.test(heard.trim())) {
+      // "open/continue" never approves a risky pending action.
+      const plan = session.pending;
+      return finish(session, heard, `${plan.summary} Permission chahiye — allow karne ke liye "haan" ya Allow once dabao, warna "nahi".`, plan, { needsPermission: true });
+    }
+    session.pending = undefined; // new command supersedes stale permission
   }
 
   // Conversation state machine: short follow-ups continue the
   // remembered task — never reset, never scope-refuse.
   const followUp = /^(open|kholo|khol do|yes|yeah|allow|allow once|ok|okay|continue|kar do|karo|go ahead|do it|give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim());
-  if (followUp && session.taskContext?.lastPlan) {
+  const awaitingKinds = ["fill-form", "gmail-compose", "register-account", "create-website"];
+  if (followUp && session.taskContext?.lastPlan
+      && (/secure card|card do/i.test(heard) || awaitingKinds.includes(session.taskContext.lastPlan.kind)
+        || /^awaiting/.test(session.taskContext.step || ""))) {
     const plan = session.taskContext.lastPlan;
     if (/secure card|card do/i.test(heard)) {
       const site = session.taskContext.site || "the site";
@@ -1357,7 +1366,7 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
       return finish(session, heard, reply, { ...plan, summary: reply });
     }
     session.approved.push(plan);
-    session.taskContext = { ...session.taskContext, step: "continuing" };
+    session.taskContext = { ...session.taskContext, step: "continuing", lastPlan: undefined };
     return finish(session, heard, isRomanUrdu(heard) ? `Theek hai, wahi kaam aage kar raha hun — ${plan.summary}` : `Okay, continuing the same task — ${plan.summary}`, plan, { readyToRun: Boolean(plan.scope) });
   }
   if (/^(give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim())) {
@@ -1367,7 +1376,10 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
   }
 
   if (session.taskContext?.step === "awaiting-website-brief"
-      && !/^(stop|cancel|band karo|rehne do)$/i.test(heard.trim())) {
+      && /^(stop|cancel|band karo|rehne do|open|kholo|play|chalao|search|google|close|band)\b/i.test(heard.trim())) {
+    session.taskContext = undefined; // new command escapes brief state
+  }
+  if (session.taskContext?.step === "awaiting-website-brief") {
     const briefPlan: VoiceActionPlan = { kind: "create-website",
       request: `Create a website. Brief from user: ${heard}`,
       target: heard, scope: "files.write",
@@ -1424,7 +1436,7 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
     session.pending = undefined;
     return finish(session, heard, plan.summary, plan);
   }
-  if (plan.kind === "stop") session.pending = undefined;
+  if (plan.kind === "stop") { session.pending = undefined; session.taskContext = undefined; }
   // Scope lock: PC-app/file/shell commands get the honest
   // next-update reply immediately — no permission card for
   // something this version will not run, nothing executed.
@@ -1471,7 +1483,8 @@ export function answerVoicePermission(
   }
   session.pending = undefined;
   if (answer === "deny") {
-    session.policy = denyPermission(session.policy, plan.scope, now);
+    // Deny is this once only — never a standing block.
+    if (session.taskContext?.lastPlan === plan) session.taskContext = undefined;
     return finish(session, heard, `Okay, I will not do that. I have not touched your PC.`, plan);
   }
   // Once only, whatever duration was asked for.

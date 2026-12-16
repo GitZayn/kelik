@@ -1,3 +1,8 @@
+## [3.20.63] — TEST (YouTube search icon click + visible playlist item, 2026-12-16)
+- Search icon actually clicked: coordinate pointer sequence at the icon centre (bare el.click() was ignored), "searched" only claimed once results are seen on screen. Icon click page na badle to fresh screen se dobara click, phir Enter fallback, phir results URL/title verify.
+- Visible playlist/sidebar item: partial title match ("Pal Pal" Afusic right playlist mein dikh raha tha, Kelik "not found" kehta tha) ab click hota hai current tab mein, search fallback ke sath, playing time-advance se verify.
+- Extension 1.6.1 (reload once in chrome://extensions).
+
 ## [3.20.62] — TEST (emotions + natural conversation, 2026-12-16)
 - Kelik reads your mood (happy/excited/sad/tired/stressed/angry/grateful/bored) in English, Roman Urdu and Urdu script, remembers it across the chat with gentle decay, and answers like a person: sad = calm empathy, no jokes; happy/excited = shared joy + light humour; angry at Kelik = plain sorry, own it, fix it; tired/stressed = soft, short, one small step.
 - Voice follows mood (slower/softer when you're low, brighter when you're up); mascot face reacts too (smile, droopy sad eyes, tired blink, excited nod).

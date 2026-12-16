@@ -43,7 +43,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.62",
+  "version": "3.20.63",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -69,7 +69,8 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
-    "desktop/main.cjs",
+    "desktop/*.cjs",
+    "extension/**",
     "desktop/preload.cjs",
     "desktop/server.cjs",
     "desktop/execute.cjs",

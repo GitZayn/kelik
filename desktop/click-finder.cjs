@@ -125,6 +125,8 @@ async function kelikClickByLabel(want) {
     "sign up": ["sign up", "register", "create account", "join"],
     register: ["register", "sign up", "create account"],
     video: ["video"],
+    "search button": ["search", "search button", "search icon"],
+    "search icon": ["search", "search icon", "search button"],
   };
   var wants = aliases[W] || [W];
 
@@ -282,6 +284,7 @@ async function kelikClickByLabel(want) {
   await wait(320);
   var r = rectOf(target) || rectOf(el);
   if (!r) return false;
+  r = el.getBoundingClientRect(); // page may shift during glide
   var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
 
   // Visible cursor glide, then click on arrival.
@@ -815,6 +818,8 @@ async function kelikUnifiedSnapshot(opts) {
       text: item.name,
       state: stateOf(el),
       inViewport: item.inViewport,
+      x: Math.round(item.rect.left + item.rect.width / 2),
+      y: Math.round(item.rect.top + item.rect.height / 2),
       frame: item.frame,
     };
     if (out.tag === "input") out.type = type || "text";
@@ -920,7 +925,8 @@ async function kelikClickById(id) {
   var r = el.getBoundingClientRect();
   var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
   var ensure = window.__kelikEnsureCursor;
-  try { if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
+  var cursorAck = null;
+  try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
   await wait(1400); // cursor glide (1.1s) arrives before the click
   if (window.__kelikUserControl || window.__kelikStop) {
     window.__kelikStop = false;
@@ -932,7 +938,18 @@ async function kelikClickById(id) {
     el.getAttribute && el.getAttribute("aria-checked") || "",
     el.getAttribute && el.getAttribute("aria-expanded") || ""].join("|");
   try { el.focus && el.focus(); } catch (e) {}
-  if (typeof el.click === "function") el.click();
+  // Coordinate click (Zain PC: YouTube search icon ignored a
+  // bare el.click()): full pointer sequence at the element
+  // centre on whatever is actually hit there, then click.
+  var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  var hit = null;
+  try { hit = document.elementFromPoint(cx, cy); } catch (e) {}
+  var clickEl = hit && (el.contains(hit) || hit === el) ? hit : el;
+  ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(function (type) {
+    try { clickEl.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window })); } catch (e) {}
+  });
+  if (typeof clickEl.click === "function") clickEl.click();
+  else if (typeof el.click === "function") el.click();
   await wait(700);
   var after = snapFn ? snapFn() : { url: location.href, title: document.title, hash: "" };
   var stateAfter = "";
@@ -943,7 +960,8 @@ async function kelikClickById(id) {
   } catch (e) { stateAfter = "gone"; }
   var verified = before.url !== after.url || before.title !== after.title
     || before.hash !== after.hash || stateBefore !== stateAfter;
-  return { clicked: true, verified: verified, found: true, layer: "structure", label: label };
+  return { clicked: true, verified: verified, found: true, layer: "structure", label: label,
+    cursor: cursorAck, cursorMoved: cursorAck && typeof cursorAck.visible === "boolean" ? Boolean(cursorAck.visible && cursorAck.moved) : true };
 }
 
 function buildClickByIdScript(id) {

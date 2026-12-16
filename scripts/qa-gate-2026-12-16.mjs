@@ -25,7 +25,7 @@ const site = createServer((req, res) => {
 });
 await new Promise((r) => site.listen(8899, "127.0.0.1", r));
 
-const bridge = createExtensionBridge({ bundledExtensionVersion: "1.6.0" });
+const bridge = createExtensionBridge({ bundledExtensionVersion: "1.6.1" });
 await bridge.listen(47653);
 const { code } = bridge.startPairing();
 
