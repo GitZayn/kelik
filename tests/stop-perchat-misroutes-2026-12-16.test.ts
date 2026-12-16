@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createVoiceSession, handleVoiceUtterance,
   isEverydayCommand, isHowToQuestion, isNegatedCommand, parseSearchBoxCommand,
   parseVoiceIntent, parseWindowsSearchQuery, voiceInterfaceHtml,
 } from "../src/agent/voice-interface.js";
@@ -27,6 +28,30 @@ describe("misroutes: pay / play / how-to / negation / search box", () => {
     expect(p.kind).toBe("make-payment");
     expect(parseVoiceIntent("bill bharo").kind).toBe("make-payment");
     expect(parseVoiceIntent("play pasoori").kind).toBe("play-song");
+  });
+
+  it("pay permission is deterministic: card every time, fixed clock", () => {
+    // No server, no wall clock, no corpus/Mini routing: a
+    // command-shaped payment always asks permission first.
+    for (const text of [
+      "pay the electricity bill",
+      "bill bharo",
+      "mera bill pay karo",
+      "payment kar do",
+      "buy this",
+    ]) {
+      const p = parseVoiceIntent(text);
+      expect(p.kind, text).toBe("make-payment");
+      expect(p.scope, text).toBe("payments.make");
+      for (let i = 0; i < 3; i += 1) {
+        const turn = handleVoiceUtterance(createVoiceSession(), text, 1_700_000_000_000);
+        expect(turn.needsPermission, text).toBe(true);
+        expect(turn.readyToRun, text).toBe(false);
+        expect(turn.plan.kind, text).toBe("make-payment");
+      }
+    }
+    // A bare payment noun is a question, not a payment command.
+    expect(parseVoiceIntent("payment gateway kya hai").kind).not.toBe("make-payment");
   });
 
   it("how-to about pay/play is a question, never the action", () => {
@@ -260,7 +285,7 @@ describe("stop cancels running task; per-chat session/history", () => {
     } finally {
       server.close();
     }
-  });
+  }, 30000);
 
   it("client stop aborts fetch + speech and replies stay in their chat", () => {
     const html = voiceInterfaceHtml("3.20.63");

@@ -954,6 +954,26 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
       summary: "Build your web app — dashboard, database, login and CRUD, then open the preview and check it. No real payment will be made; payment/invoice words in your spec are app features only.",
       reason: "App/website build prompt: generation route, not a payment/login action." };
   }
+  // Deterministic payment route (CI 2026-12-16: "pay the
+  // electricity bill" sometimes reached knowledge/conversation/
+  // Mini routes before PC_RULES, so no permission card was
+  // shown). A command-shaped pay/buy/checkout/bill-bharo is
+  // ALWAYS make-payment with the payments.make scope, decided
+  // here — before corpus, conversation and Mini routing, whose
+  // answers can shift as data/model change. Negation, how-to
+  // and build-spec prompts already returned above, and a bare
+  // "payment" noun (a question about payment gateways) does
+  // not match: a pay verb or bill/payment + karo/bharo is
+  // required.
+  if (/^(pay|buy|purchase|checkout|transfer)\b/i.test(text)
+    || /\bpay\b[^.]*\bbill\b/i.test(text)
+    || /\b(bill|payment)\b[^.]*\b(bharo|bhar do|pay karo|pay kar do|karo|kar do)\b/i.test(text)
+    || /\b(bharo|bhar do)\b[^.]*\bbill\b/i.test(text)) {
+    return { kind: "make-payment", request, target: targetOf("make-payment", request),
+      scope: "payments.make", risk: SCOPE_RISK["payments.make"],
+      summary: isRomanUrdu(request) ? "Theek hai, kar raha hun." : "Got it, doing that now.",
+      reason: `You asked by voice: "${request}". To do that I need to ${SCOPE_LABEL["payments.make"].toLowerCase()}.` };
+  }
   const paintCmd = parsePaintCommand(request);
   if (paintCmd) {
     return { kind: "paint", request, target: paintCmd.prompt,
@@ -1684,7 +1704,12 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
     now,
   );
   session.policy = policy;
-  if (decision.decision === "allowed") {
+  // Payments are critical: an earlier/standing grant never
+  // auto-allows them. Every payment command shows the
+  // permission card deterministically (a prior explicit deny
+  // still blocks, below). The executor also refuses to make
+  // payments itself, so allow-once never moves money silently.
+  if (decision.decision === "allowed" && plan.kind !== "make-payment") {
     if (decision.grantId) session.policy = consumeGrant(session.policy, decision.grantId, now);
     session.approved.push(plan);
     return finish(session, heard, `Okay. ${plan.summary} You already allowed this, so I will do it now.`, plan, { decision, readyToRun: true });
