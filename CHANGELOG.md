@@ -1,3 +1,8 @@
+## [3.20.62] — TEST (emotions + natural conversation, 2026-12-16)
+- Kelik reads your mood (happy/excited/sad/tired/stressed/angry/grateful/bored) in English, Roman Urdu and Urdu script, remembers it across the chat with gentle decay, and answers like a person: sad = calm empathy, no jokes; happy/excited = shared joy + light humour; angry at Kelik = plain sorry, own it, fix it; tired/stressed = soft, short, one small step.
+- Voice follows mood (slower/softer when you're low, brighter when you're up); mascot face reacts too (smile, droopy sad eyes, tired blink, excited nod).
+- Conversation continues naturally: context + follow-ups (usko/wo/it/phir) resolved from earlier messages, varied wording, one helpful follow-up question only when it truly helps — never robotic status lines, never a menu, never claims to be human.
+
 ## [3.20.61] — TEST (parallel tasks separate tabs + Chrome connection stability + cursor, 2026-12-16)
 - Task loop fixed: every command is its own task in its own fresh Kelik tab (orange Kelik group, old tab untouched/not closed, switch to new). Two tasks run parallel with independent cancel/status; mirror tab strip switches the streamed tab without disturbing either task. Persistent retry stays inside its own task; Stop button stops the most recent task only; a timed-out task is cancelled instead of retrying in the background.
 - Chrome connection drop/connect loop fixed: single poll loop (keepalive alarm no longer spawns competing pollers), 10s heartbeat so long tasks never look disconnected, exponential backoff with jitter when the app is down, single mirror WebSocket with backoff reconnect, stable 90s connected window.

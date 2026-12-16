@@ -6,6 +6,7 @@
  * chat history on the user's own PC only.
  */
 import type { ChatTurn } from "./chat-history.js";
+import { emotionGuidance } from "./emotion.js";
 
 export const MAX_CONTEXT_TURNS = 12;
 
@@ -30,8 +31,9 @@ export function conversationContext(turns: ChatTurn[] | undefined, max = MAX_CON
 /** Goal for the brain: current message + earlier conversation. */
 export function goalWithContext(text: string, turns: ChatTurn[] | undefined): string {
   const ctx = conversationContext(turns);
-  if (!ctx) return text;
-  return `${text}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
+  const mood = emotionGuidance(turns, text);
+  if (!ctx) return `${text}\n\n${mood}`;
+  return `${text}\n\n${mood}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
 }
 
 /** Search query for a follow-up question: last topic + current ask. */
@@ -53,7 +55,7 @@ export function isUrduScript(text: string): boolean {
   return /[\u0600-\u06FF]/.test(String(text ?? ""));
 }
 export function isRomanUrduText(text: string): boolean {
-  return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam)\b/i.test(String(text ?? ""));
+  return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam|zabardast|kamal|gussa|bakwas|udaas|pareshan|bore)\b/i.test(String(text ?? ""));
 }
 
 const JOKES_UR = [
@@ -85,6 +87,8 @@ export function conversationReply(text: string): string {
     if (/لطیفہ|مذاق/.test(t)) return pick(JOKES_UR);
     return "جی، میں سن رہا ہوں۔ اور بتائیں، کیا چل رہا ہے؟";
   }
+  if (/\b(gussa|naraz|bakwas|bekar|useless|angry|frustrat)/i.test(low)) return ur ? "Sorry yar, meri galti hai. Batao kahan ghalat hua, abhi theek karke dikhata hun." : "You're right, sorry — my mistake. Tell me where it went wrong and I'll put it right now.";
+  if (/\b(zabardast|kamal|amazing|awesome|excited|jeet gaya|jeet gayi)/i.test(low)) return ur ? "Zabardast! Kamal kar diya yar. Batao, ab agla step kya hai?" : "Yes! Brilliant. What's our next move?";
   if (/\b(joke|funny|hasao|mazay ki baat|mazaq|latifa)\b/i.test(low)) return ur ? pick(JOKES_UR) : pick(JOKES_EN);
   if (/\b(shukriya|thanks|thank you|meherbani|jazakallah)\b/i.test(low)) return ur ? "Koi baat nahi yar, khushi hui madad karke. Aur kuch karun?" : "Anytime! Glad that helped. Anything else?";
   if (/\b(bye|chalta hun|chalti hun|allah hafiz|khuda hafiz|see you|good night|shab bakhair)\b/i.test(low)) return ur ? "Allah Hafiz yar, apna khayal rakhna. Jab zaroorat ho, bula lena." : "Goodbye, take care. Call me whenever you need me.";

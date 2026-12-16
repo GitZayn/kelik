@@ -1595,6 +1595,14 @@ export function voiceInterfaceHtml(version = ""): string {
   @keyframes kPulse{0%,100%{opacity:1}50%{opacity:.35}}
   @keyframes kThink{0%,100%{transform:translateY(0);opacity:.45}50%{transform:translateY(-5px);opacity:1}}
   @keyframes kSpeak{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1.15)}}
+  /* Emotions (Zain): mascot face follows the user's mood */
+  #mascot[data-mood="happy"] .bob,#mascot[data-mood="excited"] .bob{animation:kNod .7s ease-in-out infinite}
+  #mascot[data-mood="excited"] .ant-ball{fill:#ffb020}
+  #mascot[data-mood="sad"] .bob{animation:kBob 5s ease-in-out infinite}
+  #mascot[data-mood="sad"] .eyes{transform:translateY(3px)}
+  #mascot[data-mood="sad"] .smile{transform:translateY(3px) scaleY(-.55);transform-origin:100px 136px}
+  #mascot[data-mood="tired"] .eye{animation-duration:2.2s}
+  #mascot[data-mood="stressed"] .ant-ball{fill:#ffb020}
   @media (prefers-reduced-motion:reduce){#mascot *{animation:none!important}}
 
   /* Chat history sidebar — hamburger opens it (Zain 2026-12-15) */
@@ -1739,6 +1747,20 @@ function stripOwnEcho(text){
   if(hit/aw.length>=0.4&&rest.length>=2)return rest.join(" ");
   return text;
 }
+
+var kelikMood="neutral";
+function readMoodClient(t){t=String(t||"").toLowerCase();
+ if(/gussa|naraz|bakwas|bekar|useless|angry|frustrat/.test(t))return"sad";
+ if(/udaas|udas|dukh|rona|lonely|sad|cry|akela|akeli/.test(t))return"sad";
+ if(/thak|neend|tired|exhaust|sleepy/.test(t))return"tired";
+ if(/pareshan|tension|stress|worried|anxious|ghabra/.test(t))return"stressed";
+ if(/zabardast|kamal|amazing|awesome|excited|maza aa/.test(t))return"excited";
+ if(/khush|happy|great|jeet|won|shukriya|thanks|mubarak/.test(t))return"happy";
+ if(/bore|boring|bored/.test(t))return"excited";
+ return kelikMood;}
+function applyMood(t){kelikMood=readMoodClient(t);var m=document.getElementById("mascot");if(m)m.setAttribute("data-mood",kelikMood);
+ var pr={happy:[1.02,1.08],excited:[1.06,1.12],sad:[0.92,0.96],tired:[0.9,0.97],stressed:[0.94,0.98],neutral:[1,1]}[kelikMood]||[1,1];
+ voicePrefs.rate=pr[0];voicePrefs.pitch=pr[1];}
 function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x;var m=document.getElementById("mascot");if(m){var k=String(x).toLowerCase();m.setAttribute("data-state",k.indexOf("listen")>=0?"listening":k.indexOf("think")>=0||k.indexOf("work")>=0?"thinking":k.indexOf("speak")>=0?"speaking":"idle")}}
 function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
 function speakNative(text){
@@ -1813,7 +1835,7 @@ function bubble(role,text,imageDataUrl,force,msgId,imageName){
   if(msgId)renderedMsgIds[msgId]=1;
   lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}}if(text){var b=document.createElement("span");b.textContent=text;d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
 function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
-function send(payload,heard,typed){
+function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
   if(busy&&skey&&skey===inFlightKey)return Promise.resolve();
   inFlightKey=skey;var turnId="t"+Date.now()+"-"+(++msgSeq);

@@ -114,5 +114,5 @@
     "start": "electron ."
   },
   "type": "module",
-  "version": "3.20.61"
+  "version": "3.20.62"
 }
