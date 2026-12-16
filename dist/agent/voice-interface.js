@@ -54,7 +54,7 @@ export function chromeDestination(text) {
 }
 const BROWSER_DESTINATION_KINDS = new Set([
     "fill-form", "play-song", "search-web", "open-website", "mouse", "open-browser",
-    "gmail-compose", "register-account",
+    "gmail-compose", "register-account", "facebook-post", "read-page",
 ]);
 /** Stamp destination="chrome" on a browser plan whose request
  * names Chrome as the place; never turn it into open-Chrome. */
@@ -707,7 +707,7 @@ export function isEverydayCommand(raw) {
     // stays the user's) — never send it to a model brain, which
     // turned "fill the form in Chrome" into just opening Chrome.
     if (/\b(and then|after that|book a|buy|order|log ?in)\b/i.test(raw)
-        && !["fill-form", "gmail-compose", "register-account"].includes(plan.kind))
+        && !["fill-form", "gmail-compose", "register-account", "facebook-post", "read-page"].includes(plan.kind))
         return false;
     return true;
 }
@@ -962,6 +962,36 @@ function parseVoiceIntentInner(raw) {
         if (!winQuery)
             return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Windows search mein kya dhundun? Naam bata do." : "What should I look for in Windows search?" };
         return { kind: "windows-search", request, target: winQuery, scope: "pc.keyboard", risk: SCOPE_RISK["pc.keyboard"], summary: isRomanUrdu(request) ? `Theek hai, Windows search mein ${winQuery} dhund raha hun.` : `Looking for ${winQuery} in Windows search.`, reason: "Windows taskbar search, not the browser." };
+    }
+    // Facebook post (Zain PC 2026-12-16: "post on facebook
+    // \"Hi its kelik here\"" asked what he sees, then open-only).
+    // Whole flow: open Facebook, click "What's on your mind",
+    // type the quoted text, STOP for approval, Post, verify.
+    const fbPost = /\bfacebook\b/i.test(text)
+        && /\b(post|publish|share)\b/i.test(text)
+        && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text)
+        && !/\b(sign ?in|log ?in|login|sign ?up|register|registration)\b/i.test(text);
+    if (fbPost) {
+        const quoted = /["\u201c]([^"\u201d]{1,2000})["\u201d]/.exec(raw)
+            || /'([^']{1,2000})'/.exec(raw);
+        const postText = quoted ? quoted[1].trim() : "";
+        return { kind: "facebook-post", request,
+            target: JSON.stringify({ text: postText }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "Facebook khol kar post wali jagah click kar raha hun, phir tumhara text likh kar approval par rukunga — approval ke baghair post nahi karunga."
+                : "Opening Facebook and clicking the post box, then I'll type your text and stop for your approval — I won't post without it.",
+            reason: "Facebook post step by step; Post only after approval." };
+    }
+    // Read the page on screen ("read that page", "page parho"):
+    // snapshot the current tab and report what is actually there.
+    if (/^(read|parho|parh do|batao)\b[^.]*\b(page|screen|tab)\b/i.test(text)
+        || /\b(page|screen)\b[^.]*\b(read|parho|parh do)\b/i.test(text)
+        || /^what (do you see|is on (the|this) page)/i.test(text)) {
+        return { kind: "read-page", request, target: "current page",
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request) ? "Page parh raha hun, jo dikhega wahi bataunga." : "Reading the page — I'll tell you exactly what is on it.",
+            reason: "Read current browser page snapshot and report title/text." };
     }
     // Gmail compose, step by step (Zain rule): open Gmail home,
     // click Compose, type To/Subject/body, STOP for draft
@@ -1428,7 +1458,7 @@ function finish(session, heard, reply, plan, extra = {}) {
 export const NO_PERMISSION_KINDS = new Set([
     "play-song", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
     "create-website", "edit-website", "read-file", "write-file", "network-devices",
-    "mouse", "keyboard", "open-and-type", "fill-form",
+    "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page",
 ]);
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const session = cloneSession(sessionIn);
@@ -1484,10 +1514,19 @@ export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
         }
         session.pending = undefined; // new command supersedes stale permission
     }
+    // "i see facebook page" after a post task: page is open,
+    // continue the SAME post task, never generic-fail.
+    if (/^(i see|mujhe dikh raha|page (khula|open) hai|facebook page|haan page)/i.test(heard.trim())
+        && session.taskContext?.lastPlan?.kind === "facebook-post") {
+        const plan = session.taskContext.lastPlan;
+        session.approved.push(plan);
+        session.taskContext = { ...session.taskContext, step: "continuing", lastPlan: undefined };
+        return finish(session, heard, `Theek hai, wahi post kar raha hun — ${plan.summary}`, plan, { readyToRun: true });
+    }
     // Conversation state machine: short follow-ups continue the
     // remembered task — never reset, never scope-refuse.
     const followUp = /^(open|kholo|khol do|yes|yeah|allow|allow once|ok|okay|continue|kar do|karo|go ahead|do it|give (me )?(the )?secure card|secure card( do| dedo)?|card do)$/i.test(heard.trim());
-    const awaitingKinds = ["fill-form", "gmail-compose", "register-account", "create-website"];
+    const awaitingKinds = ["fill-form", "gmail-compose", "register-account", "create-website", "facebook-post"];
     if (followUp && session.taskContext?.lastPlan
         && (/secure card|card do/i.test(heard) || awaitingKinds.includes(session.taskContext.lastPlan.kind)
             || /^awaiting/.test(session.taskContext.step || ""))) {

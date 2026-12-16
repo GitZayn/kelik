@@ -1277,6 +1277,122 @@ async function gmailComposeStepByStep(adapter, draft = {}) {
         verification: { verified: false, evidence: `Send clicked after approval; evidence=${JSON.stringify(evidence)}` } };
 }
 
+
+/** Facebook post evidence: posted text visible in feed and
+ * composer closed (Post button gone), or a posted toast. */
+function facebookPostEvidence(snap, text) {
+  if (!snap) return { posted: false, composerOpen: false, error: false };
+  const body = norm(`${snap.title || ""} ${snap.text || ""}`);
+  const want = norm(text);
+  const els = snap.elements || [];
+  const composerOpen = Boolean(findElement(snap, [/^post$/], { clickable: true }))
+    && els.some((e) => /create post|what s on your mind/i.test(String(e.name ?? e.text ?? "")));
+  const error = /\b(couldn t post|failed to post|something went wrong|try again later)\b/.test(body);
+  const toast = /\b(your post is now|post published|posted to)\b/.test(body);
+  return { posted: Boolean(!error && ((want && body.includes(want) && !composerOpen) || toast)),
+    composerOpen, error };
+}
+
+/**
+ * Facebook post (Zain PC 2026-12-16): open Facebook home,
+ * click "What's on your mind", type the quoted text, STOP
+ * for approval, click Post, verify the text in the feed.
+ * Never open-only, never ask the user what they see.
+ */
+async function facebookPostStepByStep(adapter, post = {}) {
+  const run = makeRunner(adapter);
+  const text = String(post.text || "").trim();
+  if (!text) return { ok: false, askUser: true, steps: run.steps,
+    message: "Post mein kya likhun? Text bata do, main Facebook khol kar likh dunga aur post karne se pehle tumhari approval lunga." };
+  const opened = await run.open("https://www.facebook.com/", "Opening Facebook.");
+  if (!opened.ok) return { ok: false, steps: run.steps, message: "I couldn't open Facebook. Nothing was posted." };
+  let snap = await run.settle("what's on your mind", "facebook.com", "Looking at Facebook.");
+  if (snap && !hostMatches(snap.url, "facebook.com"))
+    return { ok: false, siteOpenFailed: true, steps: run.steps,
+      message: `Facebook didn't open — the tab is still on ${snap.url || "the previous page"}, so I didn't click or type anything there. Nothing was posted.` };
+  if (!snap || looksLikeLogin(snap)) return loginStop(run, "Facebook");
+  const composer = findElement(snap, [/what s on your mind/, /create post/, /write something/])
+    || findElement(snap, [/what s on your mind/], { clickable: true });
+  if (!composer) return { ok: false, steps: run.steps,
+    message: "I opened Facebook but couldn't find the post box (\"What's on your mind\"), so I didn't click anything else. Nothing was posted." };
+  const clicked = await run.click(composer, "What's on your mind", "Clicking the post box.");
+  if (!clicked.clicked) return { ok: false, steps: run.steps, message: "I couldn't click the Facebook post box. Nothing was posted." };
+  snap = await run.settle("create post", "facebook.com", "Looking at the post box.");
+  if (looksLikeLogin(snap)) return loginStop(run, "Facebook");
+  const box = findElement(snap, [/what s on your mind/, /create post/, /write something/, /post/], { textbox: true })
+    || findElement(snap, [/what s on your mind/, /create post/]);
+  if (!box) return { ok: false, steps: run.steps,
+    message: "The Facebook post box opened but I couldn't find where to type, so I stopped. Nothing was posted." };
+  const typed = await run.type(box, "post text", text, "Writing your post.");
+  if (!typed.typed || !typed.verified)
+    return { ok: false, steps: run.steps,
+      message: "I couldn't confirm your text is in the Facebook post box, so I stopped. Nothing was posted." };
+  await run.ask("post approval", "Post is ready — I won't post until you approve it.");
+  const approved = typeof adapter.askApproval === "function"
+    ? await adapter.askApproval({
+        title: "Post this on Facebook?",
+        message: "Your Facebook post is written and ready.",
+        detail: text, draft: { text },
+      }).catch(() => false)
+    : false;
+  if (!approved) {
+    return { ok: true, askUser: true, stoppedBeforeSend: true, steps: run.steps,
+      draft: { text },
+      message: "Your Facebook post is written on screen — I stopped before Post. Check it, then tell me to post it or press Post yourself.",
+      verification: { verified: true, evidence: "composer clicked, quoted text typed and verified; stopped before Post for approval" } };
+  }
+  snap = await run.snapshot("post", "You approved — looking for Post.");
+  const postBtn = findElement(snap, [/^post$/], { clickable: true });
+  if (!postBtn) return { ok: false, steps: run.steps,
+    message: "You approved, but I couldn't find the Post button. Your text is still in the box — nothing was posted." };
+  const postClick = await run.click(postBtn, "Post", "Posting, as you approved.");
+  if (!postClick.clicked) return { ok: false, steps: run.steps, message: "I couldn't click Post. Your text is still in the box." };
+  let evidence = { posted: false, composerOpen: true, error: false };
+  for (let i = 0; i < 10; i++) {
+    const after = i === 0
+      ? await run.snapshot("post", "Checking it posted.")
+      : await adapter.snapshot("post").catch(() => null);
+    evidence = facebookPostEvidence(after, text);
+    if (evidence.posted || evidence.error) break;
+    await sleep(adapter.settleMs ?? 600);
+  }
+  await run.verify("posted", evidence.posted,
+    evidence.posted ? "Posted — confirmed on Facebook." : "I couldn't confirm it posted.");
+  return evidence.posted
+    ? { ok: true, steps: run.steps, message: "Posted on Facebook — confirmed, your text is showing in the feed.",
+        verification: { verified: true, evidence: "approved post clicked; posted text visible and composer closed" } }
+    : { ok: false, steps: run.steps,
+        message: evidence.error
+          ? "I clicked Post after your approval, but Facebook showed an error, so it did not post. Check the page."
+          : "I clicked Post after your approval but couldn't confirm it posted, so I won't claim it did. Check your Facebook feed.",
+        verification: { verified: false, evidence: `Post clicked after approval; evidence=${JSON.stringify(evidence)}` } };
+}
+
+/** Read the current page: snapshot and report title + text. */
+async function readPageStepByStep(adapter) {
+  const run = makeRunner(adapter);
+  const snap = await run.settle("", "", "Reading the page.");
+  if (!snap) return { ok: false, steps: run.steps,
+    message: "I couldn't read this page — no browser page is open that I can see. Open a site first, then ask me to read it." };
+  const title = String(snap.title || "").trim();
+  const url = String(snap.url || "").trim();
+  const text = String(snap.text || "").replace(/\s+/g, " ").trim().slice(0, 900);
+  const names = [...new Set((snap.elements || [])
+    .map((e) => String(e.name ?? e.text ?? "").trim()).filter((n) => n.length > 2))]
+    .slice(0, 12);
+  const verified = Boolean(title || text || names.length);
+  await run.verify("page read", verified, verified ? "Page read." : "Nothing readable on the page.");
+  if (!verified) return { ok: false, steps: run.steps,
+    message: `The page ${url || ""} looks blank — no title or text I can read.`.trim(),
+    verification: { verified: false, evidence: "snapshot had no title/text/elements" } };
+  const parts = [];
+  if (title) parts.push(`Page: ${title}${url ? ` (${url})` : ""}`);
+  if (text) parts.push(text);
+  else if (names.length) parts.push(`On it: ${names.join(", ")}`);
+  return { ok: true, steps: run.steps, message: parts.join("\n"),
+    verification: { verified: true, evidence: `snapshot read: title=${title ? "yes" : "no"}, textChars=${text.length}, elements=${(snap.elements || []).length}` } };
+}
+
 /** Subscribe on the current page: snapshot -> cursor click -> verify state. */
 async function subscribeStepByStep(adapter) {
   const run = makeRunner(adapter);
@@ -1919,7 +2035,7 @@ module.exports = {
   googleSignInSteps,
   findElement, bestVideoElement, visibleSongElement, titleScore, looksLikeLogin,
   classifyAuthForm, classifyAuthScreen, originOf,
-  playSongStepByStep, searchStepByStep, gmailComposeStepByStep,
+  playSongStepByStep, searchStepByStep, gmailComposeStepByStep, facebookPostStepByStep, facebookPostEvidence, readPageStepByStep,
   runDecisionLoop, unexpectedScreenDecision, screenSummary,
   subscribeStepByStep, registrationStepByStep, googleSignInStepByStep, loginStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
 };

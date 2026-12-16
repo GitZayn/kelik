@@ -420,14 +420,13 @@
       return { clicked: false, verified: false, found: true, layer: "structure",
         label: String(id), error: "Element " + id + " is disabled. Nothing was clicked." };
     }
-    try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {}
-    await wait(320);
+    var r0 = el.getBoundingClientRect(); var inView = r0.bottom > 0 && r0.top < innerHeight && r0.right > 0 && r0.left < innerWidth; if (!inView) { try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {} await wait(320); }
     var r = el.getBoundingClientRect();
     var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
     var ensure = window.__kelikEnsureCursor;
     var cursorAck = null;
     try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
-    await wait(1400); // cursor glide (1.1s) arrives before the click
+    await wait(/skip/i.test(label) ? 350 : 1400); // skip fast, never hold
     if (window.__kelikUserControl || window.__kelikStop) {
       window.__kelikStop = false;
       return { clicked: false, verified: false, found: true, layer: "structure", label: label, stopped: true };

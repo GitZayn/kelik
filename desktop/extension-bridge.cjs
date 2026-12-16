@@ -132,6 +132,12 @@ function combinedActionPlan(plan) {
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
   if (combined) return { ...plan, kind: "play-song", target: combined };
+  if (/\bfacebook\b/i.test(req) && /\b(post|publish|share)\b/i.test(req)
+      && !/\b(sign ?in|log ?in|login|sign ?up|register)\b/i.test(req)) {
+    const quoted = /["\u201c]([^"\u201d]{1,2000})["\u201d]/.exec(req) || /'([^']{1,2000})'/.exec(req);
+    return { ...plan, kind: "facebook-post",
+      target: JSON.stringify({ text: quoted ? quoted[1].trim() : "" }) };
+  }
   if (/\b(gmail|email|mail)\b/i.test(req)
     && /\b(compose|send|write|bhejo|bhej do|likho|email karo|mail karo)\b/i.test(req)
     && !/\b(account|sign ?up|register)\b/i.test(req)) {
@@ -768,6 +774,18 @@ function createExtensionBridge(options = {}) {
       try { draft = JSON.parse(target || "{}"); } catch {}
       return stepOut(await stepBrowser.gmailComposeStepByStep(stepAdapter, draft));
     }
+    if (plan.kind === "facebook-post") {
+      let post = {};
+      try { post = JSON.parse(target || "{}"); } catch {}
+      if (!post.text) {
+        const quoted = /["\u201c]([^"\u201d]{1,2000})["\u201d]/.exec(request || "");
+        post.text = quoted ? quoted[1].trim() : "";
+      }
+      return stepOut(await stepBrowser.facebookPostStepByStep(stepAdapter, post));
+    }
+    if (plan.kind === "read-page") {
+      return stepOut(await stepBrowser.readPageStepByStep(stepAdapter));
+    }
     if (plan.kind === "register-account") {
       let info = {};
       try { info = JSON.parse(target || "{}"); } catch {}
@@ -839,7 +857,7 @@ function createExtensionBridge(options = {}) {
         return stepOut(await stepBrowser.subscribeStepByStep(stepAdapter));
       const scroll = /\bscroll\s+(down|up)\b/i.exec(request);
       if (scroll) { const r = await act({ type: "scroll", direction: scroll[1].toLowerCase() }); return { ok: r.ok, message: r.message }; }
-      const m = /^(.+?)\s+(?:par\s+)?click\s+(?:karo|kar do)$/i.exec(request)
+      const m = /^(.+?)\s+(?:(?:par|py|pe)\s+)?click\s+(?:karo|kar do)$/i.exec(request)
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)\s*$/i.exec(request)
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)\s*$/i.exec(target);
       if (m) {

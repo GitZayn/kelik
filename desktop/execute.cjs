@@ -246,6 +246,12 @@ function combinedActionPlan(plan) {
   if (!namedSiteFromRequest(req)) return null;
   const combined = combinedPlayQuery(req);
   if (combined) return { ...plan, kind: "play-song", target: combined };
+  if (/\bfacebook\b/i.test(req) && /\b(post|publish|share)\b/i.test(req)
+      && !/\b(sign ?in|log ?in|login|sign ?up|register)\b/i.test(req)) {
+    const quoted = /["\u201c]([^"\u201d]{1,2000})["\u201d]/.exec(req) || /'([^']{1,2000})'/.exec(req);
+    return { ...plan, kind: "facebook-post",
+      target: JSON.stringify({ text: quoted ? quoted[1].trim() : "" }) };
+  }
   if (/\b(gmail|email|mail)\b/i.test(req)
     && /\b(compose|send|write|bhejo|bhej do|likho|email karo|mail karo)\b/i.test(req)
     && !/\b(account|sign ?up|register)\b/i.test(req)) {
@@ -727,7 +733,7 @@ async function executePlanInner(plan, deps = {}) {
   // through browserPage, which pauses and resumes on give-back;
   // a fresh open/search command stops honestly instead of
   // replaying a stale navigation over the user's page.
-  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish", "fill-form", "gmail-compose", "register-account"];
+  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish", "fill-form", "gmail-compose", "register-account", "facebook-post", "read-page"];
   if (browserKinds.includes(plan.kind) && deps.browserControl
       && typeof deps.browserControl.userHasControl === "function"
       && deps.browserControl.userHasControl()) {
@@ -776,6 +782,22 @@ async function executePlanInner(plan, deps = {}) {
       try { draft = JSON.parse(target || "{}"); } catch {}
       const result = await stepBrowser.gmailComposeStepByStep(
         kelikBrowserAdapter(deps, openExternal), draft);
+      return stepResult(result, plan);
+    }
+    case "facebook-post": {
+      let post = {};
+      try { post = JSON.parse(target || "{}"); } catch {}
+      if (!post.text) {
+        const quoted = /["\u201c]([^"\u201d]{1,2000})["\u201d]/.exec(plan.request || "");
+        post.text = quoted ? quoted[1].trim() : "";
+      }
+      const result = await stepBrowser.facebookPostStepByStep(
+        kelikBrowserAdapter(deps, openExternal), post);
+      return stepResult(result, plan);
+    }
+    case "read-page": {
+      const result = await stepBrowser.readPageStepByStep(
+        kelikBrowserAdapter(deps, openExternal));
       return stepResult(result, plan);
     }
     case "register-account": {
@@ -1435,7 +1457,7 @@ async function executePlanInner(plan, deps = {}) {
       const namedMatch =
         // Roman Urdu verb-last first: "chrome mein sign in click
         // karo" (the generic click regex would capture "karo").
-        /^(.+?)\s+(?:par\s+)?click\s+(?:karo|kar do)$/.exec(String(plan.request || target).toLowerCase())
+        /^(.+?)\s+(?:(?:par|py|pe)\s+)?click\s+(?:karo|kar do)$/.exec(String(plan.request || target).toLowerCase())
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(String(plan.request || target).toLowerCase())
         || /\bclick\s+(?:on\s+)?(?:the\s+|any\s+|a\s+)?(.+?)(?:\s+(?:button|link))?\s*$/.exec(want);
       // Strip location/type suffixes: "click sign in button in
