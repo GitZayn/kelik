@@ -18,7 +18,7 @@
       </div>
     </div>
     <!-- Sidebar = localhost editor Studio NAV exactly: same
-         count (39), order, groups, labels and icons, including
+         count (40), order, groups, labels and icons, including
          Forms, SEO, Data tables, Site health, Diagnostics, QA,
          Deploy plan and Source after Account & badge in System.
          Every entry opens its own screen: Edit is the classic
@@ -29,6 +29,7 @@
       <button class="tab-btn" type="button" role="tab" data-tab="dashboard">Dashboard</button>
       <button class="tab-btn" type="button" role="tab" data-tab="sites">My Sites</button>
       <button class="tab-btn" type="button" role="tab" data-tab="create">Create Website</button>
+      <button class="tab-btn" type="button" role="tab" data-tab="design-ideas">Design ideas</button>
     </div>
     <div class="side-group">
       <p class="side-group-label">Content</p>
@@ -213,6 +214,11 @@
             <button class="btn btn-primary" type="button" data-create-mode="blank">Create blank website</button>
           </div>
           <div class="studio-card">
+            <h3>Design ideas</h3>
+            <p class="screen-sub">Pick a trained style, palette and page focus — Kelik regenerates real Kelik source, compiles it, and shows desktop + phone preview with proof, budget and contrast checks. Undo brings the old site back.</p>
+            <button class="btn btn-primary" type="button" data-open-tab="design-ideas">Open Design ideas</button>
+          </div>
+          <div class="studio-card">
             <h3>Build my theme</h3>
             <p class="screen-sub">Start blank and go straight to Themes, where you can make your own theme — colours, layout, header and footer — your way.</p>
             <button class="btn btn-primary" type="button" data-create-mode="theme">Create and open Themes</button>
@@ -220,6 +226,7 @@
         </div>
         <p class="prop-empty">Creating a website replaces the one in this browser — export first (Export / Import) if you want to keep it.</p>
       </div>
+      <div id="tab-design-ideas" class="tab-panel tab-panel-plain" hidden></div>
       <div id="tab-extensions" class="tab-panel tab-panel-plain" hidden>
         <p class="screen-sub">Add ready-made sections — headers, pricing, reviews, forms and more. Every install runs the full safety check: an extension that would break your site cannot be installed, and you are told why in plain words.</p>
         <div id="extensionsCatalogue"></div>

@@ -1083,7 +1083,7 @@ export function expandProgram(ast, options, registry) {
         page.styles = mergeStyles(options.projectStyles, page.styles);
     }
     if (page.body) {
-        page.body.children = expandIncludes(page.body.children, options, registry, diagnostics, layoutFile ? [layoutFile] : [], undefined);
+        page.body.children = expandIncludes(page.body.children, options, registry, diagnostics, layoutFile ? [layoutFile] : [], options.sourceFile);
         // Spec 3.8: expand COMPONENT instantiations (USE) after
         // INCLUDEs so partials may contain USE and templates may
         // contain INCLUDE. Spec 3.10: installed registry components
