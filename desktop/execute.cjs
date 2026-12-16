@@ -592,6 +592,7 @@ function slug(text) {
 function kelikBrowserAdapter(deps, openExternal) {
   const page = deps.browserPage || {};
   return {
+    signal: deps.signal || (deps.task ? deps.task.signal : undefined),
     settleMs: deps.stepSettleMs,
     open: async (url) => {
       const root = stepBrowser.namedSiteUrl(url);
@@ -1577,6 +1578,14 @@ async function actionSnapshot(plan, deps) {
   return observable ? snap : null;
 }
 async function executePlan(plan, deps = {}) {
+  // Parallel tasks: this plan's own signal; cancelled tasks
+  // (Stop/timeout) never act again. Other tasks untouched.
+  const task = plan.__task || deps.task || null;
+  if (task) deps = { ...deps, task, signal: task.signal };
+  if (deps.signal && deps.signal.aborted)
+    return { ok: false, cancelled: true, taskId: task ? task.id : undefined,
+      message: "Ye kaam rok diya hai — doosra kaam apni tab mein chalta rahega.",
+      verification: { verified: false, evidence: "task cancelled before execution", attempts: 0 } };
   // Scope lock: honest next-update reply, no snapshot, no retry.
   const scopeBlocked = pcScopeBlockedReply(plan, deps.platform || process.platform);
   if (scopeBlocked) {

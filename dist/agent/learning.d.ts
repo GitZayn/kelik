@@ -127,6 +127,7 @@ export interface RetryOutcome<R extends {
 export declare function runWithAlternateRetry<R extends {
     ok: boolean;
     message?: string;
+    cancelled?: boolean;
 }>(plan: LearnedPlan, execute: (plan: LearnedPlan) => Promise<R>): Promise<RetryOutcome<R>>;
 /**
  * The not-done list teaches the next attempt: if this exact phrase

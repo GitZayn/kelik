@@ -289,13 +289,18 @@ export interface RetryOutcome<R extends { ok: boolean; message?: string }> {
  * fail, the alternate's honest failure is returned with the first
  * failure kept for the note/reply. No loop, no second retry.
  */
-export async function runWithAlternateRetry<R extends { ok: boolean; message?: string }>(
+export async function runWithAlternateRetry<R extends { ok: boolean; message?: string; cancelled?: boolean }>(
   plan: LearnedPlan,
   execute: (plan: LearnedPlan) => Promise<R>,
 ): Promise<RetryOutcome<R>> {
   const first = await execute(plan);
+  // Cancelled (new command / Stop): never alternate-retry the
+  // old task — that was the loop Zain saw.
+  if (first && first.cancelled) return { result: first, retried: false };
   if (!shouldRetryAlternate(plan, first)) return { result: first, retried: false };
   const alternatePlan = alternatePlanFor(plan) as LearnedPlan;
+  (alternatePlan as unknown as Record<string, unknown>).__task =
+    (plan as unknown as Record<string, unknown>).__task;
   const second = await execute(alternatePlan);
   return { result: second, retried: true, firstResult: first, alternatePlan };
 }

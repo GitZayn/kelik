@@ -231,9 +231,15 @@ export function shouldRetryAlternate(plan, result) {
  */
 export async function runWithAlternateRetry(plan, execute) {
     const first = await execute(plan);
+    // Cancelled (new command / Stop): never alternate-retry the
+    // old task — that was the loop Zain saw.
+    if (first && first.cancelled)
+        return { result: first, retried: false };
     if (!shouldRetryAlternate(plan, first))
         return { result: first, retried: false };
     const alternatePlan = alternatePlanFor(plan);
+    alternatePlan.__task =
+        plan.__task;
     const second = await execute(alternatePlan);
     return { result: second, retried: true, firstResult: first, alternatePlan };
 }

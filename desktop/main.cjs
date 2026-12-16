@@ -126,8 +126,14 @@ function getExtensionBridge() {
   if (!extensionFolder) extensionFolder = syncExtensionFolder();
   if (!extensionBridge) {
     try {
+      let bundledExtensionVersion = "";
+      try {
+        bundledExtensionVersion = JSON.parse(readFileSync(
+          path.join(extensionFolder, "manifest.json"), "utf8")).version || "";
+      } catch {}
       extensionBridge = createExtensionBridge({
         storePath: path.join(app.getPath("userData"), "kelik-extension-pairing.json"),
+        bundledExtensionVersion,
       });
       extensionBridge.listen().catch(() => {});
     } catch { extensionBridge = null; }
@@ -967,12 +973,15 @@ function undock(focus = true) {
   if (focus) { mainWindow.show(); mainWindow.focus(); }
 }
 async function runApprovedPlan(plan) {
+  const task = plan.__task || null;
+  if (task && task.cancelled()) return task.result();
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
   // Every outcome + step is task-logged (redacted).
   const startedAt = Date.now();
   const narratedSteps = [];
-  const narrate = (text) => { narratedSteps.push(String(text || "")); notify("Kelik", text); };
+  const narrate = (text) => { if (plan.__task && plan.__task.cancelled()) return;
+    narratedSteps.push(String(text || "")); notify("Kelik", text); };
   try {
     // Extension first when paired+connected: work happens in the
     // user's own Chrome (their logins, visible cursor, Stop in
@@ -1000,6 +1009,7 @@ async function runApprovedPlan(plan) {
     if (bridge) {
       const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
       const routed = await bridge.routePlan(plan, account, {
+        task,
         narrate,
         askApproval: async (info) => {
           const answer = await dialog.showMessageBox(mainWindow || undefined, {
@@ -1020,7 +1030,9 @@ async function runApprovedPlan(plan) {
       }
       undock(false);
     }
+    if (task && task.cancelled()) return task.result();
     const result = await executePlan(plan, {
+      task,
       // Extension off/unpaired -> Kelik Browser, never external
       // Chrome (scope lock); execute.cjs says so in its reply.
       openExternal: openInKelikBrowser,

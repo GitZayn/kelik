@@ -1432,9 +1432,10 @@ export function voiceInterfaceHtml(version = "") {
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #e85d3d;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   /* Thinking/working status: compact ticker fixed at the
      bottom, just above the message bar — never in the hero. */
-  #status{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
-  #stepLog{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
+  #status{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
+  #stepLog{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
   #stateLine{display:none}
+  #stopTaskBtn{display:none;position:fixed;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:150px;z-index:22;padding:9px 16px;border-radius:999px;border:0;background:#c2410c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;box-shadow:0 6px 20px rgba(194,65,12,.4)}
   @media(min-width:900px){body.sidebar-open #status,body.sidebar-open #stepLog{left:336px}}
   #heard{color:#6f7d72;min-height:22px;text-align:center}
   #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#fffdf8;border:1px solid #f0ddc2;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
@@ -1452,8 +1453,8 @@ export function voiceInterfaceHtml(version = "") {
   @media (max-width:480px){.bubble{max-width:88%}}
   .pointWrap{position:relative;display:block;max-width:420px;margin:4px 0 6px}.pointWrap img{display:block;width:100%;border-radius:12px}.pointCursor{position:absolute;width:34px;height:34px;pointer-events:none;transition:left 1.1s ease,top 1.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}.bubble img.attached{display:block;max-width:min(320px,100%);max-height:320px;object-fit:contain;width:auto;height:auto;border-radius:12px;margin:4px 0 6px;cursor:zoom-in}
   .bubble .attachedName{display:block;font-size:12px;line-height:1.3;opacity:.75;margin:0 0 4px;overflow-wrap:anywhere}
-  #attachPreview{display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
-  #attachPreview .chip{display:flex;flex-direction:column;gap:6px;align-items:flex-start;width:fit-content;max-width:min(360px,100%);margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:10px;text-align:left;box-shadow:0 14px 40px rgba(23,53,43,.25)}
+  #attachPreview{pointer-events:none;display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
+  #attachPreview .chip{pointer-events:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-start;width:fit-content;max-width:min(360px,100%);margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:10px;text-align:left;box-shadow:0 14px 40px rgba(23,53,43,.25)}
   #attachPreview img{width:auto;height:auto;max-width:min(320px,100%);max-height:min(320px,50vh);object-fit:contain;border-radius:10px;display:block;cursor:zoom-in}
   #attachPreview .attachMeta{display:flex;gap:8px;align-items:center;width:100%;min-width:0}
   #attachPreview .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#52665a}
@@ -1564,6 +1565,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <div id="status">Tap the coral call button to start listening.</div>
 <div id="heard"></div>
 <div id="stepLog" aria-live="polite" style="display:none"></div>
+<button id="stopTaskBtn" type="button" title="Stop the most recent task (other tasks keep running in their own tabs)">Stop task</button>
 <div class="row" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
 <section id="card" aria-live="polite">
@@ -1590,9 +1592,9 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
-var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="";
+var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="",inFlightCount=0;function refreshStopBtn(){var b=document.getElementById("stopTaskBtn");if(b){b.style.display=inFlightCount>0?"block":"none";b.textContent=inFlightCount>1?("Stop latest task ("+inFlightCount+" running)"):"Stop task"}}
 var stepLines=[];var currentChatId=null;
-function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
+function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
 function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);if(timedOut&&e)e.kelikTimeout=true;throw e})}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;
@@ -1734,7 +1736,8 @@ function send(payload,heard,typed){
   var skey=normText(payload.text||payload.answer||heard);
   if(busy&&skey&&skey===inFlightKey)return Promise.resolve();
   inFlightKey=skey;var turnId="t"+Date.now()+"-"+(++msgSeq);
-  busy=true;busySince=Date.now();statusEl.textContent="Working...";setState("Thinking / working");
+  inFlightCount++;refreshStopBtn();
+  busy=true;busySince=Date.now();statusEl.textContent=inFlightCount>1?("Working on "+inFlightCount+" tasks in separate tabs..."):"Working...";setState("Thinking / working");
   payload.chatId=currentChatId;return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},180000)
     .then(function(r){return r.json()})
     .then(function(data){
@@ -1750,7 +1753,7 @@ function send(payload,heard,typed){
         : "I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
       show(heard,msg,null,turnId);return typed?Promise.resolve():speak(msg);
     })
-    .then(function(){busy=false;inFlightKey="";setState(continuous?"Listening":"Ready");if(queuedHeard){var q=queuedHeard;queuedHeard=null;return handleHeard(q)}if(continuous)statusEl.textContent="Listening. Tell me what to do."});
+    .then(function(){inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
 function sendPdf(att,question){
   if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
@@ -1931,8 +1934,7 @@ function handleHeard(raw){
   if(hkey&&hkey===lastHeardKey&&hnow-lastHeardAt<3000){step("Ignored a duplicate hearing of the same words.");return Promise.resolve()}
   lastHeardKey=hkey;lastHeardAt=hnow;
   step("Heard: "+text);
-  if(busy&&Date.now()-busySince>95000){step("Previous job took too long — starting this one now.");busy=false}
-  if(busy){queuedHeard=text;heardEl.textContent="You said: "+text+" (queued)";step("Queued — Kelik is still finishing the last job.");return Promise.resolve()}
+  if(busy){step("Naya kaam alag tab mein parallel shuru — purana apni tab mein chalta rahega.")}
   heardEl.textContent="You said: "+text;
   if(liveTalk){
     if(/\b(live baat band|live band|camera band|stop live|band karo)\b/i.test(text))return ask(text);
@@ -1951,6 +1953,7 @@ function handleHeard(raw){
   if(/^(stop listening|turn off|go to sleep)\\b/i.test(command)){stopContinuous();return Promise.resolve()}
   return ask(command);
 }
+document.getElementById("stopTaskBtn").addEventListener("click",function(){fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){bubble("agent",d.reply||"Rok diya.");statusEl.textContent=d.reply||"Stopped."}).catch(function(){statusEl.textContent="Stop nahi ho saka — app connected hai?"})});
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
 function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
 function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";renderedMsgIds={};d.chat.turns.forEach(function(t,i){var imgName=null,txt=t.text;var m=t.image&&/^\\[Image: ([^\\]]+)\\]$/.exec(txt||"");if(m){imgName=m[1];txt=""}bubble(t.role==="user"?"user":"agent",txt,t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"),imgName)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
@@ -1972,6 +1975,7 @@ function showAttach(name,thumb){document.getElementById("attachName").textConten
 function openImageLightbox(src){if(!src)return;var box=document.getElementById("imageLightbox");document.getElementById("imageLightboxImg").src=src;box.style.display="flex"}
 function closeImageLightbox(){var box=document.getElementById("imageLightbox");box.style.display="none";document.getElementById("imageLightboxImg").removeAttribute("src")}
 document.getElementById("imageLightbox").addEventListener("click",closeImageLightbox);
+document.getElementById("imageLightboxClose").addEventListener("click",function(e){e.stopPropagation();closeImageLightbox()});
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeImageLightbox()});
 document.getElementById("attachThumb").addEventListener("click",function(){var im=document.getElementById("attachThumb");if(im.getAttribute("src"))openImageLightbox(pendingAttach&&pendingAttach.dataUrl?pendingAttach.dataUrl:im.src)});
 function setAttachFile(file){

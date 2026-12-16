@@ -53,7 +53,12 @@ async function bridgeFetch(path, options = {}) {
     await chrome.storage.local.set({ kelikNeedsRepair: true });
     return { ...data, ok: false, needsRepair: true };
   }
-  if (res.ok) await chrome.storage.local.set({ kelikNeedsRepair: false });
+  if (res.ok) {
+    // Write only on change: writing every fetch fired
+    // storage.onChanged -> pollLoop churn (connect loop).
+    const cur = await chrome.storage.local.get(["kelikNeedsRepair"]).catch(() => ({}));
+    if (cur.kelikNeedsRepair) await chrome.storage.local.set({ kelikNeedsRepair: false });
+  }
   return data;
 }
 
@@ -71,6 +76,11 @@ async function activeTab() {
 // touched/refreshed/navigated unless the command explicitly
 // says current/this tab (useCurrentTab).
 let kelikTabId = null;
+// Parallel tasks: each taskId is bound to its OWN Kelik tab.
+// Commands for a task only ever touch that tab; mirror tab
+// strip switching changes only what is streamed, never a
+// task's tab. Old tabs are left untouched (not closed).
+const taskTabs = new Map(); // taskId -> tabId
 async function groupKelikTab(tab) {
   try {
     if (!chrome.tabs.group || !chrome.tabGroups) return;
@@ -96,8 +106,30 @@ async function kelikTab(createUrl) {
   await groupKelikTab(tab);
   return tab;
 }
+async function freshTaskTab(command, url) {
+  const tab = await chrome.tabs.create({ url: url || "about:blank", active: true });
+  if (command && typeof command.taskId === "number") taskTabs.set(command.taskId, tab.id);
+  kelikTabId = tab.id;
+  await chrome.storage.local.set({ kelikTabId }).catch(() => {});
+  await groupKelikTab(tab);
+  if (tab.windowId != null)
+    await chrome.windows.update(tab.windowId, { focused: true, state: "normal" }).catch(() => {});
+  postMirrorTabs().catch(() => {});
+  return tab;
+}
 async function workTab(command, createUrl) {
   if (command && command.useCurrentTab) return activeTab();
+  if (command && typeof command.taskId === "number") {
+    const boundId = taskTabs.get(command.taskId);
+    if (boundId != null) {
+      const t = await chrome.tabs.get(boundId).catch(() => null);
+      if (t) return t;
+      taskTabs.delete(command.taskId);
+    }
+    // New task, no tab yet: always a fresh Kelik tab.
+    if (createUrl) return freshTaskTab(command, createUrl);
+    return null;
+  }
   return kelikTab(createUrl || "about:blank");
 }
 async function captureMirror() {
@@ -152,6 +184,10 @@ async function kelikGroupTabs() {
   } catch { /* tabGroups unavailable */ }
   const own = await kelikTab(null).catch(() => null);
   if (own && own.id != null) out.set(own.id, own);
+  for (const tabId of taskTabs.values()) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (t) out.set(t.id, t);
+  }
   return [...out.values()].filter((t) => /^https?:/.test(t.url || ""));
 }
 async function postMirrorTabs() {
@@ -162,21 +198,37 @@ async function postMirrorTabs() {
     selectedId: mirrorTabId }) }).catch(() => {});
   return tabs;
 }
+let mirrorWsConnecting = null;
+let mirrorWsBackoffMs = 1000;
 function mirrorWsConnect() {
-  return new Promise(async (resolve) => {
-    if (mirrorWs && mirrorWs.readyState === 1) return resolve(true);
+  // Single socket: concurrent callers share one connect attempt.
+  if (mirrorWs && mirrorWs.readyState === 1) return Promise.resolve(true);
+  if (mirrorWsConnecting) return mirrorWsConnecting;
+  mirrorWsConnecting = new Promise(async (resolve) => {
     const { token } = await getState();
     try {
       const ws = new WebSocket("ws://127.0.0.1:47653/mirror-producer");
       ws.binaryType = "arraybuffer";
       const timer = setTimeout(() => resolve(false), 4000);
       ws.onopen = () => { ws.send(JSON.stringify({ token })); mirrorWs = ws;
+        mirrorWsBackoffMs = 1000;
         clearTimeout(timer); resolve(true); };
       ws.onerror = () => { clearTimeout(timer); resolve(false); };
-      ws.onclose = () => { if (mirrorWs === ws) mirrorWs = null; };
+      ws.onclose = () => { if (mirrorWs === ws) mirrorWs = null;
+        // Reconnect with backoff while mirror is wanted; one
+        // timer only, never a socket storm.
+        if (mirrorOn && !mirrorWsReconnectTimer) {
+          mirrorWsReconnectTimer = setTimeout(() => {
+            mirrorWsReconnectTimer = null;
+            if (mirrorOn) mirrorWsConnect().catch(() => {});
+          }, mirrorWsBackoffMs);
+          mirrorWsBackoffMs = Math.min(mirrorWsBackoffMs * 2, 30000);
+        } };
     } catch { resolve(false); }
-  });
+  }).finally(() => { mirrorWsConnecting = null; });
+  return mirrorWsConnecting;
 }
+let mirrorWsReconnectTimer = null;
 function mirrorStatsLoop(mode, reason) {
   if (mirrorStatsTimer) clearInterval(mirrorStatsTimer);
   let last = mirrorFrameCount;
@@ -238,8 +290,9 @@ async function startMirror(tabId) {
   }
   if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab in Chrome yet." };
   await stopScreencast();
-  mirrorTabId = tab.id; kelikTabId = tab.id;
-  await chrome.storage.local.set({ kelikTabId }).catch(() => {});
+  // Mirror switch only: task tab bindings unchanged, parallel
+  // tasks keep working in their own tabs undisturbed.
+  mirrorTabId = tab.id;
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
   if (tab.windowId != null)
     await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
@@ -314,6 +367,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 chrome.tabs.onUpdated.addListener(() => { if (mirrorOn) postMirrorTabs().catch(() => {}); });
 
+// Parallel tasks (Zain): commands carry a taskId and only
+// touch that task's own tab (taskTabs). Older tasks remain
+// valid while newer ones run — no interference.
 async function runInTab(command) {
   if (command.type === "mirror-start") return startMirror(command.tabId);
   if (command.type === "mirror-stop") return stopMirror();
@@ -335,7 +391,19 @@ async function runInTab(command) {
   }
   if (command.type === "open-url") {
     // Own Kelik tab (grouped, highlighted); user tabs untouched.
-    const tab = command.useCurrentTab ? await activeTab() : await kelikTab(command.url);
+    // Fresh task = FRESH tab: the previous task's tab is left
+    // exactly as it was, never navigated/redone.
+    let tab;
+    const boundId = typeof command.taskId === "number" ? taskTabs.get(command.taskId) : null;
+    if (!command.useCurrentTab && (command.freshTab || (typeof command.taskId === "number" && boundId == null))) {
+      // New task always opens its own fresh tab in the Kelik
+      // group and switches to it; old tab untouched, not closed.
+      tab = await freshTaskTab(command, command.url);
+    } else if (!command.useCurrentTab && boundId != null) {
+      tab = await chrome.tabs.get(boundId).catch(() => null) || await freshTaskTab(command, command.url);
+    } else {
+      tab = command.useCurrentTab ? await activeTab() : await kelikTab(command.url);
+    }
     if (tab && tab.id != null) {
       if (tab.url !== command.url)
         await chrome.tabs.update(tab.id, { url: command.url, active: true });
@@ -350,7 +418,10 @@ async function runInTab(command) {
     // Wait for load, make sure the content script is in the
     // tab (tabs opened before install/reload have none), then
     // SHOW the mouse — Zain: cursor Chrome mein nahi aata tha.
-    const opened = command.useCurrentTab ? await activeTab() : await kelikTab(null);
+    const opened = command.useCurrentTab ? await activeTab()
+      : (typeof command.taskId === "number" && taskTabs.get(command.taskId) != null
+        ? await chrome.tabs.get(taskTabs.get(command.taskId)).catch(() => null)
+        : await kelikTab(null));
     if (opened && opened.id != null && /^https?:/.test(opened.url || command.url || "")) {
       for (let i = 0; i < 20; i += 1) {
         const t = await chrome.tabs.get(opened.id).catch(() => null);
@@ -417,14 +488,33 @@ async function runInTab(command) {
   }
 }
 
+// Single poll loop + heartbeat + backoff (drop/connect loop
+// fix): the keepalive alarm used to reset `polling` and spawn
+// a SECOND long-poll loop every 30s; competing pollers split
+// commands and flapped status. Now: one loop ever, a 10s
+// heartbeat ping (so a long task never looks disconnected),
+// and exponential backoff with jitter when the app is down.
+let heartbeatTimer = null;
+function startHeartbeat() {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(async () => {
+    const { token, needsRepair } = await getState().catch(() => ({}));
+    if (token && !needsRepair) bridgeFetch("/ping").catch(() => {});
+  }, 10000);
+}
 async function pollLoop() {
-  if (polling) return;
+  if (polling) return; // single socket, always
   polling = true;
+  startHeartbeat();
+  let backoffMs = 1000;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   while (!stopped) {
     const { token, paused, needsRepair } = await getState();
-    if (!token || needsRepair) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+    if (!token || needsRepair) { await wait(15000); continue; }
     try {
       const next = await bridgeFetch("/next");
+      if (next && next.needsRepair) { await wait(15000); continue; }
+      backoffMs = 1000; // success resets backoff
       if (next && next.mirrorWanted && !mirrorOn) startMirror(null).catch(() => {});
       if (next && !next.mirrorWanted && mirrorOn) stopMirror().catch(() => {});
       if (next && next.id && next.command) {
@@ -434,14 +524,17 @@ async function pollLoop() {
         await bridgeFetch("/result", { method: "POST", body: JSON.stringify({ id: next.id, result }) });
       }
     } catch {
-      // Kelik app not running: wait quietly, retry. Nothing leaves the PC.
-      await new Promise((r) => setTimeout(r, 4000));
+      // Kelik app not running: back off 1s -> 30s cap + jitter,
+      // quietly. Nothing leaves the PC.
+      await wait(backoffMs + Math.floor(Math.random() * 500));
+      backoffMs = Math.min(backoffMs * 2, 30000);
     }
   }
   polling = false;
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => { frameSnapshots.delete(tabId); if (tabId === kelikTabId) kelikTabId = null; });
+chrome.tabs.onRemoved.addListener((tabId) => { frameSnapshots.delete(tabId); if (tabId === kelikTabId) kelikTabId = null;
+  for (const [tid, bound] of taskTabs) if (bound === tabId) taskTabs.delete(tid); });
 // Pairing persistence: token in chrome.storage.local survives
 // Chrome restart + extension update. MV3 workers sleep, so an
 // alarm wakes us to reconnect by itself — no new code, ever,
@@ -452,7 +545,9 @@ function ensureKeepalive() {
   } catch { /* alarms optional in older Chrome */ }
 }
 chrome.alarms?.onAlarm.addListener((alarm) => {
-  if (alarm.name === "kelik-keepalive") { polling = false; pollLoop(); }
+  // Wake only: never spawn a second poll loop. If the loop is
+  // alive, the alarm just proves the worker is awake.
+  if (alarm.name === "kelik-keepalive") { startHeartbeat(); pollLoop(); }
 });
 chrome.runtime.onInstalled.addListener(() => { ensureKeepalive(); pollLoop(); });
 chrome.runtime.onStartup.addListener(() => { ensureKeepalive(); pollLoop(); });
@@ -499,7 +594,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true, paused: Boolean(msg.paused) });
       } else if (msg.type === "kelik-reconnect") {
         // One-tap repair from popup: wake worker, ping bridge.
-        polling = false; ensureKeepalive(); pollLoop();
+        // Single loop: pollLoop() no-ops if already polling.
+        ensureKeepalive(); startHeartbeat(); pollLoop();
         const { token } = await getState();
         let connected = false;
         if (token) { try { connected = Boolean((await bridgeFetch("/ping")).ok); } catch {} }

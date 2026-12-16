@@ -1,3 +1,8 @@
+## [3.20.61] — TEST (parallel tasks separate tabs + Chrome connection stability + cursor, 2026-12-16)
+- Task loop fixed: every command is its own task in its own fresh Kelik tab (orange Kelik group, old tab untouched/not closed, switch to new). Two tasks run parallel with independent cancel/status; mirror tab strip switches the streamed tab without disturbing either task. Persistent retry stays inside its own task; Stop button stops the most recent task only; a timed-out task is cancelled instead of retrying in the background.
+- Chrome connection drop/connect loop fixed: single poll loop (keepalive alarm no longer spawns competing pollers), 10s heartbeat so long tasks never look disconnected, exponential backoff with jitter when the app is down, single mirror WebSocket with backoff reconnect, stable 90s connected window.
+- Extension 1.6.0 (reload once in chrome://extensions).
+
 ## 3.20.60 — TEST (app buttons dead + blank Not found fix, 2026-12-16)
 - Root cause: a literal newline inside a string in the voice page script killed the whole script — no button handler ever attached (hamburger, Open Kelik Browser, Test mic/mouse/voice, call, attach, Send all dead), and Send submitted natively to "/?" which showed a blank "Not found".
 - Fixed the script; every shipped page (voice, browser panel, Studio, Settings, login) now has a parse guard test plus button-handler wiring test so a dead page cannot ship again.

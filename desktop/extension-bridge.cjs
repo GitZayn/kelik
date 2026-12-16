@@ -249,8 +249,17 @@ function createExtensionBridge(options = {}) {
     socket.on("error", () => onClose && onClose());
   }
 
-  const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 45000;
+  // Stable status: extension heartbeats every 10s and long-polls
+  // 25s; 90s window means one missed beat never flaps the
+  // status connected -> offline -> connected (drop loop).
+  const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.0");
+  const versionLt = (a, b) => {
+    const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
+    for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
+    return false;
+  };
   function status() {
     const isConnected = connected();
     const state = !tokenHash ? "not-paired"
@@ -262,8 +271,8 @@ function createExtensionBridge(options = {}) {
       connected: isConnected,
       paused,
       state,
-      statusLabel: state === "connected" && extVersion && extVersion < "1.3.0"
-        ? "Chrome connected but the Kelik extension is old — reload it in chrome://extensions (Developer mode → Reload), then the cursor will show"
+      statusLabel: state === "connected" && extVersion && versionLt(extVersion, bundledExtVersion)
+        ? `Chrome connected but the Kelik extension is old (${extVersion}, bundled ${bundledExtVersion}) — reload it in chrome://extensions (Developer mode → Reload), then the cursor will show`
         : state === "connected" && extHostAccess === false
         ? "Chrome connected but site access is off — extension popup → Allow site access, then reload the page"
         : state === "connected" ? "Chrome connected — Kelik works in your Chrome"
@@ -278,8 +287,9 @@ function createExtensionBridge(options = {}) {
       pairCodeActive: Boolean(pairCode && pairCode.expiresAt > Date.now()),
       extensionVersion: extVersion || undefined,
       hostAccess: extHostAccess,
-      needsExtensionUpdate: Boolean(tokenHash && extVersion && extVersion < "1.3.0"),
-      cursorReady: Boolean(isConnected && extVersion >= "1.3.0" && extHostAccess !== false),
+      needsExtensionUpdate: Boolean(tokenHash && extVersion && versionLt(extVersion, bundledExtVersion)),
+      bundledExtensionVersion: bundledExtVersion,
+      cursorReady: Boolean(isConnected && extVersion && !versionLt(extVersion, bundledExtVersion) && extHostAccess !== false),
     };
   }
 
@@ -333,13 +343,18 @@ function createExtensionBridge(options = {}) {
 
   /** Send one command to the extension; resolves its raw result. */
   function command(cmd, timeoutMs = COMMAND_TIMEOUT_MS) {
+    // Cancelled task: its commands never reach Chrome again.
+    const signal = cmd && cmd.__signal;
+    if (signal && signal.aborted)
+      return Promise.resolve({ ok: false, cancelled: true, error: "Task cancelled — naya kaam shuru hai." });
+    const { __signal, ...wire } = cmd || {};
     // Test seam: an injected sender stands in for the paired
     // extension (sandbox proof, never a real Chrome claim).
-    if (typeof options.sendCommand === "function") return options.sendCommand(cmd, timeoutMs);
+    if (typeof options.sendCommand === "function") return options.sendCommand(wire, timeoutMs);
     if (!tokenHash) return Promise.resolve({ ok: false, error: "Chrome extension is not paired.", notPaired: true });
     if (paused && cmd.type !== "ping") return Promise.resolve({ ok: false, error: "You pressed Stop / took control in Chrome, so Kelik is paused there. Press Resume in the Kelik extension popup, then ask again.", paused: true });
     return new Promise((resolve) => {
-      const entry = { id: nextId++, command: cmd, resolve, timer: null };
+      const entry = { id: nextId++, command: wire, taskId: wire.taskId, resolve, timer: null };
       entry.timer = setTimeout(() => {
         const qi = queue.indexOf(entry); if (qi >= 0) queue.splice(qi, 1);
         waiting.delete(entry.id);
@@ -350,8 +365,25 @@ function createExtensionBridge(options = {}) {
     });
   }
 
-  const snapshot = async () => {
-    const r = await command({ type: "read-page" }, 10000);
+  /** Drop every queued (not yet sent) command of a cancelled
+   * task so the old task can never act after the new one. */
+  function cancelTask(taskId) {
+    let dropped = 0;
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      if (queue[i].taskId === taskId) {
+        const [entry] = queue.splice(i, 1);
+        clearTimeout(entry.timer); dropped += 1;
+        entry.resolve({ ok: false, cancelled: true, error: "Task cancelled — naya kaam shuru hai." });
+      }
+    }
+    return dropped;
+  }
+  const snapshot = async (cmd) => {
+    // Parallel tasks: read only this task's own tab.
+    const r = await command({ type: "read-page",
+      taskId: cmd && typeof cmd.taskId === "number" ? cmd.taskId : undefined,
+      useCurrentTab: Boolean(cmd && cmd.useCurrentTab),
+      __signal: cmd ? cmd.__signal : undefined }, 10000);
     return r && r.ok ? r.page : null;
   };
   const changed = (a, b) => Boolean(a && b) && (a.url !== b.url || a.title !== b.title || a.fingerprint !== b.fingerprint);
@@ -361,6 +393,8 @@ function createExtensionBridge(options = {}) {
    * change in the user's Chrome tab.
    */
   async function act(cmd) {
+    if (cmd.__signal && cmd.__signal.aborted)
+      return { ok: false, cancelled: true, verified: false, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     // Consent/captcha boundaries (3.20.51): never silently accept
     // marketing/tracking consent; captcha is always the user's.
     if (cmd.type === "click" && !cmd.consentConfirmed
@@ -380,21 +414,21 @@ function createExtensionBridge(options = {}) {
       if (!root) return { ok: false, verified: false, layer: "none",
         message: `Kelik only opens a named website directly, not ${cmd.url}. Search, videos and compose are done step by step on the page.` };
       cmd = { ...cmd, url: root };
-      if (lastOpen.url === cmd.url && Date.now() - lastOpen.at < 3000)
+      if (!cmd.freshTab && lastOpen.url === cmd.url && Date.now() - lastOpen.at < 3000)
         return { ok: true, verified: true, layer: "structure", reused: true,
           message: `Already open in your Chrome — reusing the same tab: ${cmd.url}` };
-      if (lastOpen.inFlight && lastOpen.url === cmd.url) return lastOpen.inFlight;
+      if (!cmd.freshTab && lastOpen.inFlight && lastOpen.url === cmd.url) return lastOpen.inFlight;
       const run = (async () => {
       // Current tab: same host already open -> act there,
       // never refresh/navigate away (state preserved).
-      const cur = await snapshot().catch(() => null);
+      const cur = cmd.freshTab ? null : await snapshot(cmd).catch(() => null);
       const wantHost = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-      if (cur && wantHost && String(cur.url || "").includes(wantHost))
+      if (!cmd.freshTab && cur && wantHost && String(cur.url || "").includes(wantHost))
         return { ok: true, verified: true, layer: "structure", reused: true, page: cur,
           message: `Already on ${cur.title || cmd.url} in your Chrome — working on this tab, no reload.` };
       const r = await command(cmd);
       if (!r.ok) return r;
-      const page = await snapshot();
+      const page = await snapshot(cmd);
       const host = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
       const verified = Boolean(page && host && page.url.includes(host));
       const out = verified
@@ -409,23 +443,23 @@ function createExtensionBridge(options = {}) {
       try { return await run; } finally { if (lastOpen.inFlight === run) lastOpen.inFlight = null; }
     }
     if (cmd.type === "click") {
-      const before = await snapshot();
+      const before = await snapshot(cmd);
       const r = await command(cmd);
       if (!r.ok) return { ...r, message: r.error || `I could not find "${cmd.label}" in your Chrome tab. Nothing was clicked.` };
       await new Promise((res) => setTimeout(res, 700));
-      const after = await snapshot();
+      const after = await snapshot(cmd);
       const verified = changed(before, after) || Boolean(r.stateChanged);
       return verified
-        ? { ok: true, clicked: true, verified: true, layer: "structure", message: `Clicked ${cmd.label} in your Chrome.`, page: after, cursorMoved: r.cursorMoved !== false }
-        : { ok: false, clicked: true, verified: false, layer: "structure", message: `I clicked ${cmd.label} in your Chrome but the page did not change, so I couldn't confirm it worked.`, cursorMoved: r.cursorMoved !== false };
+        ? { ok: true, clicked: true, verified: true, layer: "structure", message: `Clicked ${cmd.label} in your Chrome.`, page: after, cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible) }
+        : { ok: false, clicked: true, verified: false, layer: "structure", message: `I clicked ${cmd.label} in your Chrome but the page did not change, so I couldn't confirm it worked.`, cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible) };
     }
     if (cmd.type === "type") {
       const r = await command(cmd);
       if (!r.ok) return { ...r, message: r.error || "I could not type there." };
       const verified = r.valueMatches === true;
       return verified
-        ? { ok: true, typed: true, verified: true, layer: "structure", cursorMoved: r.cursorMoved !== false, charByChar: r.charByChar !== false, message: `Typed into ${r.fieldLabel || "the field"} in your Chrome.` }
-        : { ok: false, typed: Boolean(r.typed), verified: false, layer: "structure", cursorMoved: r.cursorMoved !== false, charByChar: r.charByChar !== false, message: "I typed, but couldn't confirm the text is in the field." };
+        ? { ok: true, typed: true, verified: true, layer: "structure", cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible), charByChar: r.charByChar !== false, message: `Typed into ${r.fieldLabel || "the field"} in your Chrome.` }
+        : { ok: false, typed: Boolean(r.typed), verified: false, layer: "structure", cursorMoved: Boolean(r.cursorMoved && r.cursor && r.cursor.visible), charByChar: r.charByChar !== false, message: "I typed, but couldn't confirm the text is in the field." };
     }
     if (cmd.type === "scroll") {
       const r = await command(cmd);
@@ -508,20 +542,35 @@ function createExtensionBridge(options = {}) {
     // Zain rule: Kelik works in its OWN tab (Kelik group);
     // user tabs untouched unless explicitly "current/this tab".
     const explicitCurrentTab = /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
-    const actOwn = (cmd) => act({ ...cmd, useCurrentTab: explicitCurrentTab });
+    // One task at a time: this plan's task signal cancels every
+    // step when a newer command arrives. First site-open of a
+    // task uses a FRESH Kelik tab — never the previous task's
+    // tab, so old work is never redone in the same tab.
+    const task = plan.__task || options2.task || null;
+    const signal = task ? task.signal : null;
+    if (signal && signal.aborted)
+      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+    let freshTabPending = !explicitCurrentTab;
+    const actOwn = (cmd) => {
+      const freshTab = Boolean(freshTabPending && cmd.type === "open-url");
+      if (freshTab) freshTabPending = false;
+      return act({ ...cmd, useCurrentTab: explicitCurrentTab, freshTab,
+        taskId: task ? task.id : undefined, __signal: signal });
+    };
     const target = String(plan.target || "").trim();
     const request = String(plan.request || "");
     // Step-by-step adapter over the extension commands: the
     // visible cursor in the user's Chrome clicks/types one
     // verified step at a time (unified snapshot eIDs).
     const stepAdapter = {
+      signal,
       settleMs: options2.stepSettleMs,
       open: async (url) => {
         const r = await actOwn({ type: "open-url", url });
         return { ok: Boolean(r.ok), error: r.message };
       },
       snapshot: async (hint) => {
-        const r = await command({ useCurrentTab: explicitCurrentTab, type: "read-page", snapshotOpts: { taskHint: hint || "" } }, 15000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, type: "read-page", taskId: task ? task.id : undefined, __signal: signal, snapshotOpts: { taskHint: hint || "" } }, 15000);
         return r && r.ok ? r.page : null;
       },
       clickElement: async (id, label) => {
@@ -540,16 +589,16 @@ function createExtensionBridge(options = {}) {
         const r = await actOwn({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
-      scroll: async (direction) => act({ type: "scroll", direction }),
-      reload: async () => act({ type: "reload" }),
+      scroll: async (direction) => actOwn({ type: "scroll", direction }),
+      reload: async () => actOwn({ type: "reload" }),
       tryCaptchaCheckbox: async () => {
-        const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox" }, 20000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox", taskId: task ? task.id : undefined, __signal: signal }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };
       },
       narrate: options2.narrate || options.narrate,
       askApproval: options2.askApproval || options.askApproval,
     };
-    const stepOut = (result) => ({ ok: result.ok,
+    const stepOut = (result) => ({ ok: result.ok, cancelled: Boolean(result.cancelled),
       message: (result.ok ? `${result.message} (in your Chrome)` : result.message)
         + stepTicks(result),
       steps: result.steps, askUser: result.askUser,
@@ -628,13 +677,13 @@ function createExtensionBridge(options = {}) {
         if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
       }
       const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(request);
-      const r = await act({ type: "fill-form", details, urdu });
+      const r = await actOwn({ type: "fill-form", details, urdu });
       return { ok: r.ok, message: r.message, verification: { verified: Boolean(r.verified),
         evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
     }
     if (plan.kind === "mouse") {
       const siteUrl = namedSiteFromRequest(request);
-      if (siteUrl) await act({ type: "open-url", url: siteUrl });
+      if (siteUrl) await actOwn({ type: "open-url", url: siteUrl });
       if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
         return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
       if (/\bsubscribe\b/i.test(request) || /\bsubscribe\b/i.test(target))
@@ -657,7 +706,7 @@ function createExtensionBridge(options = {}) {
           .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
           .replace(/\s+(button|link)$/, "").replace(/\s+/g, " ").trim();
         if (label && !/^(button|link)$/.test(label)) {
-          const r = await act({ type: "click", label });
+          const r = await actOwn({ type: "click", label });
           return { ok: r.ok, message: r.message };
         }
       }
@@ -731,7 +780,11 @@ function createExtensionBridge(options = {}) {
       return;
     }
     if (req.method === "GET" && url.pathname === "/next") {
-      if (queue.length) { flushPollers(); const entry = queue.shift(); if (entry) { waiting.set(entry.id, entry); json(res, 200, { id: entry.id, command: entry.command, mirrorWanted }); } return; }
+      if (queue.length) { const entry = queue.shift(); if (entry) { waiting.set(entry.id, entry); json(res, 200, { id: entry.id, command: entry.command, mirrorWanted }); } return; }
+      // Single poll socket: a new long-poll replaces any stale
+      // one (worker restarted / alarm woke a second loop), so
+      // commands are never split across competing pollers.
+      while (pollers.length) { const stale = pollers.shift(); json(stale, 200, { id: null, command: null, mirrorWanted, replaced: true }); }
       pollers.push(res);
       const timer = setTimeout(() => {
         const i = pollers.indexOf(res); if (i >= 0) pollers.splice(i, 1);
@@ -833,7 +886,7 @@ function createExtensionBridge(options = {}) {
     return act({ type: "secure-password", password: String(password || ""), submit: Boolean(submit) });
   }
 
-  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword,
+  return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword, cancelTask,
     setPaused: (p) => { paused = Boolean(p); },
     setMirrorWanted: (w) => {
       mirrorWanted = Boolean(w);
@@ -846,7 +899,7 @@ function createExtensionBridge(options = {}) {
     getMirror: () => ({ ok: Boolean(mirrorFrame) || Boolean(mirrorProducer), mirrorWanted,
       frame: mirrorFrame, tabs: mirrorTabs, selectedId: mirrorSelected,
       stats: mirrorStats, streaming: Boolean(mirrorProducer), userControl,
-      connected: Boolean(lastSeenAt && Date.now() - lastSeenAt < 30000), paused,
+      connected: connected(), paused,
       stale: mirrorStats ? Date.now() - mirrorStats.at > 4000
         : mirrorFrame ? Date.now() - mirrorFrame.at > 4000 : true }),
     mirrorTicket: () => { const t = randomBytes(18).toString("hex");

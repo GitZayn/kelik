@@ -21,6 +21,7 @@
  */
 const { createServer } = require("node:http");
 const { cleanUserError, cleanUserMessage } = require("./error-log.cjs");
+const { createTaskManager } = require("./task-manager.cjs");
 
 function withTimeout(promise, ms, label) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label + " timed out after " + Math.round(ms/1000) + " seconds.")), ms))]);
@@ -143,6 +144,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     throw new Error("Kelik desktop: voice interface module is missing. Run npm run build in the Kelik folder first.");
   }
   let session = voice.createVoiceSession();
+  // Parallel tasks, separate tabs (Zain loop fix): each command
+  // is its own task in its own fresh Kelik tab; cancelling one
+  // never touches the other. No shared-tab interleaving.
+  const tasks = options.tasks || createTaskManager();
   // Hearing engine (Whisper) install state for progress polling.
   const engineState = { installing: false, percent: 0, error: "" };
   // Error log: real error to the log file (options.onError),
@@ -449,6 +454,23 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       });
       return;
     }
+    if (req.method === "POST" && req.url === "/api/task/stop") {
+      readBody(req, async (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        // Independent cancel: {taskId} stops only that task;
+        // no id stops the most recent one. Others keep running.
+        const stopped = typeof d.taskId === "number"
+          ? tasks.cancel(d.taskId, "stop") : tasks.cancelCurrent("stop");
+        json(res, 200, { ok: true, stopped: Boolean(stopped), taskId: stopped ? stopped.id : null,
+          tasks: tasks.status(),
+          reply: stopped ? "Ye kaam rok diya — doosra kaam apni tab mein chalta rahega." : "Koi kaam chal hi nahi raha tha." });
+      });
+      return;
+    }
+    if (req.method === "GET" && req.url === "/api/task/status") {
+      json(res, 200, { ok: true, tasks: tasks.status() });
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/speak/stop") {
       readBody(req, async () => {
         const stopped = typeof options.stopSpeak === "function" ? Boolean(options.stopSpeak()) : false;
@@ -638,6 +660,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       readBody(req, async (body) => {
         try {
           const data = JSON.parse(body || "{}");
+          // New command = NEW parallel task, fresh tab/context.
+          // Previous tasks keep running in their own tabs.
+          // Permission answers continue the most recent task.
+          const isAnswer = typeof data.answer === "string" && data.answer;
+          const task = isAnswer ? (tasks.current() || tasks.begin("permission-answer"))
+            : tasks.begin(typeof data.text === "string" ? data.text : "command");
+          data.__task = task;
           // Conversation context: continue this chat, never reset.
           let chatTurns = [];
           try {
@@ -827,7 +856,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             try {
-              const agent = await withTimeout(options.runAgent(goalWithContext(data.text.trim())), 75000, "Agent brain");
+              const agent = await withTimeout(options.runAgent(goalWithContext(data.text.trim()), task), 75000, "Agent brain")
+                .catch((e) => { if (/timed out/.test(String(e && e.message))) tasks.cancel(task.id, "timeout"); throw e; });
               if (agent && agent.handled) {
                 if (agent.brain) logError("agent_brain_route", new Error(String(agent.brain)), req.url);
                 json(res, 200, {
@@ -884,9 +914,22 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
               if (!execution) {
               const runOnce = async (plan) => {
+                if (task.cancelled()) return task.result();
+                plan.__task = task;
                 try {
-                  return await withTimeout(onApproved(plan), 150000, "Action");
+                  const r = await withTimeout(onApproved(plan), 150000, "Action");
+                  // Superseded while running: never report the
+                  // old task's result as if it still matters.
+                  if (task.cancelled() && !(r && r.ok)) return task.result();
+                  return r;
                 } catch (error) {
+                  // Timeout must STOP the background task, not
+                  // leave it retrying in the tab (loop cause).
+                  if (/timed out/.test(String(error && error.message))) {
+                    tasks.cancel(task.id, "timeout");
+                    return { ok: false, cancelled: true, taskId: task.id,
+                      message: "Ye kaam bohot dair se chal raha tha, maine sirf yehi rok diya hai — doosra kaam apni tab mein chalta rahega. Dobara bolo to fresh tab se shuru karunga." };
+                  }
                   logError("action_failed", error, "/api/voice");
                   return { ok: false, message: cleanUserError(error) };
                 }
@@ -962,8 +1005,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             execution,
             needsPermission: turn.needsPermission,
             readyToRun: turn.readyToRun,
-            plan: executedPlan,
+            plan: executedPlan ? { ...executedPlan, __task: undefined } : executedPlan,
             ...(retryInfo ? { retried: true, firstPlanKind: turn.plan.kind } : {}),
+            taskId: task.id, cancelled: Boolean(execution && execution.cancelled),
+            tasks: tasks.status(),
             card: voice.pendingPermissionCard(session),
           });
         } catch (e) {

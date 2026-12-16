@@ -395,8 +395,8 @@
     var r = el.getBoundingClientRect();
     var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
     var ensure = window.__kelikEnsureCursor;
-    try { if (ensure && r.width) ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
-    await wait(1400); // cursor glide (1.1s) arrives before the click
+    var cursorAck = null;
+    try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2); } catch (e) { /* cursor must never kill the click */ }
     if (window.__kelikUserControl || window.__kelikStop) {
       window.__kelikStop = false;
       return { clicked: false, verified: false, found: true, layer: "structure", label: label, stopped: true };
@@ -418,13 +418,14 @@
     } catch (e) { stateAfter = "gone"; }
     var verified = before.url !== after.url || before.title !== after.title
       || before.hash !== after.hash || stateBefore !== stateAfter;
-    return { clicked: true, verified: verified, found: true, layer: "structure", label: label };
+    return { clicked: true, verified: verified, found: true, layer: "structure", label: label,
+      cursor: cursorAck, cursorMoved: Boolean(cursorAck && cursorAck.visible && cursorAck.moved) };
   }
   // Cursor helpers the verbatim click-by-id expects: the real
   // labelled cursor glides to the target before the click.
-  window.__kelikEnsureCursor = (label, x, y) => {
-    glideTo(x - 4, y - 4, String(label || "Kelik").replace(/^Kelik:\s*/, ""));
-    return ensureCursor();
+  window.__kelikEnsureCursor = async (label, x, y) => {
+    await glideTo(x - 4, y - 4, String(label || "Kelik").replace(/^Kelik:\s*/, ""));
+    return showCursor(String(label || "Kelik").replace(/^Kelik:\s*/, "")).cursor;
   };
   window.__kelikPageSnapshot = () => ({
     url: location.href, title: document.title, hash: fingerprint(),
@@ -499,6 +500,7 @@
       if (cursorTag) cursorTag.textContent = label ? `Kelik: ${label}` : "Kelik";
       const from = { ...cursorPos };
       const start = Date.now();
+      const dist = Math.hypot(x - from.x, y - from.y);
       const duration = 1100;
       // Timer, not rAF: Chrome pauses rAF when its window is
       // behind the Kelik app, which froze the mouse mid-glide.
@@ -509,7 +511,7 @@
         if (cursorHost) cursorHost.style.setProperty(
           "transform", `translate(${cursorPos.x}px,${cursorPos.y}px)`, "important");
         if (t < 1) setTimeout(step, 16);
-        else setTimeout(resolve, 250);
+        else setTimeout(() => resolve({ ...showCursor(label).cursor, moved: dist > 4, distance: Math.round(dist) }), 250);
       };
       step();
     });
@@ -523,7 +525,7 @@
       && r.left < window.innerWidth && r.top < window.innerHeight
       && getComputedStyle(cursorHost).visibility !== "hidden"
       && getComputedStyle(cursorHost).display !== "none");
-    return { ok: visible, cursor: { ...cursorPos, visible } };
+    return { ok: visible, cursor: { ...cursorPos, visible, moved: false } };
   }
 
   // Every name a control answers to (YouTube: aria-label
@@ -726,7 +728,7 @@
       cursorVisible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) };
   }
 
-  async function handle(cmd) {
+  async function handleInner(cmd) {
     switch (cmd.type) {
       case "read-page":
         showCursor("reading page");
@@ -755,13 +757,14 @@
         await new Promise((r) => setTimeout(r, 350));
         const rect = el.getBoundingClientRect();
         const beforeFp = fingerprint();
-        await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, `click ${cmd.label}`);
+        const clickAck = await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, `click ${cmd.label}`);
         el.focus && el.focus();
         el.click();
         // Reply fast: a navigating click destroys this script, and
         // the bridge verifies the change with its own snapshot.
         await new Promise((r) => setTimeout(r, 60));
-        return { ok: true, layer: "structure", clicked: labelOf(el), cursorMoved: true, stateChanged: fingerprint() !== beforeFp };
+        return { ok: true, layer: "structure", clicked: labelOf(el), cursor: clickAck,
+          cursorMoved: Boolean(clickAck.visible && clickAck.moved), stateChanged: fingerprint() !== beforeFp };
       }
       case "type": {
         // Step-by-step: snapshot eID first, then field label;
@@ -781,7 +784,7 @@
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         await new Promise((r) => setTimeout(r, 300));
         const rect = el.getBoundingClientRect();
-        await glideTo(rect.left + Math.min(90, rect.width / 2) - 4, rect.top + rect.height / 2 - 4,
+        const typeAck = await glideTo(rect.left + Math.min(90, rect.width / 2) - 4, rect.top + rect.height / 2 - 4,
           `type in ${labelOf(el) || "field"}`);
         el.focus();
         try { el.click(); } catch { /* focus is enough */ }
@@ -820,7 +823,8 @@
         }
         return { ok: true, layer: "structure", fieldLabel: labelOf(el) || "the field",
           typed: true, verified: valueMatches, valueMatches,
-          cursorMoved: true, charByChar: true, url: location.href };
+          cursor: typeAck, cursorMoved: Boolean(typeAck.visible && typeAck.moved),
+          charByChar: true, url: location.href };
       }
       case "fill-form":
         return fillForm(cmd.details || {});
@@ -903,13 +907,14 @@
       case "click-at": {
         const x = Math.round((cmd.x || 0.5) * window.innerWidth);
         const y = Math.round((cmd.y || 0.5) * window.innerHeight);
-        await glideTo(x - 4, y - 4, "click");
+        const atAck = await glideTo(x - 4, y - 4, "click");
         const el = document.elementFromPoint(x, y);
         if (!el) return { ok: false, error: "Nothing there to click." };
         const target = el.closest("a,button,[role='button'],input,select,textarea,[onclick]") || el;
         target.focus && target.focus();
         target.click && target.click();
-        return { ok: true, clicked: labelOf(target) || target.tagName, cursorMoved: true };
+        return { ok: true, clicked: labelOf(target) || target.tagName, cursor: atAck,
+          cursorMoved: Boolean(atAck.visible && atAck.moved) };
       }
       case "input-at": {
         // User input forwarded from the Kelik mirror, only
@@ -985,6 +990,21 @@
       default:
         return { ok: false, error: "Extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karo." };
     }
+  }
+
+  // Cursor ack EVERY action: result always carries the real
+  // visible-cursor state after the glide — never a claimed
+  // cursorMoved without the ack to back it.
+  async function handle(cmd) {
+    const result = await handleInner(cmd);
+    if (result && typeof result === "object" && cmd.type !== "working-stop") {
+      const ack = showCursor(cmd.label || cmd.type || "working").cursor;
+      if (!result.cursor) result.cursor = ack;
+      if (result.cursorMoved === undefined)
+        result.cursorMoved = Boolean(result.cursor && result.cursor.visible && result.cursor.moved);
+      result.cursorVisible = Boolean(result.cursor && result.cursor.visible);
+    }
+    return result;
   }
 
   const isTopFrame = window.top === window;

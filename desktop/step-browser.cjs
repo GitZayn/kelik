@@ -416,6 +416,13 @@ function screenChanged(a, b) {
  * decide(snap, ctx) -> {type:"click"|"type"|"scroll"|"wait"|
  *   "done"|"fail", element, label, text, reason, message}
  */
+function taskCancelled(adapter) {
+  return Boolean(adapter && adapter.signal && adapter.signal.aborted);
+}
+function cancelledStepResult(run, decisions, ctx) {
+  return { ok: false, cancelled: true, snap: null, decisions: decisions || [], ctx: ctx || {},
+    message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+}
 async function runDecisionLoop(run, adapter, decide, opts = {}) {
   const maxSteps = Math.max(opts.maxSteps || 18, 60); const deadline = Date.now() + (opts.maxMs || 5*60*1000);
   const decisions = [];
@@ -425,6 +432,9 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
     opts.narration || "Looking at the screen.");
   const seen = new Map();
   for (let i = 0; i < maxSteps; i++) {
+    // New command / Stop cancels THIS task at the next step;
+    // persistent retry belongs to the current task only.
+    if (taskCancelled(adapter)) return cancelledStepResult(run, decisions, ctx);
     const decision = decide(snap, ctx) || { type: "fail",
       reason: "Screen parh kar agla step samajh nahi aaya.",
       message: "I read the screen but couldn't decide the next step, so I stopped instead of guessing." };
@@ -706,7 +716,7 @@ async function playSongOnce(adapter, song) {
     { hint: query, host: "youtube.com", narration: "Looking at YouTube.", maxSteps: 30 });
   await run.verify("video playing", out.ok,
     out.ok ? "It's playing." : "I couldn't confirm it's playing.");
-  return { ok: out.ok, steps: run.steps, decisions: out.decisions,
+  return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions,
     title: resultTitle || undefined, message: out.message,
     verification: { verified: out.ok,
       evidence: out.ok
@@ -789,7 +799,7 @@ async function searchOnce(adapter, query, opts = {}) {
       narration: `Looking at ${siteName}.`, maxSteps: 24 });
   await run.verify("results", out.ok,
     out.ok ? "Results are on screen." : "I couldn't confirm the results.");
-  return { ok: out.ok, steps: run.steps, decisions: out.decisions,
+  return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions,
     message: out.message,
     verification: { verified: out.ok,
       evidence: out.ok
@@ -833,7 +843,7 @@ async function clickSearchStepByStep(adapter) {
   };
   const out = await runDecisionLoop(run, adapter, decide,
     { hint: "search", host: "", narration: "Looking at this tab.", maxSteps: 14 });
-  return { ok: out.ok, steps: run.steps, decisions: out.decisions, message: out.message,
+  return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions, message: out.message,
     verification: { verified: out.ok, evidence: out.ok
       ? "Search clicked on current tab, results page change verified on screen"
       : "search click not confirmed on screen" } };
@@ -1181,7 +1191,7 @@ async function skipAdStepByStep(adapter) {
   };
   const out = await runDecisionLoop(run, adapter, decide,
     { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40 });
-  return { ok: out.ok, steps: run.steps, decisions: out.decisions, message: out.message,
+  return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions, message: out.message,
     verification: { verified: out.ok, evidence: out.ok ? "skip/recovery verified on screen: video playing" : "skip not verified on screen" } };
 }
 
@@ -1196,9 +1206,13 @@ async function persistentRetry(adapter, label, attemptFn) {
   const started = Date.now();
   let last = null;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
+    if (taskCancelled(adapter))
+      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     last = await attemptFn(attempt);
     if (last && last.ok) return last;
-    if (last && (last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
+    if (last && (last.cancelled || last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
+    if (taskCancelled(adapter))
+      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     if (attempt === 4 || Date.now() - started > 5 * 60 * 1000) break;
     if (typeof adapter.narrate === "function")
       adapter.narrate(`Abhi confirm nahi hua — main khud doosre tareeqe se phir try kar raha hun (${attempt + 1}/4). Tumhe dobara kehne ki zaroorat nahi.`);
