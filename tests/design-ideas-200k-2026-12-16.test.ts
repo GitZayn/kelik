@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  DESIGN_PAGE_FOCUS, DESIGN_PALETTES, DESIGN_STYLES,
+  DESIGN_PAGE_FOCUS,
+  ukPriorSectionOrder, DESIGN_PALETTES, DESIGN_STYLES,
   designForBrief, parseDesignDirection,
 } from "../src/engine/design.js";
 import { validateBrief } from "../src/engine/brief.js";
@@ -19,10 +20,10 @@ const idea = (text: string) => ({
 });
 
 describe("explicit design direction from design ideas", () => {
-  it("registry covers all 10 styles, 10 palettes, 10 page focuses", () => {
+  it("registry covers all 10 styles, 10 palettes, 12 page focuses (10 trained + about/booking)", () => {
     expect(DESIGN_STYLES).toHaveLength(10);
     expect(Object.keys(DESIGN_PALETTES)).toHaveLength(10);
-    expect(Object.keys(DESIGN_PAGE_FOCUS)).toHaveLength(10);
+    expect(Object.keys(DESIGN_PAGE_FOCUS)).toHaveLength(12);
     // Styles are distinct systems, not one knob.
     expect(new Set(DESIGN_STYLES.map((s) => s.id)).size).toBe(10);
     expect(new Set(DESIGN_STYLES.map((s) => `${s.hero}/${s.heading}/${s.shape}`)).size)
@@ -73,7 +74,8 @@ describe("explicit design direction from design ideas", () => {
         `Hotel: ${page}, photo-led style, forest and cream palette`));
       expect(p.archetype).toBe("hospitality-events");
       expect(p.pageFocus).toBe(page);
-      expect(p.layout.sectionOrder).toEqual(DESIGN_PAGE_FOCUS[page]?.order);
+      // UK design priors reorder the trained focus order (home: steps -> areas first).
+      expect(p.layout.sectionOrder).toEqual(ukPriorSectionOrder(page, DESIGN_PAGE_FOCUS[page]?.order ?? []));
     }
   });
 

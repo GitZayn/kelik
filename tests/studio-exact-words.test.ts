@@ -11,12 +11,12 @@ const editor = ["editor/ui/admin.js", "editor/ui/parity-remaining.js", "editor/u
 const hosted = ["studio/app.js", "studio/site-tools.js", "studio/parity-screens.js", "studio/parity-remaining.js", "studio/builder.js", "studio/index.html", "studio/admin-shell.js"].map(read).join("\n");
 
 describe("studio exact words (localhost ≡ hosted)", () => {
-  it("39 nav tabs both sides, same labels and order", () => {
+  it("40 nav tabs both sides, same labels and order", () => {
     const nav = read("editor/ui/admin.js").match(/var NAV = \[([\s\S]*?)\];/)?.[1] ?? "";
     const editorLabels = [...nav.matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
     const sidebar = read("studio/index.html").match(/<nav class="side-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
     const hostedLabels = [...sidebar.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => (m[1] as string).replace(/&amp;/g, "&").trim());
-    expect(editorLabels).toHaveLength(39);
+    expect(editorLabels).toHaveLength(40);
     expect(hostedLabels).toEqual(editorLabels);
   });
 

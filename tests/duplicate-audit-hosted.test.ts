@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /* Hosted Studio duplicate-entry audit: the sidebar mirrors the
- * localhost editor Studio NAV exactly (same 39 entries, order,
+ * localhost editor Studio NAV exactly (same 40 entries, order,
  * groups, labels) and every entry opens its OWN screen —
  * Edit/Builder, Comments/Users, Admin/Account & badge and
  * Publish/Deploy plan are separate screens with canonical
@@ -35,6 +35,7 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
       "Dashboard -> dashboard",
       "My Sites -> sites",
       "Create Website -> create",
+      "Design ideas -> design-ideas",
       "Edit -> edit",
       "Builder -> builder",
       "Posts -> posts",
@@ -77,13 +78,13 @@ describe("hosted Studio: sidebar mirrors editor NAV", () => {
     }
     expect(html).toContain('id="tab-sites"');
     expect(html).toContain('id="tab-extensions"');
-    // Exact tab count both sides: 39 sidebar entries, labels and
+    // Exact tab count both sides: 40 sidebar entries, labels and
     // order identical to the editor NAV — no duplicates, no extras.
     const editorNav = editorAdmin.match(/var NAV = \[([\s\S]*?)\];/)?.[1] ?? "";
     const editorLabels = [...editorNav.matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
     const hostedLabels = entries.map((e) => e.split(" -> ")[0]);
-    expect(editorLabels).toHaveLength(39);
-    expect(hostedLabels).toHaveLength(39);
+    expect(editorLabels).toHaveLength(40);
+    expect(hostedLabels).toHaveLength(40);
     expect(hostedLabels).toEqual(editorLabels);
     // No duplicate tab entries outside the sidebar: the phone
     // viewbar is a Builder panel switcher (Preview/Blocks/

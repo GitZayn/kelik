@@ -24,7 +24,7 @@ describe("realtime mirror + input lock", () => {
   it("extension streams screencast frames, Kelik-group tabs only", () => {
     const bg = readFileSync(join(root, "extension/background.js"), "utf8");
     const manifest = JSON.parse(readFileSync(join(root, "extension/manifest.json"), "utf8"));
-    expect(manifest.version).toBe("1.6.2");
+    expect(manifest.version).toBe("1.6.3");
     expect(manifest.permissions).toContain("debugger");
     expect(bg).toContain("Page.startScreencast");
     expect(bg).toContain("screencastFrameAck");
@@ -117,14 +117,15 @@ describe("thinking ticker", () => {
   });
 });
 
-describe("create website -> Studio inside Kelik", () => {
-  it("bare create asks brief questions and opens form, next answer builds", () => {
+describe("create website -> details in chat, no Studio (Zain 2026-12-16)", () => {
+  it("bare create asks brief questions in chat, nothing runs, next answer builds", () => {
     const s0 = createVoiceSession();
     const t1 = handleVoiceUtterance(s0, "create a website");
     expect(t1.reply).toContain("business or website name");
+    expect(t1.reply).toContain("no Studio will open");
     expect(t1.plan.kind).toBe("create-website");
-    expect(t1.plan.target).toBe("__brief_form__");
-    expect(t1.readyToRun).toBe(true);
+    expect(t1.plan.target).toBe("__brief_chat__");
+    expect(t1.readyToRun).not.toBe(true);
     const t2 = handleVoiceUtterance(t1.session,
       "Bright Driving School, automatic lessons in Birmingham, booking and prices, phone 07123456789");
     expect(t2.plan.kind).toBe("create-website");
@@ -141,7 +142,7 @@ describe("create website -> Studio inside Kelik", () => {
     expect(html).not.toContain("google.com/search");
     const exec = readFileSync(join(root, "desktop/execute.cjs"), "utf8");
     const createCase = exec.slice(exec.indexOf('case "create-website"'), exec.indexOf('case "publish"'));
-    expect(createCase).toContain("openStudioCreate");
+    expect(createCase).not.toContain("openStudioCreate");
     expect(createCase).not.toContain("openUrl(openExternal");
   });
 });

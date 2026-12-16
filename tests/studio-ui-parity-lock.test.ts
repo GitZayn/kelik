@@ -20,7 +20,7 @@ const buildStudio = read("scripts/build-studio.mjs");
  * KNOWN_GAPS are defects to close, recorded honestly — a label may
  * only sit there with a reason, and the list must shrink. */
 const CANONICAL_NAV = [
-  "Dashboard", "My Sites", "Create Website",
+  "Dashboard", "My Sites", "Create Website", "Design ideas",
   "Edit", "Builder", "Posts", "Content types", "Pages", "Media",
   "Comments", "Form Inbox",
   "Theme presets", "Installed themes", "Site editor",
@@ -112,9 +112,9 @@ describe("studio UI parity lock (localhost ≡ hosted)", () => {
   it("hosted sidebar order is the editor NAV order exactly", () => {
     const editor = editorNavLabels();
     const hosted = hostedNavLabels();
-    // Exact count both sides (39), no duplicate or extra tabs.
-    expect(editor).toHaveLength(39);
-    expect(hosted).toHaveLength(39);
+    // Exact count both sides (40), no duplicate or extra tabs.
+    expect(editor).toHaveLength(40);
+    expect(hosted).toHaveLength(40);
     expect(hosted).toEqual(editor);
     expect(editor).toEqual(CANONICAL_NAV);
   });

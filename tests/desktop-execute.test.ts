@@ -94,13 +94,18 @@ describe("approved plan execution", () => {
     expect(d.ran).toEqual([]); // no shell, no winget
   });
 
-  it("creates a real website starter and opens it", async () => {
+  it("creates real .kelik source + compiled HTML, details in chat, no Studio", async () => {
     const d = deps();
     const r = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
     expect(r.ok).toBe(true);
-    const file = join(d.home as string, "Documents", "Kelik Websites", "my-bakery", "index.html");
-    expect(existsSync(file)).toBe(true);
-    expect(readFileSync(file, "utf8")).toContain("My Bakery");
+    const dir = join(d.home as string, "Documents", "Kelik Websites", "my-bakery");
+    expect(existsSync(join(dir, "index.html"))).toBe(true);
+    expect(existsSync(join(dir, "index.kelik"))).toBe(true);
+    expect(readFileSync(join(dir, "index.html"), "utf8")).toContain("My Bakery");
+    expect(r.message).toContain("Studio nahi khula");
+    expect(r.message).toMatch(/proof \d+\/\d+/);
+    expect(d.studioOpened).toEqual([]);
+    expect(d.opened).toEqual([]);
   });
 
   it("physical mouse/keyboard are next update; in-browser scroll still works", async () => {
@@ -162,8 +167,8 @@ describe("approved plan execution", () => {
     expect(site.message).toContain("couldn't open https://youtube.com/");
     const created = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
     expect(created.ok).toBe(true);
-    // Create website stays inside Kelik Studio — never browser/search/file URL.
-    expect(d.studioOpened.length).toBeGreaterThan(0);
+    // Zain 2026-12-16: no Studio open, details in chat — never browser/search/file URL.
+    expect(d.studioOpened).toEqual([]);
     expect(d.opened.some((u) => u.startsWith("file:"))).toBe(false);
   });
 

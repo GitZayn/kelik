@@ -265,20 +265,25 @@ describe("learning feedback loop — notes change behaviour (Zain 21:05)", () =>
     ({ at: Date.now(), heard, understood: kind, result: "not done", ok: false });
 
   it("not-done twice -> ask/alternate route, not same failure", () => {
-    const history = [fail("click subscribe", "mouse"), fail("click subscribe", "mouse")];
-    const advice = repeatedFailureAdvice(history, "click subscribe", "mouse");
+    // Subscribe is deterministic/idempotent: never blocked by
+    // advice (Zain PC 2026-12-16). Generic clicks still ask.
+    expect(repeatedFailureAdvice(
+      [fail("click subscribe", "mouse"), fail("click subscribe", "mouse")],
+      "click subscribe", "mouse")).toBeNull();
+    const history = [fail("click checkout", "mouse"), fail("click checkout", "mouse")];
+    const advice = repeatedFailureAdvice(history, "click checkout", "mouse");
     expect(advice?.count).toBe(2);
     expect(advice?.advice).toContain("won't repeat it blindly");
     expect(advice?.advice).toContain("Which website");
     // Once is not enough; junk never triggers.
-    expect(repeatedFailureAdvice([history[0]!], "click subscribe", "mouse")).toBeNull();
+    expect(repeatedFailureAdvice([history[0]!], "click checkout", "mouse")).toBeNull();
     expect(repeatedFailureAdvice([fail("Next mouse", "mouse"), fail("Next mouse", "mouse")], "Next mouse", "mouse")).toBeNull();
   });
 
   it("server: second failure asks instead of executing a third blind try", async () => {
     const { createKelikDesktopServer } = require("../desktop/server.cjs");
     const voice = await import("../src/agent/voice-interface.js");
-    const history = [fail("click subscribe", "mouse"), fail("click subscribe", "mouse")];
+    const history = [fail("click checkout", "mouse"), fail("click checkout", "mouse")];
     let executions = 0;
     const server = createKelikDesktopServer(voice, "test",
       async () => { executions += 1; return { ok: false, message: "not found" }; },
@@ -289,7 +294,7 @@ describe("learning feedback loop — notes change behaviour (Zain 21:05)", () =>
       const port = (server.address() as { port: number }).port;
       const res = await (await fetch(`http://127.0.0.1:${port}/api/voice`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: "click subscribe" }),
+        body: JSON.stringify({ text: "click checkout" }),
       })).json() as any;
       expect(executions).toBe(0);
       expect(res.execution.ok).toBe(false);
