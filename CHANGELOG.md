@@ -1,3 +1,9 @@
+## 3.20.60 — TEST (app buttons dead + blank Not found fix, 2026-12-16)
+- Root cause: a literal newline inside a string in the voice page script killed the whole script — no button handler ever attached (hamburger, Open Kelik Browser, Test mic/mouse/voice, call, attach, Send all dead), and Send submitted natively to "/?" which showed a blank "Not found".
+- Fixed the script; every shipped page (voice, browser panel, Studio, Settings, login) now has a parse guard test plus button-handler wiring test so a dead page cannot ship again.
+- Server never blank: unknown page routes and query-string URLs ("/voice?x", "/settings?x", old bookmarks) fall back to the Kelik home page; unknown API routes stay JSON.
+- Thinking/working ticker and status pill are click-through (pointer-events none) so they can never block a button.
+
 ## 3.20.59 — TEST (task outcome/step logging, 2026-12-16)
 - Every browser task now logs its outcome and each step's success/failure with a reason (done, captcha, pairing, secure-card, permission, user-control, not-found, timeout, network, unverified, refused) to kelik-tasks.log on this PC — logic failures like a search leak, unknown fill-form or missing cursor are visible with the step they died on, not just crash errors.
 - Redacted always: plan kind, surface (Chrome/Kelik Browser), target host only, step actions and verified flags. Raw command, typed text, emails, passwords, tokens and full URLs are never logged.

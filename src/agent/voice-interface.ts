@@ -1513,8 +1513,8 @@ export function voiceInterfaceHtml(version = ""): string {
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #e85d3d;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   /* Thinking/working status: compact ticker fixed at the
      bottom, just above the message bar — never in the hero. */
-  #status{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
-  #stepLog{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
+  #status{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
+  #stepLog{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
   #stateLine{display:none}
   @media(min-width:900px){body.sidebar-open #status,body.sidebar-open #stepLog{left:336px}}
   #heard{color:#6f7d72;min-height:22px;text-align:center}
@@ -1533,8 +1533,8 @@ export function voiceInterfaceHtml(version = ""): string {
   @media (max-width:480px){.bubble{max-width:88%}}
   .pointWrap{position:relative;display:block;max-width:420px;margin:4px 0 6px}.pointWrap img{display:block;width:100%;border-radius:12px}.pointCursor{position:absolute;width:34px;height:34px;pointer-events:none;transition:left 1.1s ease,top 1.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}.bubble img.attached{display:block;max-width:min(320px,100%);max-height:320px;object-fit:contain;width:auto;height:auto;border-radius:12px;margin:4px 0 6px;cursor:zoom-in}
   .bubble .attachedName{display:block;font-size:12px;line-height:1.3;opacity:.75;margin:0 0 4px;overflow-wrap:anywhere}
-  #attachPreview{display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
-  #attachPreview .chip{display:flex;flex-direction:column;gap:6px;align-items:flex-start;width:fit-content;max-width:min(360px,100%);margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:10px;text-align:left;box-shadow:0 14px 40px rgba(23,53,43,.25)}
+  #attachPreview{pointer-events:none;display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
+  #attachPreview .chip{pointer-events:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-start;width:fit-content;max-width:min(360px,100%);margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:10px;text-align:left;box-shadow:0 14px 40px rgba(23,53,43,.25)}
   #attachPreview img{width:auto;height:auto;max-width:min(320px,100%);max-height:min(320px,50vh);object-fit:contain;border-radius:10px;display:block;cursor:zoom-in}
   #attachPreview .attachMeta{display:flex;gap:8px;align-items:center;width:100%;min-width:0}
   #attachPreview .fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#52665a}
@@ -1673,7 +1673,7 @@ var statusEl=document.getElementById("status"),heardEl=document.getElementById("
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
 var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="";
 var stepLines=[];var currentChatId=null;
-function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
+function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
 function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);if(timedOut&&e)e.kelikTimeout=true;throw e})}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;
@@ -2053,6 +2053,7 @@ function showAttach(name,thumb){document.getElementById("attachName").textConten
 function openImageLightbox(src){if(!src)return;var box=document.getElementById("imageLightbox");document.getElementById("imageLightboxImg").src=src;box.style.display="flex"}
 function closeImageLightbox(){var box=document.getElementById("imageLightbox");box.style.display="none";document.getElementById("imageLightboxImg").removeAttribute("src")}
 document.getElementById("imageLightbox").addEventListener("click",closeImageLightbox);
+document.getElementById("imageLightboxClose").addEventListener("click",function(e){e.stopPropagation();closeImageLightbox()});
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeImageLightbox()});
 document.getElementById("attachThumb").addEventListener("click",function(){var im=document.getElementById("attachThumb");if(im.getAttribute("src"))openImageLightbox(pendingAttach&&pendingAttach.dataUrl?pendingAttach.dataUrl:im.src)});
 function setAttachFile(file){

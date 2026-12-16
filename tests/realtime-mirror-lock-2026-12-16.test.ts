@@ -110,9 +110,9 @@ describe("persistent retry truly", () => {
 describe("thinking ticker", () => {
   it("status + step ticker fixed bottom above message bar, not hero", () => {
     const html = voiceInterfaceHtml("3.20.58");
-    expect(html).toContain("#status{position:fixed");
+    expect(html).toContain("#status{pointer-events:none;position:fixed");
     expect(html).toContain("bottom:74px");
-    expect(html).toContain("#stepLog{position:fixed");
+    expect(html).toContain("#stepLog{pointer-events:none;position:fixed");
     expect(html).toContain("bottom:112px");
   });
 });

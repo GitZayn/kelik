@@ -235,7 +235,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       else json(res, 401, { error: "Log in to Kelik on this PC first.", login: "/login" });
       return;
     }
-    if (req.method === "GET" && (req.url === "/" || req.url === "/voice")) {
+    if (req.method === "GET" && ["/", "/voice", "/index.html", "/home"].includes(req.url.split("?")[0])) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(voice.voiceInterfaceHtml(version || ""));
       return;
@@ -259,7 +259,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         json(res, 200, r || { ok: false }); }, 2000000);
       return;
     }
-    if (req.method === "GET" && req.url === "/settings" && typeof options.settingsHtml === "function") {
+    if (req.method === "GET" && req.url.split("?")[0] === "/settings" && typeof options.settingsHtml === "function") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(options.settingsHtml(version || ""));
       return;
@@ -973,8 +973,16 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       });
       return;
     }
-    res.writeHead(404, { "content-type": "text/plain" });
-    res.end("Not found");
+    // Never blank (Zain PC 2026-12-16): an unknown page route
+    // (e.g. a form submit landing on "/?" when a script failed,
+    // or an old bookmark) falls back to the Kelik home page.
+    // Unknown API routes stay JSON 404.
+    if (req.method === "GET" && !req.url.startsWith("/api/")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(voice.voiceInterfaceHtml(version || ""));
+      return;
+    }
+    json(res, 404, { error: "Not found" });
   });
   return server;
 }
