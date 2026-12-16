@@ -135,7 +135,8 @@ describe("form-fill routing: Chrome mention is not just 'open Chrome'", () => {
     expect(r.ok).toBe(true);
     expect(seenDetails).toEqual({ name: "Zain", email: "zain@example.com" });
     expect(r.message).toContain("Form bhar diya hai");
-    expect(r.message).toContain("password tum khud");
+    expect(r.message).toContain("password neeche secure card mein");
+    expect(r.message).toContain("store kabhi nahi");
     expect(r.message).not.toContain("hunter2");
   });
 

@@ -55,7 +55,7 @@ describe("Kelik Accounts (Cloudflare Workers + D1)", () => {
   });
   it("app ships connected to the accounts endpoint, overridable", () => {
     expect(accountsUrl({})).toBe(DEFAULT_ACCOUNTS_URL);
-    expect(DEFAULT_ACCOUNTS_URL).toBe("https://accounts.kelik.zee-developers.co.uk");
+    expect(DEFAULT_ACCOUNTS_URL).toBe("https://kelik-accounts.pages.dev"); // custom domain not attached yet
     expect(accountsUrl({}, "https://staging.example.com/")).toBe("https://staging.example.com");
     expect(accountsUrl({ KELIK_ACCOUNTS_URL: "https://x.workers.dev/" }, "https://staging.example.com")).toBe("https://x.workers.dev");
   });

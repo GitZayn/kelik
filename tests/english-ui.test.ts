@@ -44,6 +44,6 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     expect(conversationReply("shukriya yar")).toMatch(/Koi baat nahi/);
     expect(conversationReply("koi joke sunao")).not.toMatch(/computer go to the doctor/);
     expect(NO_IMAGE_GEN_MESSAGE).toMatch(/can't make an image/);
-    expect(NO_VISION_MESSAGE).toMatch(/can't read this image/);
+    expect(NO_VISION_MESSAGE).toMatch(/couldn't read that image/);
   });
 });

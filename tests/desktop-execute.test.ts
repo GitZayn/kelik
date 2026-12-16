@@ -58,7 +58,10 @@ describe("approved plan execution", () => {
     expect(played.message).toMatch(/Pasoori.*(is playing|is on)/);
     // Only YouTube home was navigated to — results/watch were
     // reached by clicking, never by URL.
-    expect(d.opened.filter((u) => u.includes("youtube"))).toEqual(["https://youtube.com/", "https://www.youtube.com/"]);
+    const ytOpened = d.opened.filter((u) => u.includes("youtube"));
+    expect(ytOpened.length).toBeGreaterThan(0);
+    // Bare vs www host is not the contract — home page only is.
+    for (const u of ytOpened) expect(u).toMatch(/^https:\/\/(www\.)?youtube\.com\/$/);
     expect(d.opened.some((u) => /results|watch/.test(u))).toBe(false);
   });
 

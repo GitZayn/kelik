@@ -343,10 +343,11 @@ describe("Kelik Browser + Kelik cursor + secure card", () => {
   it("voice page has secure entry card that never sends the value", () => {
     const html = voiceInterfaceHtml("3.20.43");
     expect(html).toContain("Secure entry");
-    // Secure-card wording: user types it on the login page themselves.
+    // Secure-card flow (Zain 2026-12-16): user types in card,
+    // Kelik fills highlighted field, never stores/logs/chat.
     expect(html).toContain("you type it yourself");
-    expect(html).toContain("Kelik never types or stores it");
-    expect(html).toContain("not sent anywhere");
+    expect(html).toContain("never stored, logged or shown in chat");
+    expect(html).toContain("OK — fill password");
     expect(html).not.toContain("secureInput\").value})");
   });
   it("packaged resources include browser-page.js; main routes + safeStorage", () => {
@@ -439,8 +440,11 @@ describe("learn from my screen (opt-in, off by default)", () => {
     expect(settings).toContain("Learn from my screen (off by default)");
     expect(settings).toContain("Delete all screen notes");
     expect(settings).toContain("Nothing is sent to Kelik servers");
+    // Learning details live in Settings only (Zain 2026-12-16):
+    // chat page carries no learning bar/button.
     const voice = voiceInterfaceHtml("3.20.43");
-    expect(voice).toContain("Kelik is learning from your whole screen");
-    expect(voice).toContain("screenLearnStop");
+    expect(voice).not.toContain("Kelik is learning from your whole screen");
+    expect(voice).not.toContain("screenLearnStop");
+    expect(settings).toContain("screenLearningEnabled");
   });
 });

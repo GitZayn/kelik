@@ -123,8 +123,8 @@ describe("executor: verified clicks, nonsense mouse, type-in-search, fill-form",
         browserPage: page({ fieldsFound: 2, filled: ["email"], missing: [], sensitive: ["password"] }) });
     expect(ok.ok).toBe(true);
     expect(ok.message).toContain("Filled your email");
-    expect(ok.message).toContain("type your password yourself");
-    expect(ok.message).toContain("never type passwords");
+    expect(ok.message).toContain("type your password in the secure card");
+    expect(ok.message).toContain("never store it");
 
     const missing = await executePlan(
       { kind: "fill-form", request: "fill the form", target: "{}" },

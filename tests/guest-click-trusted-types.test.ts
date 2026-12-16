@@ -10,7 +10,7 @@
  * connected".
  */
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { alternatePlanFor } from "../src/agent/learning.js";
 import { parseVoiceIntent } from "../src/agent/voice-interface.js";
@@ -96,8 +96,11 @@ describe("results-page hang + search button + duplicates", () => {
     const desk = readFileSync("src/agent/voice-interface.ts", "utf8");
     expect(desk).toContain("renderedMsgIds");
     expect(desk).toContain("turnId");
-    const web = readFileSync("../zarvik/site-v2/keep/agent.html", "utf8");
-    expect(web).toContain("renderedMsgIds");
-    expect(web).toContain("pushHistory");
+    // Sibling website repo absent in CI: skip web half there.
+    if (existsSync("../zarvik/site-v2/keep/agent.html")) {
+      const web = readFileSync("../zarvik/site-v2/keep/agent.html", "utf8");
+      expect(web).toContain("renderedMsgIds");
+      expect(web).toContain("pushHistory");
+    }
   });
 });
