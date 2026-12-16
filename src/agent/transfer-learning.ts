@@ -255,7 +255,7 @@ export const BUILT_IN_TRANSFER_PRINCIPLES: TransferPrinciple[] = [
 const DOMAIN_CUES: Record<Exclude<TransferDomain, "unknown">, string[]> = {
   physics: ["physics", "force", "energy", "gravity", "velocity", "momentum", "heat", "pressure", "circuit", "wave", "friction"],
   software: ["software", "code", "app", "bug", "server", "database", "api", "program", "deploy", "programming"],
-  business: ["business", "client", "clients", "sales", "revenue", "agency", "company", "customers", "profit", "karobar", "gahak"],
+  business: ["business", "client", "clients", "sales", "revenue", "agency", "company", "customers", "profit", "karobar", "gahak", "order", "orders", "delivery", "shop", "dukaan", "team", "staff"],
   design: ["design", "layout", "colour", "color", "poster", "logo", "ui", "ux", "typography", "branding"],
   website: ["website", "web page", "webpage", "landing page", "seo", "wordpress", "site par", "website par"],
   marketing: ["marketing", "ads", "advertising", "audience", "followers", "campaign", "social media", "promotion"],
@@ -275,13 +275,21 @@ export interface TransferDomainGuess {
   matched: string[];
 }
 
+/** Word-boundary cue match: "karun" must not match sport cue "run". */
+export function cueMatches(lowText: string, cue: string): boolean {
+  const c = cue.toLowerCase().trim();
+  if (!c) return false;
+  const esc = c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${esc}(?![a-z0-9])`).test(lowText);
+}
+
 export function detectTransferDomain(text: string): TransferDomainGuess {
-  const low = ` ${String(text ?? "").toLowerCase()} `;
+  const low = String(text ?? "").toLowerCase();
   let best: TransferDomain = "unknown";
   let bestHits: string[] = [];
   let total = 0;
   for (const [domain, cues] of Object.entries(DOMAIN_CUES) as [TransferDomain, string[]][]) {
-    const hits = cues.filter((c) => low.includes(c));
+    const hits = cues.filter((c) => cueMatches(low, c));
     total += hits.length;
     if (hits.length > bestHits.length) { best = domain; bestHits = hits; }
   }
@@ -304,7 +312,7 @@ export function detectTransferPatterns(
   const byPattern = new Map<TransferPattern, Set<string>>();
   for (const p of principles) {
     for (const cue of p.cues) {
-      if (low.includes(cue.toLowerCase())) {
+      if (cueMatches(low, cue)) {
         if (!byPattern.has(p.pattern)) byPattern.set(p.pattern, new Set());
         byPattern.get(p.pattern)!.add(cue);
       }
@@ -339,7 +347,7 @@ export function abstractTransferPrinciple(
 ): TransferAbstraction {
   const hits = detectTransferPatterns(observation);
   const domainWords = (DOMAIN_CUES[sourceDomain as Exclude<TransferDomain, "unknown">] ?? [])
-    .filter((w) => observation.toLowerCase().includes(w));
+    .filter((w) => cueMatches(observation.toLowerCase(), w));
   if (!hits.length) {
     return {
       pattern: null,
@@ -459,7 +467,7 @@ export function findTransferPrinciples(
   const low = text.toLowerCase();
 
   const scored = library.map((principle) => {
-    const rawCues = principle.cues.filter((c) => low.includes(c.toLowerCase()));
+    const rawCues = principle.cues.filter((c) => cueMatches(low, c));
     // Overlapping cues ("slow" inside "slow hai") are one signal,
     // not two — keep only the longest of each overlap.
     const matchedCues = rawCues.filter(
@@ -594,10 +602,39 @@ export function describeTransferPlan(plan: TransferPlan, lang: "en" | "roman-urd
 /* Brain guidance (only when it applies; ordinary commands unchanged)  */
 /* ------------------------------------------------------------------ */
 
-const TRANSFER_ASK = /\b(transfer learning|cross[- ]domain|another field|different field|dusri field|doosri field|physics se|software se seekh|like in physics|like in software|analogy|naya masla|brand[- ]new problem|stuck|phans gaya|samajh nahi aa raha kya karun)\b/i;
+const TRANSFER_ASK = /\b(transfer learning|cross[- ]domain|another field|different field|dusri field|doosri field|physics se|software se seekh|like in physics|like in software|analogy|naya masla|brand[- ]new problem|stuck|phans gaya|phans rahe|phans raha|phasa hua|atka hua|samajh nahi aa raha kya karun)\b/i;
+// A real problem described in plain words + "what should I do":
+// "orders queue mein phans rahe hain, ek banda slow hai, kya
+// karun?" (Zain PC 2026-12-16) is a transfer/problem-solving
+// ask, not generic chat for the model brain to guess at.
+const PROBLEM_STRUCTURE = /\b(queue|phans|phasa|atka|rukawat|bottleneck|slow|waiting|delay|der lag|backlog|overload|funnel|leak|growth ruk|sales ruk|orders ruk)\b/i;
+const PROBLEM_ASK = /\b(kya karun|kya karoon|kya karna chahiye|what should i do|how (do|can) i (fix|solve)|masla hal|problem solve|solve kar)\b/i;
+const BROWSER_COMMAND = /\b(click|open|kholo|play|chalao|search|subscribe|skip ad|type|likho|scroll)\b/i;
 
 export function isTransferLearningAsk(text: string): boolean {
-  return TRANSFER_ASK.test(String(text ?? ""));
+  const t = String(text ?? "");
+  if (TRANSFER_ASK.test(t)) return true;
+  return PROBLEM_STRUCTURE.test(t) && PROBLEM_ASK.test(t) && !BROWSER_COMMAND.test(t);
+}
+
+/**
+ * Local transfer reply for the chat route: principle, mapping,
+ * adapted steps and where the analogy breaks — answered here,
+ * never sent to the model brain to improvise (Zain PC: the
+ * brain answered "I could not work out a safe next step").
+ * Null when this is not a transfer/problem ask.
+ */
+export function transferReply(text: string, store?: TransferStore): string | null {
+  const t = String(text ?? "").trim();
+  if (!t || !isTransferLearningAsk(t)) return null;
+  const roman = /\b(mein|hai|hain|kya|karun|rahe|banda|masla|nahi|karo)\b/i.test(t);
+  const { plan, honestNote } = transferForProblem(t, { store });
+  if (!plan) return roman
+    ? "Is masle ki structure abhi pehchan nahi paya, is liye zabardasti analogy nahi banaunga. Ye batao: kahan ruk raha hai, kya slow hai, kya queue mein khara hai — phir dusri field ka usool laga kar deta hun."
+    : honestNote;
+  const steps = plan.adaptedSteps.map((s, i) => `${i + 1}. ${s}`).join("\n");
+  const mapping = plan.mapping.map((m) => `- ${m.source} = ${m.playsRoleOf}`).join("\n");
+  return `${describeTransferPlan(plan, roman ? "roman-urdu" : "en")}\n${roman ? "Mapping:" : "Mapping:"}\n${mapping}\n${roman ? "Steps:" : "Steps:"}\n${steps}\n${roman ? "Check:" : "Verify:"} ${plan.verify}`;
 }
 
 export const TRANSFER_LEARNING_GUIDANCE = [

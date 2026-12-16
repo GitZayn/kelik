@@ -122,6 +122,9 @@ const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","sp
   // "i use chrome for work" must not fuzzy-correct work->word;
   // subscribe/live/registration are real command words.
   "work","subscribe","live","registration","facebook","browser","form",
+  // "plan banao" must never fuzzy-correct plan->play (Zain PC
+  // 2026-12-16: goal plan became a song). Goal/problem words too.
+  "plan","plans","planning","clients","client","orders","queue","change","next","banao","chahiye","slow","banda","karun",
   // Kelik language keywords are never mis-hearings of commands:
   // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
   // questions are knowledge questions, not PC commands.

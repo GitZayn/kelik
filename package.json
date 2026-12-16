@@ -43,7 +43,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.64",
+  "version": "3.20.65",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
@@ -87,7 +87,9 @@
     "desktop/form-filler.cjs",
     "desktop/step-browser.cjs",
     "docs/KELIK-AGENT.md",
-    "desktop/business-app.cjs"
+    "desktop/business-app.cjs",
+    ".github/agents/kelik.agent.md",
+    "docs/VSCODE.md"
   ],
   "optionalDependencies": {
     "mysql2": "^3.26.6",

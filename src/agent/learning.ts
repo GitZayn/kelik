@@ -471,6 +471,13 @@ export function repeatedFailureAdvice(
 ): { count: number; advice: string } | null {
   const key = normalizeLearned(heard);
   if (!key || isJunkHeard(heard)) return null;
+  // Deterministic current-page commands are idempotent and
+  // verified on screen (subscribe checks already-subscribed,
+  // skip-ad/next-song read the page first): never block them
+  // with advice instead of trying (Zain PC 2026-12-16: first
+  // "click subscribe" got the advice, second got a real try
+  // on an unbound tab and failed).
+  if (/\b(subscribe|skip (the )?ad|next song|change (the )?song|search icon)\b/i.test(heard)) return null;
   const count = history.filter((h) => normalizeLearned(h.heard) === key
     && h.ok === false && h.understood === kind).length;
   if (count !== 2) return null;

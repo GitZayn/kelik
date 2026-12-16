@@ -80,7 +80,7 @@ export function selfKnowledgeRoute(raw: string): KnowledgeRoute | null {
   if (/\bwhat are your limits\b|\byour limits\b|\bwhat can'?t you do\b|\bwhat can you not do\b|\bwhat are you unable to do\b|\btumhari limits\b|\bkya nahi kar sakte\b/.test(t)) {
     return { kind: "greeting", summary: selfKnowledgeAnswer(SELF_KNOWLEDGE, "what are your limits") };
   }
-  if (/\bwho\s+(created|made|built|developed|designed|founded|owns?)\s+(you|kelik)\b|\bwho\s+is\s+(your|the)\s+(creator|maker|developer|owner|founder)\b|\bkis\s+ne\s+banaya\b/.test(t)) {
+  if (/\bwho\s+(created|create|made|make|built|build|developed|designed|founded|owns?)\s+(you|kelik)\b|\bwho\s+is\s+(your|the)\s+(creator|maker|developer|owner|founder)\b|\bkis\s+ne\s+banaya\b/.test(t)) {
     return { kind: "greeting", summary: selfKnowledgeAnswer(SELF_KNOWLEDGE, raw) };
   }
   if (/\b(what|which)\s+model\b|\b(konsa|kounsa|kaunsa)\s+model\b|\b(tumhara|aap ka)\s+model\b/.test(t)) {

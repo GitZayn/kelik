@@ -166,7 +166,7 @@ export function settingsHtml(version = ""): string {
 </section>
 
 <section><h2>MCP Servers</h2>
-  <p class="hint">Connect Kelik to other agents' MCP servers (remote URL or local command). Tools are discovered first; Kelik can only call tools you approve here, per server and per tool. Secrets stay in a local file on this computer — never in chat or logs.</p>
+  <p class="hint">Connect Kelik to other agents' MCP servers (remote URL or local command). Tools are discovered first; Kelik can only call tools you approve here, per server and per tool. Servers that need sign-in (like Canva) open their own sign-in page in your browser when you press Discover tools — Kelik never sees your password. Secrets and sign-in tokens stay in a local file on this computer — never in chat or logs. Example: add Exa (https://mcp.exa.ai/mcp), Discover tools, approve web_search_exa — then web searches answer through Exa in chat instead of opening Google.</p>
   <div id="mcpList"><p class="hint">Loading MCP servers…</p></div>
   <div class="row"><input id="mcpName" placeholder="Name" style="flex:1">
   <input id="mcpUrl" placeholder="Remote URL (https://…/mcp)" style="flex:2">
@@ -445,12 +445,14 @@ function loadMcp(){
     if(!d.servers.length){box.innerHTML='<p class="hint">No MCP servers yet. Add one below.</p>';return;}
     box.innerHTML=d.servers.map(function(s){
       return '<div class="row"><strong>'+escHtml(s.name)+'</strong><span class="hint">'+escHtml(s.url||s.command||"")+'</span>'
+      +(s.signedIn?'<span class="hint">Signed in</span>':"")
       +'<span class="hint">Approved: '+escHtml((s.approvedTools||[]).join(", ")||"none")+'</span>'
       +'<button type="button" data-mcp-discover="'+s.id+'">Discover tools</button>'
       +'<button type="button" data-mcp-remove="'+s.id+'">Remove</button></div>'
       +'<div id="mcpTools-'+s.id+'"></div>';}).join("");
     box.querySelectorAll("[data-mcp-discover]").forEach(function(b){b.addEventListener("click",function(){
       var id=b.getAttribute("data-mcp-discover");
+      el("mcpTools-"+id).innerHTML='<p class="hint">Looking for tools… if this server needs sign-in, its sign-in page opens in your browser — finish there and the tools appear here.</p>';
       fetch("/api/mcp/discover",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:id})})
       .then(function(r){return r.json()}).then(function(d){
         el("mcpTools-"+id).innerHTML=d.ok?d.tools.map(function(t){

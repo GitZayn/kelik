@@ -1,0 +1,84 @@
+{
+  "sandbox": true,
+  "liveSites": "unreachable from sandbox Chromium (ERR_TUNNEL_CONNECTION_FAILED)",
+  "tasks": 51,
+  "sites": 20,
+  "runsPerTask": 3,
+  "pass": 150,
+  "total": 153,
+  "pct": 98,
+  "falseDone": 0,
+  "byCat": {
+    "routing": {
+      "pass": 36,
+      "total": 36
+    },
+    "mcp": {
+      "pass": 6,
+      "total": 6
+    },
+    "open-read": {
+      "pass": 24,
+      "total": 24
+    },
+    "search": {
+      "pass": 9,
+      "total": 9
+    },
+    "click": {
+      "pass": 6,
+      "total": 6
+    },
+    "form": {
+      "pass": 21,
+      "total": 21
+    },
+    "video": {
+      "pass": 15,
+      "total": 15
+    },
+    "approval": {
+      "pass": 6,
+      "total": 6
+    },
+    "blockers": {
+      "pass": 15,
+      "total": 15
+    },
+    "tabs-stop": {
+      "pass": 9,
+      "total": 9
+    },
+    "cursor-mirror": {
+      "pass": 3,
+      "total": 6
+    }
+  },
+  "failures": [
+    {
+      "category": "cursor-mirror",
+      "name": "mirror/input-lock: named sandbox blocker",
+      "run": 1,
+      "ok": false,
+      "blocker": "CDP screencast mirror + input lock live in Electron/extension; not measurable in sandbox Chromium — Zain PC proof required",
+      "evidence": "blocked, not claimed"
+    },
+    {
+      "category": "cursor-mirror",
+      "name": "mirror/input-lock: named sandbox blocker",
+      "run": 2,
+      "ok": false,
+      "blocker": "CDP screencast mirror + input lock live in Electron/extension; not measurable in sandbox Chromium — Zain PC proof required",
+      "evidence": "blocked, not claimed"
+    },
+    {
+      "category": "cursor-mirror",
+      "name": "mirror/input-lock: named sandbox blocker",
+      "run": 3,
+      "ok": false,
+      "blocker": "CDP screencast mirror + input lock live in Electron/extension; not measurable in sandbox Chromium — Zain PC proof required",
+      "evidence": "blocked, not claimed"
+    }
+  ],
+  "gate": true
+}

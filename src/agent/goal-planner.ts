@@ -86,7 +86,7 @@ function detectDomain(t: string): GoalDomain {
   if (/\b(fix|bug|broken|error|crash|not working|nahi chal|kaam nahi|masla|issue)\b/.test(t)) return "fix";
   if (/\b(business app|management app|dashboard app|invoice|invoices|crm|erp|inventory system)\b/.test(t)) return "business-app";
   if (/\b(website|web site|landing page|site bana|online store|ecommerce|e-commerce)\b/.test(t)) return "website";
-  if (/\b(leads?|clients? (find|dhund)|customers? (find|dhund)|outreach)\b/.test(t)) return "leads";
+  if (/\b(leads?|clients? (find|dhund|chahiye)|customers? (find|dhund|chahiye)|mujhe clients|get (more )?clients|outreach)\b/.test(t)) return "leads";
   if (/\b(research|compare|best|which|konsa|konsi|find out|pata karo|maloom)\b/.test(t)) return "research";
   if (/\b(post|video|reel|story|content|likho|write)\b/.test(t)) return "content";
   if (/\b(open|play|search|youtube|facebook|gmail|google|amazon|kholo|chalao|lagao)\b/.test(t)) return "browser";
@@ -193,7 +193,9 @@ export function decomposeGoal(goal: string): GoalPlan {
   const lower = text.toLowerCase();
   const urdu = isRomanUrduGoal(text);
   const domain = detectDomain(lower);
-  const clauses = splitClauses(text);
+  // "plan banao" is the ask itself, not a plan step.
+  const clauses = splitClauses(text)
+    .filter((c) => !/^(plan banao|plan bana do|make (a |the )?plan)$/i.test(c.trim()));
   const drafts = stepsFor(domain, text, urdu);
 
   const subTasks: SubTask[] = drafts.map((d, i) => ({
