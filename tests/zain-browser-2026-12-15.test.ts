@@ -122,7 +122,7 @@ describe("Zain secure card + who-is 2026-12-15", () => {
     expect(html).toContain('var pw=i.value;i.value=""');
     expect(html).not.toContain("Doing: ");
     expect(html).not.toContain("Understood: ");
-    expect(html).toContain('id="stepLog" aria-hidden="true" style="display:none;');
+    expect(html).toContain('id="stepLog" aria-live="polite" style="display:none"');
   });
 });
 

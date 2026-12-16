@@ -17,7 +17,7 @@ describe("voice transcript dispatch (3.20.45)", () => {
     // step log was Zain's "har bat repeat" complaint.
     expect(html).not.toContain('step("Reply: "');
     expect(html).toContain("fetchTimeout");
-    expect(html).toContain("Previous job took too long");
+    expect(html).toContain("That took too long and I stopped waiting");
     expect(html).toContain("Test is off now");
     expect(html).not.toContain("Not dispatched: no wake word");
     expect(html).not.toContain("wakeWord");

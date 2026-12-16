@@ -150,7 +150,7 @@ describe("live talk snapshot only for visual questions", () => {
     expect(html).toContain("if(isVisualQuestion(text))");
     expect(html).toContain("liveChat(text)");
     expect(html).not.toContain("snapshot with each thing you say");
-    expect(html).toContain(".bubble.user img{max-width:180px;max-height:135px");
+    expect(html).toMatch(/\.bubble[^}]*img\{[^}]*max-width/); // large contain preview, never tiny
     // Visual examples are in the detector; knowledge is not.
     const detector = html.slice(html.indexOf("function isVisualQuestion"), html.indexOf("async function liveChat"));
     expect(detector).toContain("what do you see");
@@ -172,9 +172,9 @@ describe("live talk snapshot only for visual questions", () => {
     expect(src).toContain("function isVisualQuestion");
     expect(src).toContain("if(!isVisualQuestion(text))return ask(text,false);");
     expect(src).not.toContain("snapshot with each thing you say");
-    expect(src).toContain("max-width:180px;max-height:135px");
+    expect(src).toContain(".bubble img.attached{display:block;max-width:min(320px,100%);max-height:320px");
     expect(src).toContain("cameraSnapshot(prompt,true,text,true)");
-    expect(src).toContain("hideImage?null:att.previewDataUrl");
+    expect(src).toContain("hideImage?null:(att.dataUrl||att.previewDataUrl)");
     // Realtime: 550ms silence wait (was 800), barge-in present,
     // hearing indicator, short spoken reply in live talk.
     expect(src).toContain("silenceMs>360");

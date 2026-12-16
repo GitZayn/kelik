@@ -34,7 +34,7 @@ export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, sum
 export { parseLeadsCommand, leadsPlan, runLeadsResearch, formatLeadsReport, loadLeadsMemory, saveLeadsMemory, setLeadStatus, canSend } from "./leads-research.js";
 export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
-import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
+import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
 /** Chrome named as a place ("in my chrome", "mere chrome pe",
  * "chrome mein …"), or named at all alongside another action. */
@@ -61,16 +61,24 @@ const BROWSER_DESTINATION_KINDS = new Set([
 export function applyChromeDestination(plan) {
     if (!BROWSER_DESTINATION_KINDS.has(plan.kind))
         return plan;
+    const reqNoEmail = plan.request.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
+    // Google auth (sign-in AND sign-up) is Chrome-only even when
+    // Kelik Browser was named — Google blocks it there, so the
+    // destination is corrected, never silently attempted there.
+    // Opening Gmail/Drive/Calendar also goes to Chrome (login
+    // wall); a search/question ABOUT Google login does not.
+    const googleAuth = ["fill-form", "register-account", "open-website", "mouse", "gmail-compose"].includes(plan.kind)
+        && /\b(gmail|google mail|google drive|google calendar|google)\b/i.test(reqNoEmail)
+        && /\b(sign ?in|log ?in|login|sign ?up|register|create (an? |a new )?(google )?account)\b/i.test(reqNoEmail)
+        && !/^\s*(search|google search|find|look up)\b/i.test(reqNoEmail)
+        && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(reqNoEmail);
+    const googleServiceOpen = /\b(gmail|google drive|google calendar)\b/i.test(reqNoEmail)
+        && (plan.kind === "gmail-compose"
+            || /\b(open|kholo|khol do|go to|compose|check)\b/i.test(reqNoEmail));
+    if (googleAuth || googleServiceOpen)
+        return { ...plan, destination: "chrome" };
     if (/\bkelik browser\b/i.test(plan.request))
         return { ...plan, destination: "kelik-browser" };
-    // Auto-decide (Zain: user ko destination na kehna pare):
-    // Google/Gmail/login accounts -> Chrome (embedded blocked).
-    // Everything else unstamped: host prefers connected Chrome
-    // tab, else Kelik Browser; current page continues there.
-    const reqNoEmail = plan.request.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
-    if (/\b(gmail|google drive|google calendar|google)\b/i.test(reqNoEmail)
-        && /\b(sign ?in|log ?in|login|open|kholo|compose|email)\b/i.test(reqNoEmail))
-        return { ...plan, destination: "chrome" };
     if (!chromeDestination(plan.request))
         return plan;
     return {
@@ -101,7 +109,7 @@ const TALK = [
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
 ];
 const PC_RULES = [
-    [/\b(windows|taskbar)\s+search\b|\bsearch\b.+\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b|\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/i, "windows-search", "pc.keyboard"],
+    [/\b(windows|taskbar|start menu)\b.*\bsearch\b|\bsearch\b.+\b(in|on|inside)\s+(the\s+)?(windows|taskbar)\s+search\s+(bar|box)\b/i, "windows-search", "pc.keyboard"],
     // Any click is own-browser mouse first — "click sign in" must
     // never fall through to use-login/credentials permission.
     [/\b(click|drag|scroll|move the mouse)\b/i, "mouse", "pc.mouse"],
@@ -109,6 +117,11 @@ const PC_RULES = [
     // "youtube par pasoori chalao" is a song; "youtube search karo
     // chrome mein" is not — the search word wins over youtube-mein.
     [/\b(youtube|you tube|spotify)\b.*\b(par|mein)\b(?![^.]*\bsearch\b)/i, "play-song", "browser.use"],
+    // Facebook play stays on Facebook (never YouTube); a play
+    // verb/song word is required so "facebook mein login" is not
+    // a song.
+    [/\b(play|watch|chalao|lagao|sunao)\b.+\b(in|on|inside|par|mein)\s+facebook\b/i, "play-song", "browser.use"],
+    [/\bfacebook\b.*\b(par|mein)\b.*\b(play|watch|chalao|lagao|sunao|song|gaana|video)\b/i, "play-song", "browser.use"],
     // Chrome/browser named = destination. Play stays play-song
     // ("play pasoori in chrome"); only open/search is search-web.
     [/\b(play|put on|listen to|watch)\b.+\b(in|on|inside)\s+(my\s+|the\s+)?(chrome|the browser|your browser|kelik browser)\b/i, "play-song", "browser.use"],
@@ -129,7 +142,7 @@ const PC_RULES = [
     [/^(play|put on)\s+.+/i, "play-song", "browser.use"],
     [/\b(devices?|who is|what is)\b.*\b(network|wifi|wi-fi|connected)\b/i, "network-devices", "network.access"],
     [/\b(delete|remove|erase|trash|wipe)\b.*\b(file|folder|document|photo|picture)\b/i, "delete-file", "files.delete"],
-    [/\b(pay|payment|buy|purchase|checkout|transfer)\b/i, "make-payment", "payments.make"],
+    [/\b(pay|payment|buy|purchase|checkout|transfer)\b|\bbill\b.*\b(bharo|bhar do|pay|karo)\b|\b(bharo|bhar do)\b.*\bbill\b/i, "make-payment", "payments.make"],
     [/\b(log ?in|sign ?in|password|my account)\b/i, "use-login", "credentials.use"],
     [/\b(install|set ?up)\b.*\b(app|software|program|tool|package)\b/i, "install-software", "install.software"],
     [/\b(run|execute)\b.*\b(command|terminal|script|powershell|cmd)\b/i, "run-command", "terminal.run"],
@@ -168,9 +181,9 @@ export function cleanSearchQuery(text) {
         .replace(/\bkelik(\s+browser)?\s+(mein|main|me|par|pe)\b/gi, " ")
         .replace(/\b(apne|apnay|tumhare|kelik ke)\s+browser\s+(mein|main|me)\b/gi, " ")
         .replace(/\bbrowser\s+(mein|main|me)\b/gi, " ")
-        .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|chrome|google)\b/gi, " ")
+        .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(youtube|you tube|spotify|facebook|chrome|google)\b/gi, " ")
         .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)?\b/gi, " ")
-        .replace(/\b(youtube|you tube|spotify|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
+        .replace(/\b(youtube|you tube|spotify|facebook|chrome)\s+(par|pe|mein|main|me)\b/gi, " ")
         .replace(/\b(in|on|inside)\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/gi, " ")
         .replace(/\b(windows\s+|taskbar\s+)?search\s+(bar|box)\s+(mein|main|me)\b/gi, " ")
         .replace(/\b(windows|taskbar)\s+search\s+(mein|main|me|par)\b/gi, " ")
@@ -179,10 +192,10 @@ export function cleanSearchQuery(text) {
     q = q
         .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
         .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
-        .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify)\s+(par|pe|mein|main|me)\s+/i, "");
+        .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|facebook)\s+(par|pe|mein|main|me)\s+/i, "");
     for (let i = 0; i < 4; i++) {
         const before = q;
-        q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?\s+/i, "")
+        q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?(\s+|$)/i, "")
             .replace(/^(for|about)\s+/i, "").trim();
         if (q === before)
             break;
@@ -220,7 +233,7 @@ export function parseCombinedPlayQuery(text) {
     if (!openClause)
         return null;
     const q = cleanSearchQuery(t)
-        .replace(/^(youtube|you tube|spotify)\s+/i, "").trim();
+        .replace(/^(youtube|you tube|spotify|facebook)\s+/i, "").trim();
     return q || "Pasoori Ali Sethi Shae Gill";
 }
 /**
@@ -284,7 +297,16 @@ export function parseWindowsSearchQuery(text) {
             .replace(/\b(mein|main|me|par|search|dhundo|dhund|find|karo|kar do)\b/gi, " ")
             .replace(/\s+/g, " ").trim();
     }
-    if (!/\b(windows|taskbar)\s+search\b|\bsearch\s+(bar|box)\b/i.test(t))
+    // A bare "search box/bar" is the search box ON THE PAGE
+    // (YouTube/Google/current tab), never Windows: "search box
+    // mein pasoori likho" typed nothing and claimed a Windows
+    // search. Windows needs windows/taskbar/start-menu named —
+    // or a PC app as the thing searched in that bar ("search
+    // paint in search bar").
+    const explicitWindows = /\b(windows|taskbar|start menu)\b/i.test(t)
+        && /\b(search|dhundo|dhund|find)\b/i.test(t);
+    const pcAppInBar = /\bsearch\s+(windows|paint|notepad|calculator|word|excel|settings|file explorer)\s+in\s+(the\s+)?(windows\s+|taskbar\s+)?search\s+(bar|box)\b/i.test(t);
+    if (!explicitWindows && !pcAppInBar)
         return null;
     if (/\b(browser|chrome|youtube|google)\b/i.test(t) && !/\b(windows|taskbar)\b/i.test(t))
         return null;
@@ -293,6 +315,98 @@ export function parseWindowsSearchQuery(text) {
         .replace(/^search\s+(bar|box)\s*/i, "")
         .trim();
     return q;
+}
+/**
+ * Negated command: "don't play pasoori", "pasoori mat chalao",
+ * "payment mat karo", "never buy this". The action word is
+ * present but the user said NOT to do it — running it anyway
+ * is the worst misroute. Returns true only for a clear
+ * negation tied to an action verb (EN or Roman Urdu).
+ */
+export function isNegatedCommand(text) {
+    const t = String(text ?? "").trim().toLowerCase();
+    if (/\bnever mind\b/.test(t) || /\b(do not|don't|dont|never)\s+stop\b/.test(t))
+        return false;
+    if (/\b(do not|don't|dont|never)\s+(please\s+)?(play|pay|buy|purchase|search|open|close|click|type|write|put|enter|fill|send|subscribe|watch|listen|register|log ?in|sign ?in|chalao|lagao|kholo|bharo|bhejo)\b/.test(t))
+        return true;
+    if (/^(no|nahi|nahin)\s+(song|music|gaana|gana)\b/.test(t))
+        return true;
+    if (/\b(song|music|gaana|gana)\s+(nahi|nahin)\s+(chahiye|chalana|lagana|sunna)\b/.test(t))
+        return true;
+    // Roman Urdu: "mat chalao", "pasoori mat chalao",
+    // "payment mat karo", "bill mat bharo", "search mat karo".
+    if (/\bmat\s+(karo|kar do|chalao|chala do|lagao|laga do|sunao|bharo|bhar do|bhejo|bhej do|kholo|khol do|likho|dabao|click|search|play|pay|band karo)\b/.test(t))
+        return true;
+    if (/\b(nahi|nahin)\s+(chalana|lagana|sunna|bharna|bhejna|kholna|karna)\b/.test(t))
+        return true;
+    return false;
+}
+/**
+ * How-to / explanation question about an action: "how to pay
+ * the bill", "payment kaise karun", "pasoori kaise chalate
+ * hain", "tell me how to play guitar". Asking HOW is a
+ * question to answer, never the action itself — "how to pay"
+ * must not pay and "how to play" must not play. An explicit
+ * command verb first ("search how to pay", "play …") keeps
+ * its command route; long build specs are not how-tos.
+ */
+export function isHowToQuestion(text) {
+    const t = String(text ?? "").trim().toLowerCase();
+    if (!t || t.length > 180)
+        return false;
+    if (/\bhow do i use (you|kelik)\b|\bwhat can you do\b/.test(t))
+        return false; // help, not web how-to
+    if (/^how are (you|u)\b/.test(t))
+        return false; // conversation, not how-to
+    if (/^(search|google|find|play|open|kholo|chalao|lagao|click|type)\b/.test(t)
+        && !/\b(tell|explain|show)\s+(me\s+)?how\b/.test(t))
+        return false;
+    if (/^(how\s+(do|does|did|can|could|to|is|are)|what\s+is\s+the\s+way\s+to|explain\s+how|tell\s+me\s+how|show\s+me\s+how|can\s+you\s+(tell|show|explain)\s+(me\s+)?how|please\s+(tell|explain|show)\s+(me\s+)?how)\b/.test(t))
+        return true;
+    if (/\b(tell|explain|show)\s+(me\s+)?how\s+(to|do|can)\b/.test(t))
+        return true;
+    if (/\bhow\s+(do|does|can|could|to)\b[^.]*\b(pay|payment|buy|play|search|open|register|subscribe|fill|send|checkout|transfer|login|sign|chalana|bharna)\b/.test(t))
+        return true;
+    // Roman Urdu how-to: "kaise karte/karun/chalate/bharte…",
+    // or an action noun right before kaise ("payment kaise…").
+    if (/\b(kaise|kese)\s+(karte|karti|karun|karoon|karna|chalate|chalana|chalayen|bharte|bharun|bharna|bajate|bajana|seekhun|seekhte|hota|hoti|banta|banti|banate|likhte|bhejte|kholte)\b/.test(t))
+        return true;
+    if (/\b(pay|payment|bill|buy|play|song|music|gaana|pasoori|search|register|account|subscribe|form|login|checkout|transfer|guitar)\b[^.]*\b(kaise|kese)\b/.test(t))
+        return true;
+    if (/^(kyun|why)\b[^.]*\b(pay|payment|play|buy|chalana|bharna)\b/.test(t))
+        return true;
+    return false;
+}
+/**
+ * Type into the search box on the page: "type pasoori in the
+ * search box", "search box mein pasoori likho", "pasoori
+ * search box mein likho", "youtube search box mein pasoori
+ * likho", "click the search box". This is a page action with
+ * the query only — never a Windows search, never the whole
+ * prompt as the query.
+ */
+export function parseSearchBoxCommand(text) {
+    const t = String(text ?? "").trim();
+    if (/\b(windows|taskbar|start menu)\b/i.test(t))
+        return null;
+    if (/^(click|dabao)\s+(on\s+)?(the\s+)?search\s+(box|bar|icon|button)\b/i.test(t)
+        || /^search\s+(box|bar|icon|button)\s+(par|pe|per)\s+click\s+(karo|kar do)$/i.test(t)
+        || /^search\s+(box|bar)\s+(kholo|khol do|open karo)$/i.test(t)) {
+        return { kind: "mouse", target: "click search" };
+    }
+    const m = /\b(?:type|write|put|enter|fill)\s+(.+?)\s+in(?:to)?\s+(?:the\s+|youtube\s+|google\s+)?search\s*(?:box|bar)?\s*$/i.exec(t)
+        || /^(?:youtube\s+|google\s+)?search\s+(?:box|bar)\s+(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo|type kar do)\s*$/i.exec(t)
+        || /^(?:youtube\s+|google\s+)?search\s+(?:box|bar)\s+(?:mein|main|me)\s+(?:likho|likh do|type karo)\s+(.+?)\s*$/i.exec(t)
+        || /^(.+?)\s+(?:youtube\s+|google\s+)?search\s+(?:box|bar)\s+(?:mein|main|me)\s+(?:likho|likh do|type karo|type kar do)\s*$/i.exec(t)
+        || /^(?:youtube\s+|google\s+)?search\s+(?:box|bar)\s+(?:mein|main|me)\s+(.+?)\s+search\s+(?:karo|kar do)\s*$/i.exec(t);
+    if (!m)
+        return null;
+    const q = m[1].trim()
+        .replace(/^(the|a|an)\s+/i, "")
+        .replace(/\s+(likho|likh do|type karo|search karo)$/i, "").trim();
+    if (!q || /^(search|box|bar|likho|type)$/i.test(q))
+        return null;
+    return { kind: "search-web", target: q.slice(0, 120) };
 }
 const PLACE_NOUNS = "hotels?|restaurants?|cafes?|coffee shops?|dhabas?|bakeries|bakery|clinics?|hospitals?|pharmacies|pharmacy|dentists?|doctors?|barbers?|salons?|gyms?|schools?|colleges?|universities|shops?|stores?|markets?|malls?|petrol pumps?|gas stations?|mechanics?|plumbers?|electricians?|taxis?|flights?|trains?|buses|tickets?|jobs?|houses?|flats?|apartments?|rooms?|hostels?|guest houses?|banks?|atms?|driving schools?|car rentals?|rent a car";
 /**
@@ -395,6 +509,10 @@ function targetOf(kind, text) {
 }
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
 export function planFromMini(request, intent, slots) {
+    // Mini must never turn a negated or how-to sentence into
+    // the action it mentions ("don't play…", "how to pay…").
+    if (isNegatedCommand(request) || isHowToQuestion(request))
+        return null;
     const mk = (kind, scope, target) => {
         const plan = applyChromeDestination({
             kind, request, target, scope, risk: SCOPE_RISK[scope],
@@ -443,7 +561,7 @@ export function planFromMini(request, intent, slots) {
                 return mk("search-web", "browser.use", place);
             // Bare "Break." played a song on Zain's PC: a song needs a
             // play/song word actually spoken, not Mini's guess alone.
-            if (!/\b(play|put on|listen|chalao|lagao|sunao|song|music|gaana|youtube|spotify)\b/i.test(request))
+            if (!/\b(play|put on|listen|chalao|lagao|sunao|song|music|gaana|youtube|spotify|facebook)\b/i.test(request))
                 return null;
             return mk("play-song", "browser.use", cleanSearchQuery(slots.song ?? request) || "Pasoori Ali Sethi Shae Gill");
         }
@@ -569,6 +687,11 @@ export function isEverydayCommand(raw) {
     // the model brain must never swallow them (it cannot persist a
     // correction or read the screen notes, so learning never happened).
     if (parseCorrection(raw) || isReplayRequest(raw))
+        return true;
+    // Negated / how-to sentences are answered locally (confirm
+    // / web answer), never sent to a model brain that might
+    // perform the very action mentioned.
+    if (isNegatedCommand(raw) || isHowToQuestion(raw))
         return true;
     if (ambiguousNameQuestion(raw) || personName(raw))
         return true; // local/web answer, never brain loop
@@ -714,6 +837,49 @@ function parseVoiceIntentInner(raw) {
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
         return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning ki details Settings mein hain — wahan Learning section kholo." : "Learning details live in Settings — open the Learning section there." };
     }
+    // Negation first: "don't play pasoori" / "payment mat karo"
+    // contains the action word but means do NOT do it. Never
+    // run it, never ask permission for it — just confirm.
+    if (isNegatedCommand(request)
+        && !(request.length > 80 && /\b(create|build|make|develop|design)\b/i.test(request))) {
+        return { kind: "greeting", request,
+            summary: isRomanUrdu(request)
+                ? "Theek hai, nahi karta. Kuch aur bolo to kar deta hun."
+                : "Okay, I won't do that. Tell me what you'd like instead." };
+    }
+    // How-to is a question, never the action: "how to pay the
+    // bill" / "payment kaise karun" / "how to play pasoori"
+    // get an answer with a source, not a payment or a song.
+    if (isHowToQuestion(request)) {
+        // Kelik/coding docs first: "how does a PAGE block work"
+        // is answered from the bundled corpus, cited — never web.
+        const knowledge = knowledgeRoute(request);
+        if (knowledge)
+            return { kind: knowledge.kind, request, target: knowledge.notFound ? request : undefined, summary: knowledge.summary };
+        return { kind: "question", request, target: request,
+            summary: isRomanUrdu(request) ? "Theek hai, is ka jawab dhund kar deta hun." : "Let me look that up for you." };
+    }
+    // Explicit "search how to …" is a browser search for that
+    // phrase, not a how-to answer and not the action.
+    if (/^(search|google)\s+how\b/i.test(text)) {
+        return { kind: "search-web", request, target: cleanSearchQuery(request),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request) ? "Search bar mein likh kar step by step search kar raha hun." : "Typing it into the search bar and searching step by step.",
+            reason: "Explicit search command." };
+    }
+    // Search box on the page: type the query there, step by
+    // step. A combined open+type keeps its open clause (the
+    // combined-site route below handles that whole command).
+    const searchBox = parseSearchBoxCommand(request);
+    if (searchBox && !/\b(open|kholo|khol do|launch|go to)\b[^.]*\b(youtube|facebook|gmail|google|instagram|tiktok|spotify)\b/i.test(text)) {
+        return { kind: searchBox.kind, request, target: searchBox.target,
+            scope: searchBox.kind === "mouse" ? "pc.mouse" : "browser.use",
+            risk: SCOPE_RISK[searchBox.kind === "mouse" ? "pc.mouse" : "browser.use"],
+            summary: searchBox.kind === "mouse"
+                ? (isRomanUrdu(request) ? "Search box par click kar raha hun." : "Clicking the search box.")
+                : (isRomanUrdu(request) ? `Search box mein ${searchBox.target} likh raha hun.` : `Typing ${searchBox.target} in the search box.`),
+            reason: "Type into the page search box; executor verifies the box value or searches the same site." };
+    }
     // Realtime cursor painting (Zain 2026-12-16): the chat page
     // paints stroke by stroke on a canvas; no scope, no permission,
     // never the model brain or image generation.
@@ -828,23 +994,63 @@ function parseVoiceIntentInner(raw) {
     const googleText = text.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
     const googleSvc = /\b(gmail|google mail)\b/i.test(googleText) ? ["gmail", "Gmail"]
         : /\bgoogle drive\b/i.test(googleText) ? ["drive", "Google Drive"]
-            : /\b(google calendar|calendar|calender)\b/i.test(googleText) ? ["calendar", "Google Calendar"]
+            : /\bgoogle calendar\b/i.test(googleText) ? ["calendar", "Google Calendar"]
                 : /\bgoogle\b/i.test(googleText) ? ["google", "Google"] : null;
+    // Google sign-UP is registration in Chrome, checked before
+    // sign-in: "open gmail and sign up" must never run sign-in.
+    const googleSignup = Boolean(googleSvc)
+        && /\b(sign ?up|register|registration|create (an? |a new |your )?(google )?account|new account|account banao|account bana do)\b/i.test(text)
+        && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text);
+    if (googleSignup && googleSvc) {
+        return { kind: "register-account", request, destination: "chrome",
+            target: JSON.stringify({ siteName: googleSvc[1], siteUrl: "https://www.google.com/" }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? `${googleSvc[1]} ka account tumhare apne Chrome mein bana raha hun — Sign up / Create account click karunga, naya password tum khud site par likhoge.`
+                : `Creating your ${googleSvc[1]} account in your own Chrome — I'll click Sign up / Create account step by step; the new password stays yours to type on the site.`,
+            reason: "Google sign-up is registration in user Chrome, never the sign-in flow." };
+    }
+    // Explicit sign-in only: merely opening Gmail/Drive/Calendar
+    // is an open-website plan to Chrome (below), not a sign-in
+    // with submit forced on.
     const googleSignIn = Boolean(googleSvc)
-        && (/\b(sign ?in|log ?in|login)\b/i.test(text)
-            || /\b(open|kholo|khol do|go to)\b/i.test(text))
-        && !/\b(dont|do not|mat)\b[^.]*\b(sign ?in|log ?in|login)\b/i.test(text)
+        && /\b(sign ?in|log ?in|login)\b/i.test(text)
+        && !/\b(dont|do not|mat|nahi|na)\b[^.,;]*\b(sign ?in|log ?in|login)\b/i.test(text)
         && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text);
     if (googleSignIn && googleSvc) {
         const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(request);
+        const submit = !/\b(dont|do not|mat)\b[^.,;]*\b(submit|press|click|dabao)\b|\b(just|only|sirf)\b[^.,;]*\b(fill|type|bhar|likh)\b/i.test(text);
         return { kind: "fill-form", request, destination: "chrome",
             target: JSON.stringify({ googleSignIn: true, service: googleSvc[0],
-                email: email ? email[0] : "", submit: true }),
+                email: email ? email[0] : "", submit }),
             scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: isRomanUrdu(request)
                 ? `${googleSvc[1]} sign in tumhare apne Chrome mein kar raha hun — Google Kelik Browser mein sign in rok deta hai. Email cursor se bharunga, password secure card se ayega.`
                 : `Signing in to ${googleSvc[1]} in your own Chrome — Google blocks sign-in in Kelik Browser. I'll fill the email with the cursor; the password comes from the secure card.`,
             reason: "Google sign-in routes to user Chrome via paired extension; pairing card if unpaired." };
+    }
+    // Named-site login ("log in to facebook", "open facebook
+    // and log in"): the login flow — email step by step, then
+    // the secure card. Not open-only, not signup, not use-login
+    // refusal. A bare "click sign in" stays a mouse click.
+    const loginSiteM = /\b(facebook|instagram|twitter|linkedin|youtube|tiktok|spotify|netflix|whatsapp)\b/i.exec(googleText);
+    if (loginSiteM && /\b(sign ?in|log ?in|login)\b/i.test(text)
+        && !/\b(dont|do not|mat|nahi|na)\b[^.,;]*\b(sign ?in|log ?in|login)\b/i.test(text)
+        && !/\b(sign ?up|register|create (an? )?account)\b/i.test(text)
+        && !/\bclick\b/i.test(text)
+        && !/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(text)) {
+        const siteUrls = { facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/", twitter: "https://x.com/", linkedin: "https://www.linkedin.com/", youtube: "https://www.youtube.com/", tiktok: "https://www.tiktok.com/", spotify: "https://open.spotify.com/", netflix: "https://www.netflix.com/", whatsapp: "https://web.whatsapp.com/" };
+        const siteName = loginSiteM[1].toLowerCase();
+        const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(request);
+        const submit = !/\b(dont|do not|mat)\b[^.,;]*\b(submit|press|click|dabao)\b|\b(just|only|sirf)\b[^.,;]*\b(fill|type|bhar|likh)\b/i.test(text);
+        return { kind: "fill-form", request,
+            target: JSON.stringify({ loginSite: siteName, siteUrl: siteUrls[siteName],
+                email: email ? email[0] : "", submit }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? `${siteName} login kar raha hun step by step — email main bharunga, password secure card se ayega, store kabhi nahi karunga.`
+                : `Signing in to ${siteName} step by step — I'll fill the email; the password comes from the secure card and is never stored.`,
+            reason: "Named-site login flow; signup is a different plan." };
     }
     // Fill the form on screen (Zain PC 2026-12-15: "the form in
     // front of you says login to Facebook, write the details in
@@ -952,8 +1158,9 @@ function parseVoiceIntentInner(raw) {
     }
     // "type dhoom in search" on a YouTube page: type into the
     // page search box (executor), never a whole-prompt web search.
-    const typeInSearch = /^type\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search(?:\s+(?:box|bar))?$/i.exec(request)
-        || /^search\s+(?:box|bar)\s+(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)$/i.exec(request);
+    const sb = parseSearchBoxCommand(request);
+    const typeInSearch = sb && sb.kind === "search-web" ? [request, sb.target]
+        : /^type\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search(?:\s+(?:box|bar))?$/i.exec(request);
     if (typeInSearch) {
         const q = typeInSearch[1].trim();
         return { kind: "search-web", request, target: q, scope: "browser.use", risk: SCOPE_RISK["browser.use"],
@@ -1405,7 +1612,8 @@ export function answerVoicePermission(sessionIn, answer, duration = "once", now 
     }
     session.pending = undefined;
     if (answer === "deny") {
-        // Deny is this once only — never a standing block.
+        // No means no: denial blocks this scope, repeats included.
+        session.policy = denyPermission(session.policy, plan.scope, now);
         if (session.taskContext?.lastPlan === plan)
             session.taskContext = undefined;
         return finish(session, heard, `Okay, I will not do that. I have not touched your PC.`, plan);
@@ -1468,7 +1676,8 @@ export function voiceInterfaceHtml(version = "") {
   .bubble.user{align-self:flex-end;background:#17352b;color:#fff6ea;border-bottom-right-radius:6px}
   @media (max-width:480px){.bubble{max-width:88%}}
   .pointWrap{position:relative;display:block;max-width:420px;margin:4px 0 6px}.pointWrap img{display:block;width:100%;border-radius:12px}.pointCursor{position:absolute;width:34px;height:34px;pointer-events:none;transition:left 1.1s ease,top 1.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}.bubble img.attached{display:block;max-width:min(320px,100%);max-height:320px;object-fit:contain;width:auto;height:auto;border-radius:12px;margin:4px 0 6px;cursor:zoom-in}
-  .bubble .attachedName{display:block;font-size:12px;line-height:1.3;opacity:.75;margin:0 0 4px;overflow-wrap:anywhere}
+  .bubble .dl{display:inline-block;margin:2px 0 6px;font-size:12.5px;font-weight:700;color:#c2410c}.bubble.user .dl{color:#ffd9a8}.bubble .attachedName{display:block;font-size:12px;line-height:1.3;opacity:.75;margin:0 0 4px;overflow-wrap:anywhere}
+.bubble .md{white-space:normal}.bubble .md h1,.bubble .md h2,.bubble .md h3,.bubble .md h4{margin:.45em 0 .25em;line-height:1.25}.bubble .md h1{font-size:1.35em}.bubble .md h2{font-size:1.22em}.bubble .md h3{font-size:1.1em}.bubble .md p{margin:.35em 0}.bubble .md ul,.bubble .md ol{margin:.35em 0;padding-left:1.35em}.bubble .md li{margin:.18em 0}.bubble .md a{color:#c2410c;text-decoration:underline;overflow-wrap:anywhere}.bubble.user .md a{color:#ffd9a8}.bubble .md code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;background:rgba(23,53,43,.1);padding:.08em .32em;border-radius:5px}.bubble .md pre{background:#17352b;color:#fff6ea;padding:10px;border-radius:10px;overflow:auto;white-space:pre}.bubble .md pre code{background:none;padding:0;color:inherit}.bubble .md blockquote{margin:.4em 0;padding-left:.8em;border-left:3px solid #ff7a59;opacity:.9}.bubble .md hr{border:0;border-top:1px solid rgba(23,53,43,.25);margin:.6em 0}.bubble .md .tableWrap{overflow-x:auto;margin:.45em 0}.bubble .md table{border-collapse:collapse;min-width:100%}.bubble .md th,.bubble .md td{border:1px solid rgba(23,53,43,.25);padding:5px 8px;text-align:left;vertical-align:top}.bubble .md th{background:rgba(255,122,89,.16)}
   #attachPreview{pointer-events:none;display:none;position:fixed;left:0;right:0;bottom:76px;z-index:19;padding:0 16px}
   #attachPreview .chip{pointer-events:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-start;width:fit-content;max-width:min(360px,100%);margin:0 auto;background:#fffdf8;border:1px solid #f0ddc2;border-radius:14px;padding:10px;text-align:left;box-shadow:0 14px 40px rgba(23,53,43,.25)}
   #attachPreview img{width:auto;height:auto;max-width:min(320px,100%);max-height:min(320px,50vh);object-fit:contain;border-radius:10px;display:block;cursor:zoom-in}
@@ -1603,6 +1812,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <section id="secureCard" style="z-index:31" aria-live="polite">
   <div class="card-head">${kelikMascotSvg('class="card-mascot"')}<h2 style="margin:0">Secure entry — you type it yourself</h2></div>
   <p style="color:#52665a;margin:0 0 12px">Type your password here and press OK — Kelik puts it into the highlighted password field on the page and continues. It is never stored, logged or shown in chat. Login is pressed only if you asked for login.</p>
+  <p id="secureOrigin" style="color:#17352b;font-weight:600;margin:0 0 12px"></p>
   <input id="secureInput" type="password" autocomplete="off" placeholder="Type password here (masked)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #f0ddc2;background:#fff6ea;color:#17352b;font-size:16px;margin-bottom:10px">
   <div class="row">
     <button class="act" id="secureBrowser" type="button">OK — fill password</button>
@@ -1616,10 +1826,28 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
-var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="",inFlightCount=0;function refreshStopBtn(){var b=document.getElementById("stopTaskBtn");if(b){b.style.display=inFlightCount>0?"block":"none";b.textContent=inFlightCount>1?("Stop latest task ("+inFlightCount+" running)"):"Stop task"}}
+var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="",inFlightCount=0;function refreshStopBtn(){var b=document.getElementById("stopTaskBtn");if(b){b.style.display=(inFlightCount>0||(typeof activeRequests!=="undefined"&&activeRequests.length>0))?"block":"none";b.textContent=inFlightCount>1?("Stop latest task ("+inFlightCount+" running)"):"Stop task"}}
 var stepLines=[];var currentChatId=null;
 function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
-function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);if(timedOut&&e)e.kelikTimeout=true;throw e})}
+var activeRequests=[];var inFlightKeys={};var timedOutKeys={};
+function fetchTimeout(url,opts,ms,track){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var entry=null;
+  if(track&&c){entry={controller:c,url:url,chatId:currentChatId,at:Date.now(),userStopped:false};activeRequests.push(entry);refreshStopBtn()}
+  function done(){if(entry){var i=activeRequests.indexOf(entry);if(i>=0)activeRequests.splice(i,1);refreshStopBtn()}}
+  var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;
+  return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);done();return r},function(e){if(timer)clearTimeout(timer);done();if(e){if(entry&&entry.userStopped)e.kelikStopped=true;else if(timedOut)e.kelikTimeout=true}throw e})}
+// Stop means STOP: cancel speech, abort the latest in-flight
+// fetch, and tell the server to cancel that task (its signal
+// stops the step loop / extension queue). Other parallel
+// tasks in their own tabs keep running.
+function stopLatestTask(){
+  stopSpeakingNow();
+  var entry=activeRequests.length?activeRequests[activeRequests.length-1]:null;
+  if(entry){entry.userStopped=true;try{entry.controller.abort()}catch(e){}}
+  return fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chatId:currentChatId})})
+    .then(function(r){return r.json()})
+    .then(function(d){statusEl.textContent=(d&&d.reply)||"Stopped.";if(!entry)bubble("agent",(d&&d.reply)||"Rok diya.");return d})
+    .catch(function(){statusEl.textContent="Stop nahi ho saka — app connected hai?";return null});
+}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;
 // No-repeat guards (Zain: "har baat repeat kyun kar raha hai"):
@@ -1683,8 +1911,10 @@ function stripOwnEcho(text){
   return text;
 }
 
-var kelikMood="neutral";
+var kelikMood="neutral",kelikMoodAge=99,moodRateMul=1,moodPitchMul=1;
 function readMoodClient(t){t=String(t||"").toLowerCase();
+ // Recovery clears the mood at once — never sticky.
+ if(/ab theek|theek hun|behtar hun|mood theek|i'?m fine|feeling better|better now|fine now|udaas nahi|gussa nahi|pareshan nahi|not sad|not tired|not angry/.test(t))return"neutral";
  if(/gussa|naraz|bakwas|bekar|useless|angry|frustrat/.test(t))return"sad";
  if(/udaas|udas|dukh|rona|lonely|sad|cry|akela|akeli/.test(t))return"sad";
  if(/thak|neend|tired|exhaust|sleepy/.test(t))return"tired";
@@ -1692,15 +1922,26 @@ function readMoodClient(t){t=String(t||"").toLowerCase();
  if(/zabardast|kamal|amazing|awesome|excited|maza aa/.test(t))return"excited";
  if(/khush|happy|great|jeet|won|shukriya|thanks|mubarak/.test(t))return"happy";
  if(/bore|boring|bored/.test(t))return"excited";
- return kelikMood;}
-function applyMood(t){kelikMood=readMoodClient(t);var m=document.getElementById("mascot");if(m)m.setAttribute("data-mood",kelikMood);
+ return null;}
+function applyMood(t){var m=readMoodClient(t);
+ // A mood colours the next follow-up, then fades: after two
+ // neutral messages the mascot/voice are neutral again instead
+ // of staying sad (and slow) for the rest of the chat.
+ if(m){kelikMood=m;kelikMoodAge=0}else if(++kelikMoodAge>1){kelikMood="neutral"}
+ var el=document.getElementById("mascot");if(el)el.setAttribute("data-mood",kelikMood);
  var pr={happy:[1.02,1.08],excited:[1.06,1.12],sad:[0.92,0.96],tired:[0.9,0.97],stressed:[0.94,0.98],neutral:[1,1]}[kelikMood]||[1,1];
- voicePrefs.rate=pr[0];voicePrefs.pitch=pr[1];}
+ // Multipliers on the user's own Settings rate/pitch — mood
+ // must never overwrite (wipe) the saved voice settings.
+ moodRateMul=pr[0];moodPitchMul=pr[1];}
 function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x;var m=document.getElementById("mascot");if(m){var k=String(x).toLowerCase();m.setAttribute("data-state",k.indexOf("listen")>=0?"listening":k.indexOf("think")>=0||k.indexOf("work")>=0?"thinking":k.indexOf("speak")>=0?"speaking":"idle")}}
-function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
+var speakController=null;
+function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}if(speakController){try{speakController.abort()}catch(e){}speakController=null}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
 function speakNative(text){
-  return fetchTimeout("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text})},20000)
-    .then(function(r){return r.json()}).then(function(d){return !!(d&&d.ok)}).catch(function(){return false});
+  var c=(typeof AbortController!=="undefined")?new AbortController():null;speakController=c;
+  var timer=c?setTimeout(function(){c.abort()},20000):null;
+  return fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text}),signal:c?c.signal:undefined})
+    .then(function(r){return r.json()}).then(function(d){if(timer)clearTimeout(timer);if(speakController===c)speakController=null;return !!(d&&d.ok)})
+    .catch(function(){if(timer)clearTimeout(timer);if(speakController===c)speakController=null;return false});
 }
 function speak(text){
   text=dedupeSentences(text);
@@ -1745,7 +1986,7 @@ function speakOnce(text){
       // Sentence by sentence with a breath between, slightly slower
       // than default: prosody is what stops it sounding robotic.
       var parts=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
-      var u=new SpeechSynthesisUtterance(parts.join("  "));u.lang=voicePrefs.language||"en-GB";u.rate=voicePrefs.rate||0.96;u.pitch=voicePrefs.pitch||1;
+      var u=new SpeechSynthesisUtterance(parts.join("  "));u.lang=voicePrefs.language||"en-GB";u.rate=Math.min(2,Math.max(0.5,(voicePrefs.rate||0.96)*moodRateMul));u.pitch=Math.min(2,Math.max(0.5,(voicePrefs.pitch||1)*moodPitchMul));
       var v=voices[0];if(v)u.voice=v;
       u.onstart=function(){started=true};
       u.onend=fin;
@@ -1757,6 +1998,20 @@ function speakOnce(text){
   });
 }
 function scrollChatBottom(){var go=function(){var h=Math.max(document.body.scrollHeight,document.documentElement.scrollHeight);document.body.scrollTop=h;document.documentElement.scrollTop=h;window.scrollTo(0,h);var last=logEl&&logEl.lastElementChild;if(last&&last.scrollIntoView)last.scrollIntoView({block:"end"})};requestAnimationFrame(function(){requestAnimationFrame(go)});setTimeout(go,120);setTimeout(go,700)}window.scrollChatBottom=scrollChatBottom;
+
+function mdEsc(x){return String(x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function mdInline(x){var codes=[];x=String(x).replace(/\\x60([^\\x60]+)\\x60/g,function(m,c){codes.push("<code>"+mdEsc(c)+"</code>");return "\\u0001"+(codes.length-1)+"\\u0002"});x=mdEsc(x);x=x.replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');x=x.replace(/(^|[\\s(])((?:https?:\\/\\/)[^\\s<)]+)/g,'$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');x=x.replace(/\\*\\*([^*]+)\\*\\*/g,"<strong>$1</strong>").replace(/__([^_]+)__/g,"<strong>$1</strong>").replace(/(^|[^*])\\*([^*\\n]+)\\*/g,"$1<em>$2</em>").replace(/~~([^~]+)~~/g,"<del>$1</del>");x=x.replace(/\\u0001(\\d+)\\u0002/g,function(m,i){return codes[+i]});return x}
+function renderMarkdown(text){var lines=String(text||"").replace(/\\r\\n?/g,"\\n").split("\\n"),out=[],i=0;function cells(r){return r.trim().replace(/^\\||\\|$/g,"").split("|").map(function(c){return c.trim()})}
+while(i<lines.length){var line=lines[i];if(!line.trim()){i++;continue}
+if(/^\\x60\\x60\\x60/.test(line)){var buf=[];i++;while(i<lines.length&&!/^\\x60\\x60\\x60/.test(lines[i]))buf.push(lines[i++]);i++;out.push("<pre><code>"+mdEsc(buf.join("\\n"))+"</code></pre>");continue}
+var h=/^(#{1,6})\\s+(.*)$/.exec(line);if(h){var n=Math.min(h[1].length,4);out.push("<h"+n+">"+mdInline(h[2])+"</h"+n+">");i++;continue}
+if(/^\\s*(-{3,}|\\*{3,}|_{3,})\\s*$/.test(line)){out.push("<hr>");i++;continue}
+if(line.indexOf("|")>=0&&i+1<lines.length&&/^\\s*\\|?[\\s:|-]+\\|?\\s*$/.test(lines[i+1])&&lines[i+1].indexOf("-")>=0){var head=cells(line);i+=2;var rows=[];while(i<lines.length&&lines[i].indexOf("|")>=0&&lines[i].trim())rows.push(cells(lines[i++]));out.push('<div class="tableWrap"><table><thead><tr>'+head.map(function(c){return "<th>"+mdInline(c)+"</th>"}).join("")+"</tr></thead><tbody>"+rows.map(function(r){return "<tr>"+head.map(function(_,j){return "<td>"+mdInline(r[j]||"")+"</td>"}).join("")+"</tr>"}).join("")+"</tbody></table></div>");continue}
+if(/^\\s*[-*+]\\s+/.test(line)){var items=[];while(i<lines.length&&/^\\s*[-*+]\\s+/.test(lines[i]))items.push(lines[i++].replace(/^\\s*[-*+]\\s+/,""));out.push("<ul>"+items.map(function(x){return "<li>"+mdInline(x.replace(/^\\[( |x|X)\\]\\s+/,""))+"</li>"}).join("")+"</ul>");continue}
+if(/^\\s*\\d+[.)]\\s+/.test(line)){var nums=[];while(i<lines.length&&/^\\s*\\d+[.)]\\s+/.test(lines[i]))nums.push(lines[i++].replace(/^\\s*\\d+[.)]\\s+/,""));out.push("<ol>"+nums.map(function(x){return "<li>"+mdInline(x)+"</li>"}).join("")+"</ol>");continue}
+if(/^\\s*>\\s?/.test(line)){var q=[];while(i<lines.length&&/^\\s*>\\s?/.test(lines[i]))q.push(lines[i++].replace(/^\\s*>\\s?/,""));out.push("<blockquote>"+mdInline(q.join(" "))+"</blockquote>");continue}
+var para=[line.trim()];i++;while(i<lines.length&&lines[i].trim()&&!/^(#{1,6}\\s|\\x60\\x60\\x60|\\s*[-*+]\\s|\\s*\\d+[.)]\\s|\\s*>)/.test(lines[i]))para.push(lines[i++].trim());out.push("<p>"+mdInline(para.join(" "))+"</p>")}
+return out.join("")}
 var renderedMsgIds={},msgSeq=0;
 function bubble(role,text,imageDataUrl,force,msgId,imageName){
   text=dedupeSentences(text);
@@ -1768,39 +2023,51 @@ function bubble(role,text,imageDataUrl,force,msgId,imageName){
   var bkey=role+"|"+normText(text)+"|"+(imageDataUrl?"img":""),bnow=Date.now();
   if(!force&&!msgId&&bkey===lastBubbleKey&&bnow-lastBubbleAt<5000)return;
   if(msgId)renderedMsgIds[msgId]=1;
-  lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}}if(text){var b=document.createElement("span");b.textContent=text;d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
+  lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}var dl=document.createElement("a");dl.className="dl";dl.href=imageDataUrl;dl.download=imageName||"kelik-image.jpg";dl.textContent="Download image";d.appendChild(dl)}if(text){var b=document.createElement("div");b.className="md";b.innerHTML=renderMarkdown(text);d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
 function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
 function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
-  if(busy&&skey&&skey===inFlightKey)return Promise.resolve();
+  var sentChatId=currentChatId;
+  var dupKey=(sentChatId||"new")+"|"+skey;
+  if(skey&&inFlightKeys[dupKey]){statusEl.textContent="Yehi kaam pehle se chal raha hai — dobara nahi bhej raha.";return Promise.resolve()}
+  if(skey&&timedOutKeys[dupKey]&&Date.now()-timedOutKeys[dupKey]<90000){statusEl.textContent="Pehla wala step timeout ke baad bhi mukammal ho sakta hai — screen check karo, phir bolo. Dobara bhej kar duplicate nahi karunga.";return Promise.resolve()}
+  if(skey)inFlightKeys[dupKey]=1;
   inFlightKey=skey;var turnId="t"+Date.now()+"-"+(++msgSeq);
   inFlightCount++;refreshStopBtn();
   busy=true;busySince=Date.now();statusEl.textContent=inFlightCount>1?("Working on "+inFlightCount+" tasks in separate tabs..."):"Working...";setState("Thinking / working");
-  payload.chatId=currentChatId;return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},180000)
+  payload.chatId=sentChatId;return fetchTimeout("/api/voice",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)},180000,true)
     .then(function(r){return r.json()})
     .then(function(data){
+      // Reply belongs to the chat it was sent from: if the
+      // user switched chats meanwhile, do not drop it (or its
+      // permission card) into the chat now on screen.
+      if(currentChatId!==sentChatId){statusEl.textContent="Reply doosri chat mein save ho gaya hai.";return Promise.resolve()}
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
       show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
-      if(/secure card/i.test(data.reply||"")&&!/never appeared|no password was asked|blocked the sign-in|pairing code|pair the|extension pair|not paired|not connected right now/i.test(data.reply||"")){var svc=((heard||"")+" "+(data.reply||"")).match(/facebook|instagram|gmail|google|youtube|tiktok|linkedin|twitter|netflix|spotify/i);window.secureService=svc?svc[0].toLowerCase():"";window.secureSubmit=/\b(log ?in|sign ?in)\b/i.test(heard||"")&&!/\b(dont|do not|mat)\b[^.]*\b(log ?in|sign ?in)\b/i.test(heard||"");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
+      var scr=data.secureCardRequest||(data.execution&&data.execution.secureCardRequest);if(scr&&scr.nonce&&scr.origin){window.secureCardRequest=scr;var so=document.getElementById("secureOrigin");if(so)so.textContent="For: "+(scr.service?scr.service+" — ":"")+scr.origin+" ("+(scr.destination==="chrome"?"your Chrome":"Kelik Browser")+")"+(scr.submit?" — login will be pressed":" — login will not be pressed");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
       return typed?Promise.resolve():speak(data.reply);
     })
     .catch(function(e){
+      if(e&&e.kelikStopped){var stoppedMsg="Rok diya — ye kaam band kar diya hai.";if(currentChatId===sentChatId){show(heard,stoppedMsg,null,turnId)}statusEl.textContent=stoppedMsg;return Promise.resolve()}
+      if(e&&e.kelikTimeout&&skey)timedOutKeys[dupKey]=Date.now();
       var msg=(e&&e.kelikTimeout)
-        ? "That took too long and I stopped waiting — the local Kelik app is connected, the step just did not finish in time. Ask me again and I will continue from the page on screen."
+        ? "That took too long and I stopped waiting. The step may still finish on screen, so I will not run it again if you repeat it right away — check the page first, then tell me."
         : "I heard you, but the local Kelik app is not connected, so I cannot use your PC from this page alone. Start Kelik Voice on your PC and open this page from there.";
+      if(currentChatId!==sentChatId){statusEl.textContent=msg;return Promise.resolve()}
       show(heard,msg,null,turnId);return typed?Promise.resolve():speak(msg);
     })
-    .then(function(){inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
+    .then(function(){inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;if(skey)delete inFlightKeys[dupKey];if(inFlightKey===skey)inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
 function sendPdf(att,question){
   if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
   busy=true;statusEl.textContent="Reading the PDF on this computer...";setState("Thinking / working");
   bubble("user",question||("Summarise "+att.name));
-  return fetchTimeout("/api/file-summary",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:att.name,base64:att.base64,chatId:currentChatId})},60000)
+  var sentChatId=currentChatId;
+  return fetchTimeout("/api/file-summary",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:att.name,base64:att.base64,chatId:sentChatId})},60000,true)
     .then(function(r){return r.json()})
-    .then(function(data){if(data.chatId)currentChatId=data.chatId;bubble("agent",data.reply||"That PDF could not be read.");statusEl.textContent="Ready"})
-    .catch(function(){bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
+    .then(function(data){if(currentChatId!==sentChatId){statusEl.textContent="Reply doosri chat mein save ho gaya hai.";return}if(data.chatId)currentChatId=data.chatId;bubble("agent",data.reply||"That PDF could not be read.");statusEl.textContent="Ready"})
+    .catch(function(e){if(e&&e.kelikStopped){statusEl.textContent="Rok diya.";return}bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
     .then(function(){busy=false;setState("Ready")});
 }
 ${PAINTING_CLIENT_JS}
@@ -1861,7 +2128,7 @@ function startPainting(prompt){
   // by stroke. No route / offline: honest procedural fallback.
   var paintFetch=(typeof fetchTimeout==="function")
     ? fetchTimeout("/api/paint-image",{method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({prompt:prompt})},150000)
+        body:JSON.stringify({prompt:prompt,chatId:currentChatId})},150000,true)
     : Promise.reject(new Error("no fetch"));
   paintFetch.then(function(r){return r.json()}).then(function(data){
     if(state.stopped||state.done)return;
@@ -1962,7 +2229,9 @@ function handlePaintCommand(text,speakReply){
   if(speakReply)speak(msg);
   return true;
 }
-function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;if(handlePaintCommand(text,!typed))return Promise.resolve();if(handleCameraCommand(text,!typed))return Promise.resolve();return send({text:text},text,typed)}
+function ask(text,typed){heardEl.textContent=(typed?"You typed: ":"You said: ")+text;
+  if(/^(stop|cancel|rok do|roko|band karo|rehne do)$/i.test(String(text||"").trim())&&(inFlightCount>0||activeRequests.length>0||kelikSpeaking)){bubble("user",text);return stopLatestTask()}
+  if(handlePaintCommand(text,!typed))return Promise.resolve();if(handleCameraCommand(text,!typed))return Promise.resolve();return send({text:text},text,typed)}
 function handleHeard(raw){
   var text=(raw||"").trim();if(!text)return Promise.resolve();
   if(isOwnEcho(text)){step("Ignored Kelik's own voice echo — not repeating it.");return Promise.resolve()}
@@ -1991,17 +2260,17 @@ function handleHeard(raw){
   if(/^(stop listening|turn off|go to sleep)\\b/i.test(command)){stopContinuous();return Promise.resolve()}
   return ask(command);
 }
-document.getElementById("stopTaskBtn").addEventListener("click",function(){fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){bubble("agent",d.reply||"Rok diya.");statusEl.textContent=d.reply||"Stopped."}).catch(function(){statusEl.textContent="Stop nahi ho saka — app connected hai?"})});
+document.getElementById("stopTaskBtn").addEventListener("click",function(){stopLatestTask()});
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
 function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
-function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;logEl.innerHTML="";renderedMsgIds={};d.chat.turns.forEach(function(t,i){var imgName=null,txt=t.text;var m=t.image&&/^\\[Image: ([^\\]]+)\\]$/.exec(txt||"");if(m){imgName=m[1];txt=""}bubble(t.role==="user"?"user":"agent",txt,t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"),imgName)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
+function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;awaitingPermission=false;card.style.display="none";logEl.innerHTML="";renderedMsgIds={};d.chat.turns.forEach(function(t,i){var imgName=null,txt=t.text;var m=t.image&&/^\\[Image: ([^\\]]+)\\]$/.exec(txt||"");if(m){imgName=m[1];txt=""}bubble(t.role==="user"?"user":"agent",txt,t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"),imgName)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
 function setSidebar(open){document.body.classList.toggle("sidebar-open",open);document.getElementById("chatsBtn").setAttribute("aria-expanded",open?"true":"false");document.getElementById("chatsBtn").setAttribute("aria-label",open?"Close chat history":"Open chat history");if(open)loadChats()}
 function closeSidebar(){setSidebar(false)}
 document.getElementById("chatsBtn").addEventListener("click",function(){setSidebar(!document.body.classList.contains("sidebar-open"))});
 document.getElementById("closeSidebar").addEventListener("click",closeSidebar);
 document.getElementById("sidebarScrim").addEventListener("click",closeSidebar);
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeSidebar()});
-document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;logEl.innerHTML="";renderedMsgIds={};closeSidebar();statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}})});
+document.getElementById("newChat").addEventListener("click",function(){fetch("/api/chats",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).then(function(r){return r.json()}).then(function(d){currentChatId=d.chat?d.chat.id:null;awaitingPermission=false;card.style.display="none";logEl.innerHTML="";renderedMsgIds={};closeSidebar();statusEl.textContent="New chat. Tell me what to do."}).catch(function(){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}})});
 // Attach image/file: preview chip with remove, paste and
 // drag-drop too. Images are downscaled in the page (max
 // 1280px) before sending, so uploads stay small and fast.
@@ -2019,7 +2288,7 @@ document.getElementById("attachThumb").addEventListener("click",function(){var i
 function setAttachFile(file){
   if(!file)return;
   if(file.size>6*1024*1024){statusEl.textContent="That file is too big (over 6 MB). Send a smaller one.";return}
-  if(/^image[/](png|jpeg|webp|gif)$/.test(file.type)){
+  if(/^image[/](png|jpeg|webp|gif)$/.test(file.type)||/\.(png|jpe?g|webp|gif)$/i.test(file.name||"")){
     var url=URL.createObjectURL(file);var img=new Image();
     img.onload=function(){
       var scale=Math.min(1,1280/Math.max(img.naturalWidth,img.naturalHeight));
@@ -2093,7 +2362,7 @@ function bubblePoint(text,imageDataUrl,point){
   var cur=document.createElement("div");cur.className="pointCursor";
   cur.innerHTML='<svg viewBox="0 0 24 24" width="34" height="34"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg>';
   cur.style.left="4%";cur.style.top="88%";wrap.appendChild(cur);d.appendChild(wrap);
-  var b=document.createElement("span");b.textContent=text;d.appendChild(b);
+  var b=document.createElement("div");b.className="md";b.innerHTML=renderMarkdown(text);d.appendChild(b);
   logEl.appendChild(d);im.addEventListener("load",scrollChatBottom);scrollChatBottom();
   requestAnimationFrame(function(){requestAnimationFrame(function(){
     cur.style.left="calc("+(point.x*100)+"% - 4px)";cur.style.top="calc("+(point.y*100)+"% - 3px)";
@@ -2108,15 +2377,18 @@ function sendImage(att,question,speakReply,displayText,hideImage){
   // the full image). Filename rides under it in small text. The
   // vision request below still sends att.dataUrl unchanged.
   bubble("user",displayText!==undefined?displayText:(question||""),hideImage?null:(att.dataUrl||att.previewDataUrl),false,null,hideImage?null:(att.name||null));
-  return fetchTimeout("/api/image",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:question,chatId:currentChatId,image:{name:att.name,mimeType:att.mimeType,dataUrl:att.dataUrl,previewDataUrl:att.previewDataUrl,colourPoints:att.colourPoints||{}}})},120000)
+  var sentChatId=currentChatId;
+  return fetchTimeout("/api/image",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:question,chatId:sentChatId,image:{name:att.name,mimeType:att.mimeType,dataUrl:att.dataUrl,previewDataUrl:att.previewDataUrl,colourPoints:att.colourPoints||{}}})},120000,true)
     .then(function(r){return r.json()})
     .then(function(data){
+      if(currentChatId!==sentChatId){statusEl.textContent="Reply doosri chat mein save ho gaya hai.";return}
       if(data.chatId)currentChatId=data.chatId;
       
       if(data.point&&!hideImage)bubblePoint(data.reply,att.dataUrl,data.point);else bubble("agent",data.reply);statusEl.textContent=data.ok?"Image read — the answer is below.":"Could not read the image — the reason is below.";
       if(speakReply)return speak(data.reply);
     })
-    .catch(function(){
+    .catch(function(e){
+      if(e&&e.kelikStopped){statusEl.textContent="Rok diya.";return}
       var msg="I could not read that image — the local Kelik app is not connected. Start Kelik Voice on your PC and try again.";
       bubble("agent",msg);statusEl.textContent=msg;
       if(speakReply)return speak(msg);
@@ -2496,8 +2768,8 @@ function bootEngine(){
     listenLoop();
   });
 }
-document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open")});
-function secureOk(){var i=document.getElementById("secureInput");var pw=i.value;i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");if(!pw){ask(window.secureService?("open "+window.secureService):"open browser");return}statusEl.textContent="Working...";fetchTimeout("/api/secure-password",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({password:pw,submit:!!window.secureSubmit,service:window.secureService||""})},70000).then(function(r){return r.json()}).then(function(d){pw="";bubble("agent",d.reply||"Ho gaya.");statusEl.textContent="Ready"}).catch(function(){pw="";bubble("agent","Password nahi bhar saka. Dobara try karo.");statusEl.textContent="Ready"}) }
+document.getElementById("secureClose").addEventListener("click",function(){var i=document.getElementById("secureInput");i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");var scr=window.secureCardRequest;window.secureCardRequest=null;if(scr&&scr.nonce)fetchTimeout("/api/secure-password/cancel",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({nonce:scr.nonce})},10000).catch(function(){})});
+function secureOk(){var i=document.getElementById("secureInput");var pw=i.value;i.value="";document.getElementById("secureCard").style.display="none";document.body.classList.remove("card-open");var scr=window.secureCardRequest;window.secureCardRequest=null;if(!pw||!scr||!scr.nonce){pw="";bubble("agent","Secure card expire ho gaya hai — login page khula rakh kar dobara bolo, naya card dunga. Password kahin nahi bhara.");return}statusEl.textContent="Working...";fetchTimeout("/api/secure-password",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({password:pw,nonce:scr.nonce})},70000).then(function(r){return r.json()}).then(function(d){pw="";bubble("agent",d.reply||"Ho gaya.");statusEl.textContent="Ready"}).catch(function(){pw="";bubble("agent","Password nahi bhar saka. Dobara try karo.");statusEl.textContent="Ready"}) }
 document.getElementById("secureBrowser").addEventListener("click",secureOk);
 document.getElementById("secureInput").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();secureOk()}});
 document.getElementById("openBrowser").addEventListener("click",function(){ask("open browser")});

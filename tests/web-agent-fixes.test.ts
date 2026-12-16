@@ -143,7 +143,7 @@ describe("image send + licence agreed internally", () => {
 describe("mobile browser open + camera switch", () => {
   webIt("open/search commands open browser with tappable fallback link", () => {
     expect(web).toContain("browserTarget");
-    expect(web).toContain('window.open(target.url,"_blank","noopener")');
+    expect(web).toContain("Open in tab"); // in-chat panel + tab fallback
     expect(web).toContain("Open browser");
     expect(web).toContain("google.com/search?q=");
   });

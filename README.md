@@ -171,7 +171,7 @@ Why that matters, in order:
 
 Kelik was created by Zain (Zee Developers). The language is specified in
 [`docs/SPEC.md`](docs/SPEC.md) (spec 3.20); the compiler in this
-repo is version 3.20.55 (npm publish — see above).
+repo is version 3.20.63 (npm publish — see above).
 
 Nothing here is claimed on trust: features ship behind the test suite,
 deterministic proof records and QA gates described below, and
@@ -188,7 +188,7 @@ kelik compile your-page.kelik
 kelik editor        # Kelik Studio on localhost
 ```
 
-From this repo (3.20.55):
+From this repo (3.20.63):
 
 ```sh
 npm install

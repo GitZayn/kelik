@@ -170,7 +170,7 @@ async function kelikClickByLabel(want) {
     var names = [];
     var push = function (s) {
       var n = norm(s);
-      if (n && n.length <= 160 && names.indexOf(n) === -1) names.push(n);
+      if (n && n.length <= 320 && names.indexOf(n) === -1) names.push(n);
     };
     try {
       push(e.getAttribute && e.getAttribute("aria-label"));
@@ -266,7 +266,7 @@ async function kelikClickByLabel(want) {
   var el = find();
   // Lazy pages (YouTube): give it a moment, then look from the top
   // (logo / Sign in live there) and down the page (Subscribe).
-  for (var attempt = 0; !el && attempt < 4; attempt++) {
+  for (var attempt = 0; !el && attempt < (/skip/.test(W) ? 1 : 4); attempt++) {
     if (attempt === 1) window.scrollTo(0, 0);
     else if (attempt > 1) window.scrollBy(0, Math.round(innerHeight * 0.8));
     await wait(400);
@@ -284,8 +284,7 @@ async function kelikClickByLabel(want) {
     if (inner && renderable(inner)) target = inner;
   }
 
-  target.scrollIntoView({ block: "center", inline: "center" });
-  await wait(320);
+  if (!inViewport(target)) { target.scrollIntoView({ block: "center", inline: "center" }); await wait(320); }
   var r = rectOf(target) || rectOf(el);
   if (!r) return false;
   r = el.getBoundingClientRect(); // page may shift during glide
@@ -295,7 +294,7 @@ async function kelikClickByLabel(want) {
   var label = (target.innerText || target.getAttribute("aria-label") || want || "").trim().slice(0, 40);
   var ensure = window.__kelikEnsureCursor;
   var c = ensure ? ensure("Kelik: click " + label, cx, cy, 5000) : null;
-  await wait(1300);
+  await wait(/skip/i.test(label) ? 350 : 1300);
   if (window.__kelikUserControl || window.__kelikStop) {
     window.__kelikStop = false;
     if (c) c.style.setProperty("display", "none", "important");
@@ -956,14 +955,13 @@ async function kelikClickById(id) {
     return { clicked: false, verified: false, found: true, layer: "structure",
       label: String(id), error: "Element " + id + " is disabled. Nothing was clicked." };
   }
-  try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {}
-  await wait(320);
+  var r0 = el.getBoundingClientRect(); var inView = r0.bottom > 0 && r0.top < innerHeight && r0.right > 0 && r0.left < innerWidth; if (!inView) { try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {} await wait(320); }
   var r = el.getBoundingClientRect();
   var label = String(el.innerText || (el.getAttribute && el.getAttribute("aria-label")) || id).trim().slice(0, 40);
   var ensure = window.__kelikEnsureCursor;
   var cursorAck = null;
   try { if (ensure && r.width) cursorAck = await ensure("Kelik: click " + label, r.left + r.width / 2, r.top + r.height / 2, 5000); } catch (e) { /* cursor must never kill the click */ }
-  await wait(1400); // cursor glide (1.1s) arrives before the click
+  await wait(/skip/i.test(label) ? 350 : 1400); // skip fast, never hold
   if (window.__kelikUserControl || window.__kelikStop) {
     window.__kelikStop = false;
     return { clicked: false, verified: false, found: true, layer: "structure", label: label, stopped: true };
@@ -981,6 +979,7 @@ async function kelikClickById(id) {
   // Coordinate click (Zain PC: YouTube search icon ignored a
   // bare el.click()): full pointer sequence at the element
   // centre on whatever is actually hit there, then click.
+  r = el.getBoundingClientRect(); // page may shift during glide
   var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   var hit = null;
   try { hit = document.elementFromPoint(cx, cy); } catch (e) {}

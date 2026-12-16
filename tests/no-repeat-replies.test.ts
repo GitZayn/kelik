@@ -22,7 +22,7 @@ describe("no repeated replies — desktop", () => {
     // an old chat still show.
     // 3.20.52: forced history render, but keyed per turn so a
     // re-render of the same chat cannot duplicate bubbles.
-    expect(page).toContain('t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"))');
+    expect(page).toContain('t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"),imgName)');
     expect(page).toContain("if(msgId&&renderedMsgIds[msgId])return;");
   });
 

@@ -447,7 +447,7 @@ function makeRunner(adapter) {
         snap = await adapter.snapshot(hint || "");
         if (!snap) { if (++nulls >= 3) break; }
         const fp = snap ? String(snap.fingerprint || snap.domFingerprint || snap.title || "") : "";
-        if (fp && fp === lastFp && ++same >= 3 && snap && (!hostPart || hostMatches(snap.url,hostPart)) && ((snap.elements||[]).length>0||String(snap.text||"").length>20)) break;
+        if (fp && fp === lastFp && ++same >= 3 && snap && (!hostPart || hostMatches(snap.url,hostPart)) && ((snap.elements||[]).length>0||String(snap.text||"").length>20||(snap.url&&snap.title))) break;
         if (fp !== lastFp) { lastFp = fp; same = 0; }
         const url = String((snap && snap.url) || "");
         if (snap && (!hostPart || hostMatches(url,hostPart))
@@ -706,7 +706,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
           message: `I tried "${decision.label}" and other ways ${ctx.retries} times, reading the screen each time, and it is genuinely blocked — the screen did not change.` };
       await run.narrate(`Ye tareeqa kaam nahi kiya, ruk nahi raha — screen parh kar doosra tareeqa try kar raha hun (${ctx.retries}).`);
       ctx.waits = 0; // completed steps stay checkpointed
-      if (typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
+      if (!/skip/i.test(decision.label || "") && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
       await sleep(adapter.settleMs ?? 700);
       snap = await run.snapshot(opts.hint || "", "Checking what changed.");
       continue;
@@ -825,9 +825,18 @@ function unexpectedScreenDecision(snap, ctx) {
       && (/\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|ad ends in)\b/i.test(text)
         || (snap.elements || []).some((e) => /^(sponsored|ad)$/i.test(String(e.name ?? e.text ?? "").trim()))))
     || /\b(skip ad|your video will begin|ad ends in)\b/i.test(text);
-  if (skip && /skip/i.test(String(skip.name ?? skip.text)) && !/skip in/i.test(String(skip.name ?? skip.text)))
+  if (skip && /skip/i.test(String(skip.name ?? skip.text)) && !/skip in/i.test(String(skip.name ?? skip.text))) {
+    // One click, then WAIT for ad to clear — repeated clicks
+    // + scrollIntoView scrolled page and held skip (Zain PC).
+    if ((ctx.skipClicks || 0) >= 1 && (ctx.skipWaits || 0) < 3)
+      return { type: "wait", ad: true, ctx: { skipWaits: (ctx.skipWaits || 0) + 1 },
+        reason: "Skip click kar diya, ad clear honay ka wait kar raha hun — scroll ya hold nahi karunga." };
+    if ((ctx.skipClicks || 0) >= 3)
+      return { type: "wait", ad: true, reason: "Skip teen dafa try kiya, ab ad khatam honay ka wait hai." };
     return { type: "click", element: skip, label: "Skip ad",
-      reason: "Screen par ad hai aur Skip button dikh raha hai, Skip click kar raha hun." };
+      ctx: { skipClicks: (ctx.skipClicks || 0) + 1, skipWaits: 0 },
+      reason: "Screen par ad hai aur Skip button dikh raha hai, ek click kar raha hun." };
+  }
   if (adLabel) {
     if (ctx.adWaits >= 25) return { type: "fail",
       reason: "Ad khatam nahi ho raha, gaana confirm nahi kar sakta.",

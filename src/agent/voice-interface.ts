@@ -331,7 +331,7 @@ export function cleanSearchQuery(text: string): string {
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|facebook)\s+(par|pe|mein|main|me)\s+/i, "");
   for (let i = 0; i < 4; i++) {
     const before = q;
-    q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?\s+/i, "")
+    q = q.replace(/^(kelik[, ]*)?(please\s+)?(search|google|find online|find|look up|look for|show me|suggest|recommend|open|play|watch|put on|listen to|chalao|lagao|kholo)(\s+(song|music|gaana|web|online))?(\s+for|\s+karo|\s+kar do|\s+me)?(\s+|$)/i, "")
       .replace(/^(for|about)\s+/i, "").trim();
     if (q === before) break;
   }
@@ -484,6 +484,7 @@ export function isHowToQuestion(text: string): boolean {
   const t = String(text ?? "").trim().toLowerCase();
   if (!t || t.length > 180) return false;
   if (/\bhow do i use (you|kelik)\b|\bwhat can you do\b/.test(t)) return false; // help, not web how-to
+  if (/^how are (you|u)\b/.test(t)) return false; // conversation, not how-to
   if (/^(search|google|find|play|open|kholo|chalao|lagao|click|type)\b/.test(t)
     && !/\b(tell|explain|show)\s+(me\s+)?how\b/.test(t)) return false;
   if (/^(how\s+(do|does|did|can|could|to|is|are)|what\s+is\s+the\s+way\s+to|explain\s+how|tell\s+me\s+how|show\s+me\s+how|can\s+you\s+(tell|show|explain)\s+(me\s+)?how|please\s+(tell|explain|show)\s+(me\s+)?how)\b/.test(t)) return true;
@@ -908,6 +909,10 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // bill" / "payment kaise karun" / "how to play pasoori"
   // get an answer with a source, not a payment or a song.
   if (isHowToQuestion(request)) {
+    // Kelik/coding docs first: "how does a PAGE block work"
+    // is answered from the bundled corpus, cited — never web.
+    const knowledge = knowledgeRoute(request);
+    if (knowledge) return { kind: knowledge.kind, request, target: knowledge.notFound ? request : undefined, summary: knowledge.summary };
     return { kind: "question", request, target: request,
       summary: isRomanUrdu(request) ? "Theek hai, is ka jawab dhund kar deta hun." : "Let me look that up for you." };
   }
@@ -1667,7 +1672,8 @@ export function answerVoicePermission(
   }
   session.pending = undefined;
   if (answer === "deny") {
-    // Deny is this once only — never a standing block.
+    // No means no: denial blocks this scope, repeats included.
+    session.policy = denyPermission(session.policy, plan.scope, now);
     if (session.taskContext?.lastPlan === plan) session.taskContext = undefined;
     return finish(session, heard, `Okay, I will not do that. I have not touched your PC.`, plan);
   }

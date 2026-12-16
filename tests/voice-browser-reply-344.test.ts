@@ -112,6 +112,6 @@ describe("typed input", () => {
     const html = voiceInterfaceHtml("3.20.44");
     expect(html).toContain("ask(text,true)"); // typed submit passes typed=true
     expect(html).toContain("typed?Promise.resolve():speak(data.reply)");
-    expect(html).toContain('busy=false;inFlightKey="";setState(continuous?"Listening":"Ready")'); // state resets, never stuck on Thinking / working
+    expect(html).toContain('busy=false;setState(continuous?"Listening":"Ready")'); // state resets, never stuck on Thinking / working
   });
 });
