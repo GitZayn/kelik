@@ -300,6 +300,7 @@ async function setBrowserOwner(owner) {
     try { browserGuest.focus(); } catch {}
   }
   pushBrowserControlState();
+  try { const b = getExtensionBridge(); if (b && b.setUserControl) b.setUserControl(owner === "user"); } catch {}
   notify("Kelik Browser", owner === "user"
     ? "You have control. Kelik is paused in the browser."
     : "Kelik has control again — continuing from the same page.");
@@ -389,6 +390,12 @@ function openKelikBrowser(url) {
       // serve degraded pages (blank thumbnails).
       try { guest.setUserAgent(cleanUserAgent(guest.getUserAgent())); } catch {}
       guardDevTools(guest);
+      // Input lock (Zain): while Kelik has control, user
+      // mouse/keyboard in the guest is blocked; Take control
+      // unlocks, Give control re-locks and Kelik resumes.
+      guest.on("before-input-event", (event) => {
+        if (!browserControl.userHasControl()) event.preventDefault();
+      });
       guest.on("did-navigate", (_e, u) => { rememberBrowserUrl(u); injectCursorOverlay(guest); });
       guest.on("did-navigate-in-page", (_e, u) => { rememberBrowserUrl(u); injectCursorOverlay(guest); });
       guest.on("did-finish-load", () => injectCursorOverlay(guest));
@@ -413,6 +420,28 @@ function openKelikBrowser(url) {
     else if (browserGuest) browserGuest.loadURL(target).catch(() => {});
     else if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   }
+  mainWindow.focus();
+  return true;
+}
+/** Kelik Studio Create Website inside Kelik (Zain): side
+ * panel with brief form + live preview. Never browser/search. */
+function openStudioPanel(brief) {
+  showWindow();
+  if (!mainWindow) return false;
+  const [w] = mainWindow.getSize();
+  if (w < 1320) mainWindow.setSize(1500, Math.max(780, mainWindow.getSize()[1]));
+  const url = localUrl + "studio-create?brief=" + encodeURIComponent(String(brief || "").slice(0, 1500));
+  if (!browserPanel) {
+    browserPanel = new WebContentsView({
+      webPreferences: { preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true },
+    });
+    guardDevTools(browserPanel.webContents);
+    browserPanel.webContents.on("did-attach-webview", (_event, guest) => { browserGuest = guest; });
+    mainWindow.contentView.addChildView(browserPanel);
+  }
+  layoutBrowserPanel();
+  if (localUrl) browserPanel.webContents.loadURL(url);
   mainWindow.focus();
   return true;
 }
@@ -959,6 +988,7 @@ async function runApprovedPlan(plan) {
       // Extension off/unpaired -> Kelik Browser, never external
       // Chrome (scope lock); execute.cjs says so in its reply.
       openExternal: openInKelikBrowser,
+      openStudioCreate: (brief) => openStudioPanel(brief),
       extensionConnected: Boolean(bridge && bridge.status && bridge.status().connected),
       chromeRunning,
       trashItem: (file) => shell.trashItem(file),
@@ -1146,6 +1176,7 @@ if (!gotLock) {
       const speakMod = await loadAgentModule("speak.js");
       const whisperMod = await loadAgentModule("whisper.js");
       const browserPageMod = await loadAgentModule("browser-page.js");
+      const studioCreateMod = await loadAgentModule("studio-create-page.js");
       const webAnswerMod = await loadAgentModule("web-answer.js");
       const learningMod = await loadAgentModule("learning.js");
       const loginMod = await loadAgentModule("local-login.js");
@@ -1333,6 +1364,17 @@ if (!gotLock) {
         mcpStorePath: path.join(app.getPath("userData"), "kelik-mcp-servers.json"),
         mcpClient: await loadAgentModule("mcp-client.js").catch(() => null),
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
+        studioCreateHtml: studioCreateMod ? studioCreateMod.studioCreateHtml : undefined,
+        studioSave: async (d) => {
+          const name = String((d && d.name) || "my-website").toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "my-website";
+          const dir = path.join(app.getPath("documents"), "Kelik Websites", name);
+          mkdirSync(dir, { recursive: true });
+          const file = path.join(dir, "index.html");
+          writeFileSync(file, String((d && d.html) || "").slice(0, 1500000));
+          writeFileSync(path.join(dir, "BRIEF.json"), JSON.stringify((d && d.brief) || {}, null, 2));
+          return { ok: true, file };
+        },
         settings: {
           load: loadNorm,
           save: (next) => {

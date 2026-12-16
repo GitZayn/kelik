@@ -1,3 +1,12 @@
+## 3.20.58 — TEST (realtime Chrome mirror + input lock, 2026-12-16)
+- Chrome tab share is realtime now: CDP screencast JPEG frames streamed over a localhost WebSocket into a live canvas in the side panel (measured 24 fps on an animated page in sandbox Chromium; panel shows measured fps). Old mirror was captureVisibleTab stills (~1fps, Chrome caps it at 2/sec) — that is now only the honest fallback, labelled "Still pictures ~2 fps" with the reason. Chrome shows its own "started debugging" banner while the live stream is attached; cancelling it switches to the labelled fallback.
+- Mirror tab strip shows only Kelik-group tabs; click to switch the streamed/working tab. User tabs are never listed or touched.
+- Input lock (both browsers): while Kelik has control the user cannot click/type in Kelik Browser or the Chrome mirror — a click shows "Kelik has control — press Take control to click or type here." Take control button always visible; after Take control, mirror mouse/wheel/keyboard forwards to the Kelik tab; Give control re-locks and Kelik resumes.
+- Persistent retry truly: play/search retry up to 4 varied strategies themselves (wait/re-read, scroll, reload, reopen) with progress narration; never "say it once more".
+- Create website goes to Kelik Studio inside Kelik: brief questions + brief form side panel with live preview; Build saves on this PC. Never a browser, never a search.
+- Thinking/working status is a compact live step ticker fixed at the bottom above the message bar, not in the hero.
+- Extension 1.5.0 (adds debugger permission for the screencast; reload once in chrome://extensions).
+
 ## 3.20.57 — TEST (Zain PC scroll + search, 2026-12-16)
 - Chat auto-scroll fixed: scrolls the body container + latest bubble into view (latest message no longer cut under the message bar).
 - YouTube search: suggestion-rewritten search-box value accepted, Search icon clicked / Enter retry, results page load verified before claiming.

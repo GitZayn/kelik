@@ -102,7 +102,7 @@ async function workTab(command, createUrl) {
 }
 async function captureMirror() {
   try {
-    const tab = await kelikTab(null).catch(() => null) || await activeTab();
+    const tab = (mirrorTabId != null ? await chrome.tabs.get(mirrorTabId).catch(() => null) : null) || await kelikTab(null).catch(() => null);
     if (!tab || tab.windowId == null) return;
     // captureVisibleTab only captures the ACTIVE tab: make the
     // Kelik tab active in its window first (user tabs untouched).
@@ -123,7 +123,202 @@ async function setWorking(tabId, on) {
       command: { type: on ? "working-start" : "working-stop", label: "working here" } }); } catch {}
   }
 }
+
+// ---- Realtime mirror (Zain 2026-12-16) ----
+// captureVisibleTab is capped at 2 calls/sec by Chrome, so the
+// old mirror was ~1fps still images. Realtime = CDP screencast
+// (Page.startScreencast JPEG frames, ack each) streamed over a
+// localhost WebSocket to the Kelik app. Chrome shows its own
+// "started debugging" banner while attached — honest, and the
+// user can cancel it; then we fall back to 2fps stills and SAY
+// so (mode:"fallback") instead of pretending realtime.
+// Only Kelik-group tabs are listed/streamed; user tabs untouched.
+let mirrorOn = false;
+let mirrorTabId = null;
+let mirrorWs = null;
+let mirrorAttached = false;
+let mirrorFallbackTimer = null;
+let mirrorFrameCount = 0;
+let mirrorStatsTimer = null;
+
+async function kelikGroupTabs() {
+  const out = new Map();
+  try {
+    const groups = chrome.tabGroups ? await chrome.tabGroups.query({ title: "Kelik" }) : [];
+    for (const g of groups) {
+      const tabs = await chrome.tabs.query({ groupId: g.id });
+      for (const t of tabs) out.set(t.id, t);
+    }
+  } catch { /* tabGroups unavailable */ }
+  const own = await kelikTab(null).catch(() => null);
+  if (own && own.id != null) out.set(own.id, own);
+  return [...out.values()].filter((t) => /^https?:/.test(t.url || ""));
+}
+async function postMirrorTabs() {
+  const tabs = await kelikGroupTabs();
+  await bridgeFetch("/mirror-tabs", { method: "POST", body: JSON.stringify({
+    tabs: tabs.map((t) => ({ id: t.id, title: t.title || "", url: t.url || "",
+      active: t.id === mirrorTabId })),
+    selectedId: mirrorTabId }) }).catch(() => {});
+  return tabs;
+}
+function mirrorWsConnect() {
+  return new Promise(async (resolve) => {
+    if (mirrorWs && mirrorWs.readyState === 1) return resolve(true);
+    const { token } = await getState();
+    try {
+      const ws = new WebSocket("ws://127.0.0.1:47653/mirror-producer");
+      ws.binaryType = "arraybuffer";
+      const timer = setTimeout(() => resolve(false), 4000);
+      ws.onopen = () => { ws.send(JSON.stringify({ token })); mirrorWs = ws;
+        clearTimeout(timer); resolve(true); };
+      ws.onerror = () => { clearTimeout(timer); resolve(false); };
+      ws.onclose = () => { if (mirrorWs === ws) mirrorWs = null; };
+    } catch { resolve(false); }
+  });
+}
+function mirrorStatsLoop(mode, reason) {
+  if (mirrorStatsTimer) clearInterval(mirrorStatsTimer);
+  let last = mirrorFrameCount;
+  mirrorStatsTimer = setInterval(() => {
+    const fps = mirrorFrameCount - last; last = mirrorFrameCount;
+    const payload = { fps, mode, reason: reason || "" };
+    if (mirrorWs && mirrorWs.readyState === 1)
+      mirrorWs.send(JSON.stringify({ type: "stats", ...payload }));
+    bridgeFetch("/mirror-stats", { method: "POST", body: JSON.stringify(payload) }).catch(() => {});
+    postMirrorTabs().catch(() => {});
+  }, 1000);
+}
+async function stopScreencast() {
+  if (mirrorFallbackTimer) { clearInterval(mirrorFallbackTimer); mirrorFallbackTimer = null; }
+  if (mirrorStatsTimer) { clearInterval(mirrorStatsTimer); mirrorStatsTimer = null; }
+  if (mirrorAttached && mirrorTabId != null) {
+    try { await chrome.debugger.sendCommand({ tabId: mirrorTabId }, "Page.stopScreencast"); } catch {}
+    try { await chrome.debugger.detach({ tabId: mirrorTabId }); } catch {}
+  }
+  mirrorAttached = false;
+}
+chrome.debugger?.onEvent.addListener((source, method, params) => {
+  if (method !== "Page.screencastFrame" || source.tabId !== mirrorTabId) return;
+  // Ack first so Chrome keeps sending; drop the frame itself if
+  // the socket is backed up (latency over completeness).
+  chrome.debugger.sendCommand({ tabId: mirrorTabId },
+    "Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+  mirrorFrameCount += 1;
+  if (!mirrorWs || mirrorWs.readyState !== 1 || mirrorWs.bufferedAmount > 400000) return;
+  const bin = atob(params.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  mirrorWs.send(bytes.buffer);
+});
+chrome.debugger?.onDetach.addListener((source, reason) => {
+  if (source.tabId !== mirrorTabId) return;
+  mirrorAttached = false;
+  if (mirrorOn) startMirrorFallback(`Chrome stopped the live stream (${reason || "cancelled"})`);
+});
+async function startMirrorFallback(reason) {
+  await stopScreencast();
+  mirrorStatsLoop("fallback", reason || "Live stream unavailable — still pictures, about 2 per second.");
+  const tick = async () => {
+    if (!mirrorOn) return;
+    await captureMirror();
+    mirrorFrameCount += 1;
+  };
+  tick();
+  mirrorFallbackTimer = setInterval(tick, 500); // Chrome cap: 2/sec
+}
+async function startMirror(tabId) {
+  mirrorOn = true;
+  const tabs = await postMirrorTabs();
+  let tab = null;
+  if (tabId != null) tab = tabs.find((t) => t.id === Number(tabId)) || null;
+  if (!tab) tab = tabs.find((t) => t.id === kelikTabId) || tabs[0] || null;
+  if (!tab) { // no Kelik tab yet: open one in the Kelik group
+    tab = await kelikTab("https://www.google.com/");
+  }
+  if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab in Chrome yet." };
+  await stopScreencast();
+  mirrorTabId = tab.id; kelikTabId = tab.id;
+  await chrome.storage.local.set({ kelikTabId }).catch(() => {});
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  if (tab.windowId != null)
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  await postMirrorTabs();
+  const wsOk = await mirrorWsConnect();
+  if (!wsOk) { await startMirrorFallback("Kelik app stream not reachable — still pictures."); return { ok: true, mode: "fallback" }; }
+  try {
+    await chrome.debugger.attach({ tabId: tab.id }, "1.3");
+    mirrorAttached = true;
+    await chrome.debugger.sendCommand({ tabId: tab.id }, "Page.enable");
+    await chrome.debugger.sendCommand({ tabId: tab.id }, "Page.startScreencast",
+      { format: "jpeg", quality: 55, maxWidth: 1280, maxHeight: 900, everyNthFrame: 1 });
+    mirrorStatsLoop("realtime", "");
+    try { await chrome.tabs.sendMessage(tab.id, { kelikCommand: true,
+      command: { type: "working-start", label: "live in Kelik" } }); } catch {}
+    return { ok: true, mode: "realtime", tabId: tab.id };
+  } catch (e) {
+    mirrorAttached = false;
+    await startMirrorFallback(`Live stream could not start (${String((e && e.message) || e).slice(0, 80)}) — still pictures, about 2 per second.`);
+    return { ok: true, mode: "fallback", tabId: tab.id };
+  }
+}
+async function stopMirror() {
+  mirrorOn = false;
+  await stopScreencast();
+  if (mirrorWs) { try { mirrorWs.close(); } catch {} mirrorWs = null; }
+  return { ok: true };
+}
+async function mirrorInput(input) {
+  const tabId = mirrorTabId != null ? mirrorTabId : kelikTabId;
+  if (tabId == null) return { ok: false, error: "No Kelik tab to control." };
+  const kind = input && input.kind;
+  if (mirrorAttached && chrome.debugger) {
+    try {
+      const size = await chrome.debugger.sendCommand({ tabId }, "Runtime.evaluate",
+        { expression: "({w:innerWidth,h:innerHeight})", returnByValue: true });
+      const { w, h } = size.result.value;
+      const x = Math.round((input.x || 0) * w); const y = Math.round((input.y || 0) * h);
+      if (kind === "move" || kind === "down" || kind === "up" || kind === "click") {
+        const type = kind === "move" ? "mouseMoved" : kind === "down" ? "mousePressed"
+          : kind === "up" ? "mouseReleased" : "mousePressed";
+        await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
+          { type, x, y, button: kind === "move" ? "none" : "left",
+            clickCount: kind === "move" ? 0 : 1 });
+        if (kind === "click") await chrome.debugger.sendCommand({ tabId },
+          "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      } else if (kind === "wheel") {
+        await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
+          { type: "mouseWheel", x, y, deltaX: input.deltaX || 0, deltaY: input.deltaY || 0 });
+      } else if (kind === "text" && input.text) {
+        await chrome.debugger.sendCommand({ tabId }, "Input.insertText", { text: String(input.text) });
+      } else if (kind === "key" && input.key) {
+        const key = String(input.key);
+        await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent",
+          { type: "keyDown", key, code: input.code || key, windowsVirtualKeyCode: input.keyCode || 0 });
+        await chrome.debugger.sendCommand({ tabId }, "Input.dispatchKeyEvent",
+          { type: "keyUp", key, code: input.code || key, windowsVirtualKeyCode: input.keyCode || 0 });
+      }
+      return { ok: true };
+    } catch { /* fall through to content script */ }
+  }
+  try {
+    return await chrome.tabs.sendMessage(tabId, { kelikCommand: true,
+      command: { type: "input-at", input } });
+  } catch { return { ok: false, error: "Could not reach the Kelik tab." }; }
+}
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (!mirrorOn) return;
+  if (tabId === mirrorTabId) { mirrorAttached = false; mirrorTabId = null;
+    startMirror(null).catch(() => {}); }
+  else postMirrorTabs().catch(() => {});
+});
+chrome.tabs.onUpdated.addListener(() => { if (mirrorOn) postMirrorTabs().catch(() => {}); });
+
 async function runInTab(command) {
+  if (command.type === "mirror-start") return startMirror(command.tabId);
+  if (command.type === "mirror-stop") return stopMirror();
+  if (command.type === "mirror-select") return startMirror(command.tabId);
+  if (command.type === "mirror-input") return mirrorInput(command.input || {});
   const wt = await workTab(command, null).catch(() => null);
   if (wt && wt.id != null && command.type !== "working-stop") {
     if (workingTimer) clearTimeout(workingTimer);
@@ -230,13 +425,13 @@ async function pollLoop() {
     if (!token || needsRepair) { await new Promise((r) => setTimeout(r, 3000)); continue; }
     try {
       const next = await bridgeFetch("/next");
-      if (next && next.mirrorWanted && !(next.id && next.command)) captureMirror();
+      if (next && next.mirrorWanted && !mirrorOn) startMirror(null).catch(() => {});
+      if (next && !next.mirrorWanted && mirrorOn) stopMirror().catch(() => {});
       if (next && next.id && next.command) {
         const result = paused
           ? { ok: false, paused: true, error: "You pressed Stop in the Kelik extension, so Kelik is paused in Chrome. Press Resume in the extension popup, then ask again." }
           : await runInTab(next.command);
         await bridgeFetch("/result", { method: "POST", body: JSON.stringify({ id: next.id, result }) });
-        if (next.mirrorWanted) captureMirror();
       }
     } catch {
       // Kelik app not running: wait quietly, retry. Nothing leaves the PC.

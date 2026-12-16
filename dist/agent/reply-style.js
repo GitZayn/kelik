@@ -158,7 +158,7 @@ export function naturalReply(userText, ok, message, kind = "") {
     const unconfirmed = /^I tried, but I couldn't confirm (.+?) worked\b.*$/i.exec(m);
     if (unconfirmed) {
         return lang === "en"
-            ? `I tried, but I couldn't confirm ${unconfirmed[1]} worked — I don't want to claim it did. Say it once more and I'll try another way.`
+            ? `I tried, but I couldn't confirm ${unconfirmed[1]} worked — I don't want to claim it did. I will keep trying another way myself — you do not need to repeat it.`
             : `Try kiya tha yar, lekin confirm nahi ho saka ke ${unconfirmed[1]} ho gaya — jhoot nahi bolunga. Ek baar phir kaho, dusre tareeqe se karta hun.`;
     }
     for (const rule of RULES) {

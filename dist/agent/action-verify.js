@@ -90,7 +90,7 @@ export function verifyAction(before, after, expect) {
     return {
         verified,
         evidence,
-        userMessage: cleanUserMessage(verified ? success[expect.kind] : `I tried, but I couldn't confirm ${target} worked — I don't want to claim it did. Say it once more and I'll try another way.`),
+        userMessage: cleanUserMessage(verified ? success[expect.kind] : `I tried, but I couldn't confirm ${target} worked — I don't want to claim it did. I will keep trying another way myself — you do not need to repeat it.`),
     };
 }
 /**

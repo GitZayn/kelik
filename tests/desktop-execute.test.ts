@@ -23,10 +23,12 @@ const decodeRan = (ran: string[]) => ran.map((line) => {
 
 function deps(extra: Record<string, unknown> = {}) {
   const opened: string[] = [];
+  const studioOpened: string[] = [];
   const ran: string[] = [];
   const fake = makeFakeStepPage();
   return {
-    opened, ran, fake,
+    opened, studioOpened, ran, fake,
+    openStudioCreate: (brief: string) => { studioOpened.push(brief); },
     platform: "win32", chromeGuard: {}, stepSettleMs: 0,
     home: mkdtempSync(join(tmpdir(), "kelik-exec-")),
     openExternal: async (url: string) => { opened.push(url); await fake.openExternal(url); },
@@ -55,7 +57,7 @@ describe("approved plan execution", () => {
     expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(false);
     const played = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, d);
     expect(played.ok).toBe(true);
-    expect(played.message).toMatch(/Pasoori.*(is playing|is on)/);
+    expect(played.message).toMatch(/Playing Pasoori.*on YouTube now|Pasoori.*is playing/);
     // Only YouTube home was navigated to — results/watch were
     // reached by clicking, never by URL.
     const ytOpened = d.opened.filter((u) => u.includes("youtube"));
@@ -157,7 +159,9 @@ describe("approved plan execution", () => {
     expect(site.message).toContain("couldn't open https://youtube.com/");
     const created = await executePlan({ kind: "create-website", request: "create a website for my bakery", target: "my bakery" }, d);
     expect(created.ok).toBe(true);
-    expect(d.opened.some((u) => u.startsWith("file:") && u.includes("Kelik%20Websites"))).toBe(true);
+    // Create website stays inside Kelik Studio — never browser/search/file URL.
+    expect(d.studioOpened.length).toBeGreaterThan(0);
+    expect(d.opened.some((u) => u.startsWith("file:"))).toBe(false);
   });
 
   it("missing files and unknown apps fail honestly", async () => {

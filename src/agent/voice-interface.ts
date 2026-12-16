@@ -1366,6 +1366,18 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
     return finish(session, heard, reply, plan);
   }
 
+  if (session.taskContext?.step === "awaiting-website-brief"
+      && !/^(stop|cancel|band karo|rehne do)$/i.test(heard.trim())) {
+    const briefPlan: VoiceActionPlan = { kind: "create-website",
+      request: `Create a website. Brief from user: ${heard}`,
+      target: heard, scope: "files.write",
+      summary: isRomanUrdu(heard)
+        ? "Shukriya — brief mil gaya, ab website bana raha hun."
+        : "Thank you — brief received, building your website now." };
+    session.taskContext = { task: "create-website", step: "building", lastPlan: briefPlan };
+    session.approved.push(briefPlan);
+    return finish(session, heard, briefPlan.summary, briefPlan, { readyToRun: true });
+  }
   // Learned corrections change behaviour here: the same phrase
   // the user corrected before is understood as what they meant.
   const plan = parseVoiceIntent(applyLearned(heard, session.learnedCorrections ?? []));
@@ -1381,6 +1393,24 @@ export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: 
       site: siteM ? siteM[1].toLowerCase() : session.taskContext?.site,
       account: emailM ? emailM[0] : session.taskContext?.account,
       task: plan.kind, step: plan.summary, lastPlan: plan };
+  }
+  // Create website (Zain): a bare "create a website" must
+  // never generic-fail or build an empty starter. Ask brief
+  // questions first; the next answer IS the brief, then build.
+  if (plan.kind === "create-website") {
+    const meaningful = heard.toLowerCase()
+      .replace(/\b(create|make|build|design|develop|banao|bana do|website|web site|site|page|for me|please|a|an|the|my|meri|mere|ek|mujhe|chahiye)\b/g, " ")
+      .replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2);
+    const detailed = heard.length > 90 || meaningful.length >= 4;
+    if (!detailed) {
+      const reply = isRomanUrdu(heard)
+        ? "Zaroor bana deta hun. Pehle bas ye bata do: 1) Business ya website ka naam kya hai? 2) Kis cheez ki website hai — maslan driving school, salon, shop? 3) Kya kya chahiye — prices, booking, contact form? 4) Koi rang ya phone number jo site par aye? Ek hi message mein bata do, phir main bana dunga."
+        : "Of course — I will build it. First tell me: 1) What is the business or website name? 2) What is it for — for example a driving school, salon or shop? 3) What should it include — prices, booking, a contact form? 4) Any colours, or a phone number to show? Answer in one message and I will build it straight away.";
+      session.taskContext = { task: "create-website", step: "awaiting-website-brief", lastPlan: plan };
+      const formPlan: VoiceActionPlan = { ...plan, target: "__brief_form__", summary: reply };
+      session.approved.push(formPlan);
+      return finish(session, heard, reply, formPlan, { readyToRun: true });
+    }
   }
   if (plan.kind === "list-permissions") {
     const grants = activeGrants(session.policy, now);
@@ -1481,7 +1511,12 @@ export function voiceInterfaceHtml(version = ""): string {
   h1{font-size:28px;margin:8px 0 4px} .sub{color:#6f7d72;margin:0 0 24px;text-align:center}
   #mic{width:52px;height:52px;flex:0 0 52px;padding:0;border-radius:50%;border:0;background:#ff7a59;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(255,122,89,.35)}
   #mic svg{width:26px;height:26px;display:block} #mic:focus-visible{outline:3px solid #e85d3d;outline-offset:3px} #mic.listening svg{transform:rotate(135deg)} #mic.listening{background:#d92d20;box-shadow:0 4px 14px rgba(217,45,32,.4)} #micLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-  #status{margin:18px 0 6px;font-size:17px;min-height:24px;text-align:center}
+  /* Thinking/working status: compact ticker fixed at the
+     bottom, just above the message bar — never in the hero. */
+  #status{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
+  #stepLog{position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
+  #stateLine{display:none}
+  @media(min-width:900px){body.sidebar-open #status,body.sidebar-open #stepLog{left:336px}}
   #heard{color:#6f7d72;min-height:22px;text-align:center}
   #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#fffdf8;border:1px solid #f0ddc2;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
   body.card-open{padding-bottom:360px} body.card-open #log{margin-bottom:340px} .bubble{scroll-margin-bottom:380px} @media(max-width:480px){#card,#secureCard{left:8px;width:calc(100vw - var(--kelik-panel-w,0px) - 16px);bottom:68px;padding:12px}body.card-open{padding-bottom:380px}}
@@ -1609,7 +1644,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <div id="stateLine" style="color:#e85d3d;font-weight:700">● Ready</div>
 <div id="status">Tap the coral call button to start listening.</div>
 <div id="heard"></div>
-<div id="stepLog" aria-hidden="true" style="display:none;width:100%;max-width:560px;margin-top:10px;background:#fff6ea;border:1px solid #f0ddc2;border-radius:12px;padding:10px 14px;color:#52665a;font-size:14px;text-align:left">Steps: tap the call button when you are ready…</div>
+<div id="stepLog" aria-live="polite" style="display:none"></div>
 <div class="row" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
 <section id="card" aria-live="polite">
@@ -1638,7 +1673,7 @@ var statusEl=document.getElementById("status"),heardEl=document.getElementById("
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
 var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="";
 var stepLines=[];var currentChatId=null;
-function step(msg){var t=new Date().toLocaleTimeString();stepLines.push(t+" · "+msg);if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el)el.innerHTML=stepLines.map(function(x){return x.replace(/&/g,"&amp;").replace(/</g,"&lt;")}).join("<br>")}
+function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
 function fetchTimeout(url,opts,ms){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r},function(e){if(timer)clearTimeout(timer);if(timedOut&&e)e.kelikTimeout=true;throw e})}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;

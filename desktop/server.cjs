@@ -246,6 +246,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       res.end(options.browserHtml(version || "", q));
       return;
     }
+    if (req.method === "GET" && req.url.startsWith("/studio-create") && typeof options.studioCreateHtml === "function") {
+      const brief = new URL(req.url, "http://127.0.0.1").searchParams.get("brief") || "";
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(options.studioCreateHtml(version || "", brief));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/studio/save") {
+      readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        if (typeof options.studioSave !== "function") { json(res, 200, { ok: false, error: "Studio save is not available in this build." }); return; }
+        const r = await options.studioSave(d).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+        json(res, 200, r || { ok: false }); }, 2000000);
+      return;
+    }
     if (req.method === "GET" && req.url === "/settings" && typeof options.settingsHtml === "function") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(options.settingsHtml(version || ""));
@@ -302,6 +315,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       if (req.method === "POST" && req.url === "/api/extension/mirror-wanted") {
         readBody(req, (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
           json(res, 200, bridge.setMirrorWanted ? bridge.setMirrorWanted(d.wanted) : { ok: false }); }); return; }
+      if (req.method === "GET" && req.url === "/api/extension/mirror-ticket") {
+        json(res, 200, bridge.mirrorTicket ? bridge.mirrorTicket() : { ok: false }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/mirror-select") {
+        readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          const r = bridge.mirrorSelect ? await bridge.mirrorSelect(d.tabId).catch(() => null) : null;
+          json(res, 200, r || { ok: false }); }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/mirror-control") {
+        readBody(req, (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          json(res, 200, bridge.setUserControl ? bridge.setUserControl(d.userControl) : { ok: false }); }); return; }
+      if (req.method === "POST" && req.url === "/api/extension/mirror-input") {
+        readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          const r = bridge.mirrorInput ? await bridge.mirrorInput(d.input || {}).catch(() => null) : null;
+          json(res, 200, r || { ok: false }); }); return; }
       if (req.method === "POST" && req.url === "/api/extension/mirror-click") {
         readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
           const r = bridge.mirrorClick ? await bridge.mirrorClick(Number(d.x), Number(d.y)).catch(() => null) : null;

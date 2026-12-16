@@ -982,8 +982,15 @@ async function executePlanInner(plan, deps = {}) {
       return fail("Kelik cannot install software on this system yet. Nothing was installed.");
     }
     case "create-website": {
+      // Zain: create website goes to Kelik Studio/builder
+      // INSIDE Kelik — brief form + live preview side panel.
+      // Never a browser, never a search.
       const spec = String(plan.request || target || "");
       const isApp = /\b(web ?app|dashboard|management|crm|system|invoices?|crud|database)\b/i.test(spec);
+      if (target === "__brief_form__" || (!isApp && spec.replace(/\b(create|make|build|design|website|site|page|for me|please|a|an|the|my)\b/gi, " ").trim().length < 8)) {
+        if (typeof deps.openStudioCreate === "function") deps.openStudioCreate("");
+        return done("Kelik Studio khul gaya hai side mein — brief form bharo, preview sath sath dikhega. Browser ya search par nahi gaya.");
+      }
       const name = isApp ? "business-management-app"
         : slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
       const dir = path.join(home, "Documents", "Kelik Websites", name);
@@ -992,19 +999,23 @@ async function executePlanInner(plan, deps = {}) {
       if (isApp) {
         fs.writeFileSync(file, buildBusinessAppHtml(spec));
         fs.writeFileSync(path.join(dir, "SPEC.md"), spec);
-      } else if (!fs.existsSync(file)) {
+      } else {
         const title = name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-        fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>\n<body>\n<h1>${title}</h1>\n<p>Welcome. This website was started by Kelik Voice. Open Kelik Studio to design it properly, then publish when you are happy.</p>\n</body>\n</html>\n`);
+        const briefText = spec.replace(/^create a website\.?\s*brief from user:\s*/i, "");
+        fs.writeFileSync(file, `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>body{font-family:system-ui,sans-serif;margin:0;color:#17352b}header{background:#ff7a59;color:#fff;padding:56px 24px;text-align:center}section{max-width:900px;margin:auto;padding:32px 24px;line-height:1.6}</style></head>\n<body>\n<header><h1>${title}</h1></header>\n<section><p>${briefText.replace(/</g, "&lt;")}</p></section>\n</body>\n</html>\n`);
+        fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
       }
-      // QA report: modules present in the built preview.
       const built = fs.readFileSync(file, "utf8");
       const qa = isApp ? ["Login", "Dashboard", "customers", "products", "invoices", "payments"]
         .filter((m) => built.toLowerCase().includes(m.toLowerCase())) : [];
-      const opened = await openUrl(openExternal, pathToFileURL(file).href);
-      if (isApp) return done(`Your business app is built and ${opened.ok ? "open in preview" : "ready"}: ${file}\nQA ✓ modules verified in preview: ${qa.join(", ")} (login admin/admin, local database, CRUD add/delete). No real payment was made.`);
-      return done(opened.ok
-        ? `Your website starter is ready at ${file} and open in your browser. Open Kelik Studio to design and publish it.`
-        : `Your website starter is ready at ${file}. I could not open it in your browser (${opened.error}) — open that file yourself. Open Kelik Studio to design and publish it.`);
+      // Preview inside Kelik Studio side panel — not external
+      // browser, not Kelik Browser search.
+      let previewOpened = false;
+      if (typeof deps.openStudioCreate === "function") {
+        try { deps.openStudioCreate(spec); previewOpened = true; } catch {}
+      }
+      if (isApp) return done(`Your business app is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}\nQA ✓ modules verified: ${qa.join(", ")} (login admin/admin, local database, CRUD add/delete). No real payment was made.`);
+      return done(`Your website is built${previewOpened ? " and open in Kelik Studio preview (side panel)" : ""}: ${file}. Brief form mein details badlo, preview live update hoga, Build dabane se save ho jayega.`);
     }
     case "publish": {
       const opened = await openUrl(openExternal, "https://kelik-studio.vercel.app/");

@@ -72,8 +72,20 @@ export function kelikBrowserHtml(version = "", startUrl = "") {
 </div>
 <div id="controlBanner" role="status">You have control — Kelik is paused in this browser and will not click, type or navigate. Press “Give control to Kelik” and it continues from this same page.</div>
 <div id="title">Loading…</div>
-<div id="mirror" style="display:none;flex:1;overflow:auto;background:#fff6ea;position:relative"><img id="mirrorImg" alt="Your Chrome tab, live" style="width:100%;display:none;cursor:pointer"><div id="mirrorMsg" style="color:#17352b;padding:18px;font-size:15px;line-height:1.5">Connecting to your Kelik tab in Chrome…<br><button id="mirrorRepair" type="button" style="margin-top:12px;padding:10px 18px;border-radius:999px;border:0;background:#ff7a59;color:#fff;font-weight:700;cursor:pointer">Repair connection</button></div></div>
-<webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups></webview>
+<div id="mirrorWrap" style="display:none;flex:1;flex-direction:column;min-height:0;background:#fff6ea">
+<div id="mirrorTabs" role="tablist" aria-label="Kelik tabs in Chrome" style="display:flex;gap:6px;padding:8px 10px;overflow-x:auto;background:#fffdf8;border-bottom:1px solid #f0ddc2"></div>
+<div id="mirror" tabindex="0" aria-label="Live Chrome tab. Press Take control to click or type." style="flex:1;overflow:hidden;background:#17352b;position:relative;outline:none">
+<canvas id="mirrorCanvas" style="width:100%;height:100%;display:none;object-fit:contain;background:#17352b"></canvas>
+<img id="mirrorImg" alt="Your Chrome tab, live" style="width:100%;display:none">
+<div id="mirrorLive" style="position:absolute;top:10px;left:10px;background:rgba(23,53,43,.88);color:#fff;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;display:none">● LIVE</div>
+<div id="mirrorLock" style="position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:18px;cursor:not-allowed">
+<div id="mirrorLockMsg" style="display:none;background:rgba(23,53,43,.94);color:#fff;padding:12px 16px;border-radius:14px;font-size:14px;font-weight:600;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.35)">Kelik has control — press <b>Take control</b> to click or type here.</div></div>
+<div id="mirrorMsg" style="color:#17352b;padding:18px;font-size:15px;line-height:1.5;background:#fff6ea">Connecting to your Kelik tab in Chrome…<br><button id="mirrorRepair" type="button" style="margin-top:12px;padding:10px 18px;border-radius:999px;border:0;background:#ff7a59;color:#fff;font-weight:700;cursor:pointer">Repair connection</button></div>
+</div></div>
+<div id="pageWrap" style="flex:1;display:flex;position:relative;min-height:0">
+<div id="pageLock" style="position:absolute;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:18px;cursor:not-allowed">
+<div id="pageLockMsg" style="display:none;background:rgba(23,53,43,.94);color:#fff;padding:12px 16px;border-radius:14px;font-size:14px;font-weight:600;text-align:center;box-shadow:0 8px 28px rgba(0,0,0,.35)">Kelik has control — press <b>Take control</b> to click or type here.</div></div>
+<webview id="page" src="${start.replace(/"/g, "&quot;")}" partition="persist:kelik-browser" allowpopups style="flex:1"></webview></div>
 <div id="kelikCursor" style="position:fixed;left:0;top:0;width:22px;height:22px;pointer-events:none;z-index:9999;display:none;transition:left .55s ease,top .55s ease"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M1 1 L17 11 L9.5 12.5 L13 20 L10 21.5 L6.5 13.5 L1 18 Z" fill="#ff7a59" stroke="#fff" stroke-width="1.5"/></svg><span id="kelikCursorLabel" style="position:absolute;left:18px;top:14px;background:#ff7a59;color:#fff;font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;white-space:nowrap"></span></div>
 <div id="note">Kelik has its own cursor inside Kelik Browser — it glides to what Kelik is about to click, without moving your real mouse. Press “Take control” any time: Kelik pauses in this browser, and “Give control to Kelik” resumes from the same page, with nothing reloaded. Side panel — drag its left edge to resize, ✕ Close hides it. Tabs are next. Kelik never stores passwords; login is always yours. Change where websites open in Settings → Browser.</div>
 <script>
@@ -112,6 +124,17 @@ function setControlUi(userHasControl){
     ?"Give the browser back to Kelik — it continues from this same page"
     :"Pause Kelik in this browser and take control yourself";
   controlBanner.classList.toggle("show",Boolean(userHasControl));
+  // Input lock (Zain): Kelik control = user cannot click/type
+  // in either browser; Take control unlocks, Give back re-locks
+  // and Kelik resumes. Take control button always visible.
+  document.getElementById("pageLock").style.display=userHasControl?"none":"flex";
+  document.getElementById("mirrorLock").style.display=userHasControl?"none":"flex";
+  if(userHasControl){document.getElementById("pageLockMsg").style.display="none";
+    document.getElementById("mirrorLockMsg").style.display="none";}
+  ["back","fwd","reload","go","addr"].forEach(function(id){
+    document.getElementById(id).disabled=!userHasControl;});
+  fetch("/api/extension/mirror-control",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({userControl:Boolean(userHasControl)})}).catch(function(){});
   if(userHasControl){
     document.getElementById("kelikCursor").style.display="none";
     title.textContent="You have control — Kelik is paused in this browser.";
@@ -130,35 +153,128 @@ controlToggle.addEventListener("click",function(){
   }
   if(!taking)title.textContent="Kelik has control again — continuing from this same page.";
 });
-var mirrorOn=false,mirrorTimer=null;
+["pageLock","mirrorLock"].forEach(function(id){
+  var el=document.getElementById(id);
+  ["mousedown","click","wheel","touchstart"].forEach(function(ev){
+    el.addEventListener(ev,function(e){e.preventDefault();e.stopPropagation();
+      var msg=document.getElementById(id+"Msg");msg.style.display="block";
+      clearTimeout(el._t);el._t=setTimeout(function(){msg.style.display="none"},3500);
+    },{passive:false});});
+});
+document.addEventListener("keydown",function(e){
+  if(kelikStopped)return;
+  var t=e.target;if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"))return;
+  if(document.getElementById("mirrorWrap").style.display!=="none"||document.activeElement===document.body){
+    e.preventDefault();
+    var msg=document.getElementById(mirrorOn?"mirrorLockMsg":"pageLockMsg");
+    msg.style.display="block";setTimeout(function(){msg.style.display="none"},3500);
+  }
+},true);
+var mirrorOn=false,mirrorTimer=null,mirrorWs=null,mirrorFrames=0,mirrorFpsAt=Date.now(),mirrorFps=0,mirrorMode="";
+function mirrorTabsRender(tabs,selectedId){
+  var strip=document.getElementById("mirrorTabs");strip.innerHTML="";
+  if(!tabs||!tabs.length){strip.innerHTML='<span style="color:#6f7d72;font-size:13px;padding:4px">No Kelik tab yet — ask Kelik to open a website.</span>';return;}
+  tabs.forEach(function(t){
+    var b=document.createElement("button");b.type="button";b.setAttribute("role","tab");
+    var active=t.id===selectedId||t.active;
+    b.textContent=(active?"● ":"")+String(t.title||t.url||"Tab").slice(0,42);
+    b.title=t.url||"";
+    b.style.cssText="white-space:nowrap;padding:8px 12px;border-radius:10px 10px 0 0;cursor:pointer;font-weight:"+(active?"800":"600")
+      +";border:1px solid #f0ddc2;border-bottom:"+(active?"3px solid #ff7a59":"1px solid #f0ddc2")
+      +";background:"+(active?"#ffedd6":"#fff6ea")+";color:#17352b;max-width:240px;overflow:hidden;text-overflow:ellipsis";
+    b.addEventListener("click",function(){
+      fetch("/api/extension/mirror-select",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({tabId:t.id})}).catch(function(){});
+    });
+    strip.appendChild(b);
+  });
+}
+function mirrorDraw(blob){
+  var canvas=document.getElementById("mirrorCanvas");
+  createImageBitmap(blob).then(function(bmp){
+    if(canvas.width!==bmp.width||canvas.height!==bmp.height){canvas.width=bmp.width;canvas.height=bmp.height;}
+    canvas.getContext("2d").drawImage(bmp,0,0);bmp.close&&bmp.close();
+    canvas.style.display="block";
+    document.getElementById("mirrorImg").style.display="none";
+    document.getElementById("mirrorMsg").style.display="none";
+    mirrorFrames++;
+    var now=Date.now();
+    if(now-mirrorFpsAt>=1000){mirrorFps=Math.round(mirrorFrames*1000/(now-mirrorFpsAt));
+      mirrorFrames=0;mirrorFpsAt=now;
+      var live=document.getElementById("mirrorLive");live.style.display="block";
+      live.textContent="● LIVE "+mirrorFps+" fps"+(mirrorMode==="fallback"?" (still pictures)":"");}
+  }).catch(function(){});
+}
+function mirrorConnectWs(){
+  fetch("/api/extension/mirror-ticket").then(function(r){return r.json()}).then(function(d){
+    if(!d||!d.ticket||!mirrorOn)return;
+    mirrorWs=new WebSocket("ws://127.0.0.1:"+(d.port||47653)+"/mirror-consumer?ticket="+encodeURIComponent(d.ticket));
+    mirrorWs.binaryType="blob";
+    mirrorWs.onmessage=function(ev){if(ev.data instanceof Blob)mirrorDraw(ev.data);};
+    mirrorWs.onclose=function(){mirrorWs=null;if(mirrorOn)setTimeout(mirrorConnectWs,1200);};
+  }).catch(function(){if(mirrorOn)setTimeout(mirrorConnectWs,2000);});
+}
 document.getElementById("chromeTab").addEventListener("click",function(){
   mirrorOn=!mirrorOn;
   document.getElementById("chromeTab").textContent=mirrorOn?"Kelik Browser":"Chrome tab";
-  document.getElementById("mirror").style.display=mirrorOn?"block":"none";
-  page.style.display=mirrorOn?"none":"flex";
+  document.getElementById("mirrorWrap").style.display=mirrorOn?"flex":"none";
+  document.getElementById("pageWrap").style.display=mirrorOn?"none":"flex";
   fetch("/api/extension/mirror-wanted",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wanted:mirrorOn})}).catch(function(){});
-  if(mirrorOn){title.textContent="Your Chrome tab (live mirror) — click in the picture to click in Chrome. Video plays in Chrome itself.";
+  if(mirrorOn){title.textContent="Your Kelik tab in Chrome — live. Kelik has control; press Take control to click or type.";
+    mirrorConnectWs();
     var tick=function(){if(!mirrorOn)return;
       fetch("/api/extension/mirror").then(function(r){return r.json()}).then(function(d){
         var msg=document.getElementById("mirrorMsg"),img=document.getElementById("mirrorImg");
-        if(d&&d.frame&&d.frame.image&&!d.stale){img.src=d.frame.image;img.style.display="block";msg.style.display="none";
+        mirrorTabsRender(d&&d.tabs,d&&d.selectedId);
+        mirrorMode=(d&&d.stats&&d.stats.mode)||mirrorMode;
+        var streaming=d&&d.streaming&&d.stats&&!d.stale;
+        if(streaming){msg.style.display="none";}
+        else if(d&&d.frame&&d.frame.image&&!d.stale){img.src=d.frame.image;img.style.display="block";msg.style.display="none";
+          document.getElementById("mirrorCanvas").style.display="none";
+          var live=document.getElementById("mirrorLive");live.style.display="block";
+          live.textContent="Still pictures ~2 fps"+(d.stats&&d.stats.reason?" — "+d.stats.reason:"");
           if(d.frame.title)title.textContent="Chrome (Kelik tab): "+d.frame.title;}
-        else{img.style.display="none";msg.style.display="block";
-          msg.firstChild.textContent=d&&d.connected===false?"Chrome extension is not connected yet. Tap Repair connection — one tap, then Allow in the extension popup if Chrome asks.":d&&d.paused?"Kelik is paused in Chrome. Tap Repair connection to resume.":"Waiting for the first picture from your Kelik tab in Chrome… if this stays, tap Repair connection.";}
-      }).catch(function(){}).finally(function(){mirrorTimer=setTimeout(tick,900)});};
+        else if(!document.getElementById("mirrorCanvas").width||document.getElementById("mirrorCanvas").style.display==="none"){
+          msg.style.display="block";
+          msg.firstChild.textContent=d&&d.connected===false?"Chrome extension is not connected yet. Tap Repair connection — one tap, then Allow in the extension popup if Chrome asks.":d&&d.paused?"Kelik is paused in Chrome. Tap Repair connection to resume.":"Connecting live stream to your Kelik tab in Chrome… if this stays, tap Repair connection.";}
+      }).catch(function(){}).finally(function(){mirrorTimer=setTimeout(tick,1000)});};
     tick();
-  } else if(mirrorTimer)clearTimeout(mirrorTimer);
+  } else {if(mirrorTimer)clearTimeout(mirrorTimer);
+    if(mirrorWs){try{mirrorWs.close()}catch(e){}mirrorWs=null;}}
 });
 document.getElementById("mirrorRepair").addEventListener("click",function(){
   var msg=document.getElementById("mirrorMsg");msg.firstChild.textContent="Repairing… pairing again automatically.";
   fetch("/api/extension/repair",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){});
   fetch("/api/extension/mirror-wanted",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wanted:true})}).catch(function(){});
 });
-document.getElementById("mirrorImg").addEventListener("click",function(e){
-  var r=e.target.getBoundingClientRect();
-  fetch("/api/extension/mirror-click",{method:"POST",headers:{"content-type":"application/json"},
-    body:JSON.stringify({x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height})}).catch(function(){});
-});
+function mirrorSendInput(input){
+  if(!kelikStopped)return; // locked while Kelik has control
+  fetch("/api/extension/mirror-input",{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({input:input})}).catch(function(){});
+}
+(function(){
+  var el=document.getElementById("mirror");var lastMove=0;
+  function frac(e){var c=document.getElementById("mirrorCanvas");
+    var r=(c.style.display!=="none"?c:document.getElementById("mirrorImg")).getBoundingClientRect();
+    // object-fit:contain letterbox correction
+    var scale=Math.min(r.width/(c.width||r.width),r.height/(c.height||r.height));
+    var w=(c.width||r.width)*scale,h=(c.height||r.height)*scale;
+    var ox=r.left+(r.width-w)/2,oy=r.top+(r.height-h)/2;
+    return {x:Math.min(1,Math.max(0,(e.clientX-ox)/w)),y:Math.min(1,Math.max(0,(e.clientY-oy)/h))};}
+  el.addEventListener("mousemove",function(e){var now=Date.now();
+    if(now-lastMove<50)return;lastMove=now;var f=frac(e);
+    mirrorSendInput({kind:"move",x:f.x,y:f.y});});
+  el.addEventListener("mousedown",function(e){el.focus();var f=frac(e);
+    mirrorSendInput({kind:"down",x:f.x,y:f.y});});
+  el.addEventListener("mouseup",function(e){var f=frac(e);
+    mirrorSendInput({kind:"up",x:f.x,y:f.y});});
+  el.addEventListener("wheel",function(e){if(!kelikStopped)return;e.preventDefault();
+    var f=frac(e);mirrorSendInput({kind:"wheel",x:f.x,y:f.y,deltaX:e.deltaX,deltaY:e.deltaY});},{passive:false});
+  el.addEventListener("keydown",function(e){if(!kelikStopped)return;e.preventDefault();
+    if(e.key&&e.key.length===1&&!e.ctrlKey&&!e.metaKey)mirrorSendInput({kind:"text",text:e.key});
+    else mirrorSendInput({kind:"key",key:e.key,code:e.code,keyCode:e.keyCode});});
+})();
+setControlUi(false);
 window.__kelikCursorGlide=function(x,y,label){
   if(kelikStopped)return false;
   var c=document.getElementById("kelikCursor");

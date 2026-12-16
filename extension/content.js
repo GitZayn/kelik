@@ -911,6 +911,40 @@
         target.click && target.click();
         return { ok: true, clicked: labelOf(target) || target.tagName, cursorMoved: true };
       }
+      case "input-at": {
+        // User input forwarded from the Kelik mirror, only
+        // after Take control (lock enforced in app + bridge).
+        const inp = cmd.input || {};
+        const x = Math.round((inp.x || 0) * window.innerWidth);
+        const y = Math.round((inp.y || 0) * window.innerHeight);
+        const el = document.elementFromPoint(x, y);
+        if (inp.kind === "move") { showCursor("you"); glideTo(x - 4, y - 4, "you"); return { ok: true }; }
+        if (inp.kind === "wheel") { window.scrollBy(inp.deltaX || 0, inp.deltaY || 0); return { ok: true }; }
+        if (inp.kind === "text" && inp.text) {
+          try { document.execCommand("insertText", false, String(inp.text)); } catch {}
+          return { ok: true };
+        }
+        if (inp.kind === "key" && inp.key) {
+          const target = document.activeElement || document.body;
+          for (const t of ["keydown", "keyup"])
+            target.dispatchEvent(new KeyboardEvent(t, { key: inp.key, code: inp.code || inp.key, bubbles: true, cancelable: true }));
+          if (inp.key === "Enter" && target.form && target.form.requestSubmit) {
+            try { target.form.requestSubmit(); } catch {}
+          }
+          return { ok: true };
+        }
+        if (!el) return { ok: false, error: "Nothing there." };
+        const target = el.closest("a,button,[role='button'],input,select,textarea,[onclick]") || el;
+        if (inp.kind === "down" || inp.kind === "click") {
+          target.focus && target.focus();
+          target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x, clientY: y }));
+        }
+        if (inp.kind === "up" || inp.kind === "click") {
+          target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x, clientY: y }));
+          target.click && target.click();
+        }
+        return { ok: true };
+      }
       case "working-start": {
         showCursor(cmd.label || "working here");
         let host = document.getElementById("kelik-working-host");

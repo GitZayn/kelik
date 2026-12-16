@@ -67,6 +67,15 @@ export interface VoiceSession {
         plan: VoiceActionPlan;
         heard: string;
     };
+    /** Conversation state machine (Zain): site/account/task/step
+     * remembered across turns; short follow-ups continue it. */
+    taskContext?: {
+        site?: string;
+        account?: string;
+        task?: string;
+        step?: string;
+        lastPlan?: VoiceActionPlan;
+    };
     log: {
         at: number;
         heard: string;

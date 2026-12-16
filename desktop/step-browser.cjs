@@ -594,7 +594,7 @@ function unexpectedScreenDecision(snap, ctx) {
 }
 
 /** Song via decision loop: read screen, decide, act, verify. */
-async function playSongStepByStep(adapter, song) {
+async function playSongOnce(adapter, song) {
   song = cleanSongQuery(song);
   const run = makeRunner(adapter);
   const query = /\bsong\b/i.test(song) ? song : `${song} song`;
@@ -715,7 +715,7 @@ async function playSongStepByStep(adapter, song) {
 }
 
 /** Web/site search via decision loop. */
-async function searchStepByStep(adapter, query, opts = {}) {
+async function searchOnce(adapter, query, opts = {}) {
   const run = makeRunner(adapter);
   const siteName = opts.siteName || "Google";
   const siteUrl = opts.siteUrl || "https://www.google.com/";
@@ -1183,6 +1183,41 @@ async function skipAdStepByStep(adapter) {
     { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40 });
   return { ok: out.ok, steps: run.steps, decisions: out.decisions, message: out.message,
     verification: { verified: out.ok, evidence: out.ok ? "skip/recovery verified on screen: video playing" : "skip not verified on screen" } };
+}
+
+
+/** Persistent retry (Zain rule, truly): until verified done
+ * Kelik does not stop or ask the user to repeat. Varied
+ * strategies between attempts: wait+re-read, scroll, reload,
+ * reopen home. Only genuine user steps stop it: captcha
+ * puzzle, login/secure card, permission, payment approval,
+ * user stop. Safety bound: 4 attempts / ~5 minutes. */
+async function persistentRetry(adapter, label, attemptFn) {
+  const started = Date.now();
+  let last = null;
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    last = await attemptFn(attempt);
+    if (last && last.ok) return last;
+    if (last && (last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
+    if (attempt === 4 || Date.now() - started > 5 * 60 * 1000) break;
+    if (typeof adapter.narrate === "function")
+      adapter.narrate(`Abhi confirm nahi hua — main khud doosre tareeqe se phir try kar raha hun (${attempt + 1}/4). Tumhe dobara kehne ki zaroorat nahi.`);
+    try {
+      if (attempt === 1) await sleep(adapter.settleMs ?? 900);
+      else if (attempt === 2 && typeof adapter.scroll === "function") await adapter.scroll("down");
+      else if (attempt === 3 && typeof adapter.reload === "function") await adapter.reload();
+    } catch { /* strategy best-effort; next attempt re-reads screen */ }
+    await sleep(adapter.settleMs ?? 700);
+  }
+  if (last && !last.ok) last = { ...last,
+    message: `${String(last.message || "I kept trying but couldn't confirm it.").replace(/\s*(Say it once more[^.]*\.|tell me which[^.]*\.|ask me again[^.]*\.)/gi, "")} I tried 4 different ways myself and read the screen each time — I won't claim it worked. The page is on screen; tell me what you see and I will continue from there.` };
+  return last;
+}
+async function playSongStepByStep(adapter, song) {
+  return persistentRetry(adapter, "play-song", () => playSongOnce(adapter, song));
+}
+async function searchStepByStep(adapter, query, opts = {}) {
+  return persistentRetry(adapter, "search", () => searchOnce(adapter, query, opts));
 }
 
 module.exports = {

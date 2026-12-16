@@ -197,6 +197,57 @@ function createExtensionBridge(options = {}) {
   let lastOpen = { url: "", at: 0, inFlight: null };
   let extVersion = ""; let extHostAccess = null;
   let mirrorWanted = false; let mirrorFrame = null;
+  // Realtime mirror (Zain 2026-12-16: "realtime nhi hai,
+  // images dikha raha hai"): extension streams JPEG frames
+  // (CDP screencast) over a localhost WebSocket; bridge relays
+  // to the Kelik panel. captureVisibleTab is capped at 2fps by
+  // Chrome, so it is only the honest fallback.
+  let mirrorTabs = []; let mirrorSelected = null;
+  let mirrorStats = null; // {fps, mode, at, reason}
+  let userControl = false; // input lock: user input only after Take control
+  const mirrorConsumers = new Set(); let mirrorProducer = null;
+  const mirrorTickets = new Map(); // ticket -> expiresAt
+  function wsAcceptKey(key) {
+    return createHash("sha1").update(String(key) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  }
+  function wsSend(socket, opcode, payload) {
+    if (!socket || socket.destroyed) return false;
+    if (socket.writableLength > 1500000) return false; // drop, never queue stale frames
+    const len = payload.length;
+    let head;
+    if (len < 126) { head = Buffer.from([0x80 | opcode, len]); }
+    else if (len < 65536) { head = Buffer.alloc(4); head[0] = 0x80 | opcode; head[1] = 126; head.writeUInt16BE(len, 2); }
+    else { head = Buffer.alloc(10); head[0] = 0x80 | opcode; head[1] = 127; head.writeBigUInt64BE(BigInt(len), 2); }
+    try { socket.write(Buffer.concat([head, payload])); return true; } catch { return false; }
+  }
+  function wsAttach(socket, onMessage, onClose) {
+    let buf = Buffer.alloc(0); let frags = []; let fragOpcode = 0;
+    socket.on("data", (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (;;) {
+        if (buf.length < 2) return;
+        const fin = (buf[0] & 0x80) !== 0; const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0; let len = buf[1] & 0x7f; let off = 2;
+        if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+        if (len > 8000000) { socket.destroy(); return; }
+        const maskOff = off; if (masked) off += 4;
+        if (buf.length < off + len) return;
+        let payload = buf.subarray(off, off + len);
+        if (masked) { const mask = buf.subarray(maskOff, maskOff + 4);
+          payload = Buffer.from(payload.map((b, i) => b ^ mask[i % 4])); }
+        buf = buf.subarray(off + len);
+        if (opcode === 8) { try { socket.end(); } catch {} onClose && onClose(); return; }
+        if (opcode === 9) { wsSend(socket, 10, payload); continue; }
+        if (opcode === 0) { frags.push(payload); if (!fin) continue;
+          payload = Buffer.concat(frags); frags = []; onMessage(fragOpcode, payload); continue; }
+        if (!fin) { fragOpcode = opcode; frags = [payload]; continue; }
+        onMessage(opcode, payload);
+      }
+    });
+    socket.on("close", () => onClose && onClose());
+    socket.on("error", () => onClose && onClose());
+  }
 
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 45000;
 
@@ -651,6 +702,26 @@ function createExtensionBridge(options = {}) {
       });
       return;
     }
+    if (req.method === "POST" && url.pathname === "/mirror-tabs") {
+      readBody(req, (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        if (Array.isArray(d.tabs)) mirrorTabs = d.tabs.slice(0, 24).map((t) => ({
+          id: Number(t.id), title: String(t.title || "").slice(0, 140),
+          url: String(t.url || "").slice(0, 400), active: Boolean(t.active) }));
+        if (d.selectedId != null) mirrorSelected = Number(d.selectedId);
+        json(res, 200, { ok: true, mirrorWanted });
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/mirror-stats") {
+      readBody(req, (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        mirrorStats = { fps: Number(d.fps) || 0, mode: String(d.mode || ""),
+          reason: String(d.reason || "").slice(0, 200), at: Date.now() };
+        json(res, 200, { ok: true, mirrorWanted });
+      });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/pause") {
       readBody(req, (body) => {
         let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
@@ -679,6 +750,50 @@ function createExtensionBridge(options = {}) {
       return;
     }
     json(res, 404, { ok: false, error: "Unknown extension route." });
+  });
+
+  server.on("upgrade", (req, socket) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const key = req.headers["sec-websocket-key"];
+    if (!key || !["/mirror-producer", "/mirror-consumer"].includes(url.pathname)) {
+      socket.destroy(); return;
+    }
+    if (url.pathname === "/mirror-consumer") {
+      const ticket = url.searchParams.get("ticket") || "";
+      const exp = mirrorTickets.get(ticket);
+      mirrorTickets.delete(ticket);
+      if (!exp || exp < Date.now()) { socket.destroy(); return; }
+    }
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+      + `Connection: Upgrade\r\nSec-WebSocket-Accept: ${wsAcceptKey(key)}\r\n\r\n`);
+    lastSeenAt = Date.now();
+    if (url.pathname === "/mirror-consumer") {
+      mirrorConsumers.add(socket);
+      wsAttach(socket, () => {}, () => mirrorConsumers.delete(socket));
+      return;
+    }
+    // Producer: first text message must carry the pairing token.
+    let authedProducer = false;
+    wsAttach(socket, (opcode, payload) => {
+      if (!authedProducer) {
+        let d = {}; try { d = JSON.parse(payload.toString("utf8")); } catch {}
+        const given = Buffer.from(hash(String(d.token || "")));
+        const want = Buffer.from(tokenHash || "");
+        authedProducer = Boolean(tokenHash) && given.length === want.length
+          && timingSafeEqual(given, want);
+        if (!authedProducer) { socket.destroy(); return; }
+        mirrorProducer = socket;
+        return;
+      }
+      lastSeenAt = Date.now();
+      if (opcode === 2) { // JPEG frame -> relay, drop stale
+        for (const c of mirrorConsumers) wsSend(c, 2, payload);
+      } else if (opcode === 1) {
+        let d = {}; try { d = JSON.parse(payload.toString("utf8")); } catch {}
+        if (d.type === "stats") mirrorStats = { fps: Number(d.fps) || 0,
+          mode: String(d.mode || "realtime"), reason: "", at: Date.now() };
+      }
+    }, () => { if (mirrorProducer === socket) mirrorProducer = null; });
   });
 
   function listen(port = EXTENSION_PORT) {
@@ -720,10 +835,36 @@ function createExtensionBridge(options = {}) {
 
   return { server, listen, status, startPairing, disconnect, command, act, routePlan, connected, repair, fillSecurePassword,
     setPaused: (p) => { paused = Boolean(p); },
-    setMirrorWanted: (w) => { mirrorWanted = Boolean(w); if (!mirrorWanted) mirrorFrame = null; return { ok: true, mirrorWanted }; },
-    getMirror: () => ({ ok: Boolean(mirrorFrame), mirrorWanted, frame: mirrorFrame, connected: Boolean(lastSeenAt && Date.now() - lastSeenAt < 30000), paused,
-      stale: mirrorFrame ? Date.now() - mirrorFrame.at > 4000 : true }),
-    mirrorClick: (x, y) => act({ type: "click-at", x, y }) };
+    setMirrorWanted: (w) => {
+      mirrorWanted = Boolean(w);
+      if (!mirrorWanted) { mirrorFrame = null; mirrorStats = null; }
+      // Fire-and-forget: extension starts/stops the realtime
+      // stream; result arrives as frames + stats, not a claim.
+      if (tokenHash) command({ type: mirrorWanted ? "mirror-start" : "mirror-stop" }, 20000).catch(() => {});
+      return { ok: true, mirrorWanted };
+    },
+    getMirror: () => ({ ok: Boolean(mirrorFrame) || Boolean(mirrorProducer), mirrorWanted,
+      frame: mirrorFrame, tabs: mirrorTabs, selectedId: mirrorSelected,
+      stats: mirrorStats, streaming: Boolean(mirrorProducer), userControl,
+      connected: Boolean(lastSeenAt && Date.now() - lastSeenAt < 30000), paused,
+      stale: mirrorStats ? Date.now() - mirrorStats.at > 4000
+        : mirrorFrame ? Date.now() - mirrorFrame.at > 4000 : true }),
+    mirrorTicket: () => { const t = randomBytes(18).toString("hex");
+      mirrorTickets.set(t, Date.now() + 60000); return { ok: true, ticket: t, port: EXTENSION_PORT }; },
+    mirrorSelect: (tabId) => command({ type: "mirror-select", tabId: Number(tabId) }, 20000),
+    setUserControl: (on) => { userControl = Boolean(on); return { ok: true, userControl }; },
+    mirrorInput: (input) => {
+      // Input lock (Zain): while Kelik has control the user
+      // cannot click/type in the mirror — Take control first.
+      if (!userControl) return Promise.resolve({ ok: false, locked: true,
+        message: "Kelik has control — press Take control to click or type here." });
+      return command({ type: "mirror-input", input }, 15000);
+    },
+    mirrorClick: (x, y) => {
+      if (!userControl) return Promise.resolve({ ok: false, locked: true,
+        message: "Kelik has control — press Take control to click or type here." });
+      return act({ type: "click-at", x, y });
+    } };
 }
 
 module.exports = { createExtensionBridge, EXTENSION_PORT, cleanDestinationQuery, cleanCombinedQuery, combinedPlayQuery };
