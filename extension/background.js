@@ -416,6 +416,59 @@ async function runInTab(command) {
     return { ok: true, closed: true, title,
       message: `Closed the ${host} tab (“${title}”) only — Chrome and your other tabs are untouched.` };
   }
+  if (command.type === "word-game-screenshot" || command.type === "word-game-drag") {
+    // Words of Wonders in the user's Chrome, Kelik cursor:
+    // screenshot the Kelik tab for Kelik's vision route, then
+    // real CDP mouse drag through the wheel letters while the
+    // content script glides Kelik's visible cursor along.
+    const tab = await workTab(command, null);
+    if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab in Chrome yet." };
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (tab.windowId != null)
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    if (command.type === "word-game-screenshot") {
+      try {
+        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+        const size = await chrome.tabs.sendMessage(tab.id, { kelikCommand: true,
+          command: { type: "show-cursor", label: "word game" } }).catch(() => null);
+        return { ok: true, dataUrl, cursorShown: Boolean(size && size.cursor && size.cursor.visible),
+          url: tab.url || "", title: tab.title || "" };
+      } catch (e) {
+        return { ok: false, error: `Screenshot nahi le saka (${String((e && e.message) || e).slice(0, 100)})` };
+      }
+    }
+    const points = Array.isArray(command.points) ? command.points : [];
+    if (points.length < 2) return { ok: false, error: "Drag path khali hai." };
+    // Visible cursor first (content script), real input via CDP.
+    const cursorPromise = chrome.tabs.sendMessage(tab.id, { kelikCommand: true,
+      command: { type: "word-game-cursor-path", points } }).catch(() => null);
+    let attachedHere = false;
+    try {
+      try { await chrome.debugger.attach({ tabId: tab.id }, "1.3"); attachedHere = true; }
+      catch { /* already attached (mirror) — reuse */ }
+      const send = (type, p, button) => chrome.debugger.sendCommand({ tabId: tab.id },
+        "Input.dispatchMouseEvent",
+        { type, x: Math.round(p.x), y: Math.round(p.y), button, clickCount: button === "none" ? 0 : 1 });
+      await send("mouseMoved", points[0], "none");
+      await new Promise((r) => setTimeout(r, 500));
+      await send("mousePressed", points[0], "left");
+      for (const p of points.slice(1)) {
+        await send("mouseMoved", p, "left");
+        await new Promise((r) => setTimeout(r, p.ch ? 240 : 40));
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      await send("mouseReleased", points[points.length - 1], "left");
+      const ack = await cursorPromise;
+      return { ok: true, dragged: true,
+        cursorVisible: Boolean(ack && ack.cursorVisible) };
+    } catch (e) {
+      return { ok: false, dragged: false,
+        error: `Chrome mein drag nahi ho saka (${String((e && e.message) || e).slice(0, 100)})` };
+    } finally {
+      if (attachedHere && !mirrorAttached)
+        await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
+    }
+  }
   const wt = await workTab(command, null).catch(() => null);
   if (wt && wt.id != null && command.type !== "working-stop") {
     if (workingTimer) clearTimeout(workingTimer);

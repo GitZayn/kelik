@@ -33,6 +33,14 @@ import { knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./know
 import { parseWorkCommand } from "./work-memory.js";
 import { leadsPlan, parseLeadsCommand } from "./leads-research.js";
 import { PAINTING_CLIENT_JS, parsePaintCommand } from "./painting.js";
+import { parse2048Command } from "./game-2048.js";
+export { parse2048Command, scoreBoardDetection } from "./game-2048.js";
+import { parseWordGameCommand } from "./game-words.js";
+import { parseLiveModeCommand } from "./skydive.js";
+import { routeDecision } from "./decision-router.js";
+export { routeDecision, routeLogLine } from "./decision-router.js";
+export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
+export { parseWordGameCommand } from "./game-words.js";
 export { parsePaintCommand } from "./painting.js";
 export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { parseLeadsCommand, leadsPlan, runLeadsResearch, formatLeadsReport, loadLeadsMemory, saveLeadsMemory, setLeadStatus, canSend } from "./leads-research.js";
@@ -57,7 +65,7 @@ export function chromeDestination(text) {
         || /\b(play|search|click|fill|bhar|chalao|lagao|type|likho|subscribe|sign in|log in|open|kholo|watch|scroll|form|song|gaana|youtube|facebook|register|registration)\b/.test(t);
 }
 const BROWSER_DESTINATION_KINDS = new Set([
-    "fill-form", "play-song", "search-web", "open-website", "mouse", "open-browser",
+    "fill-form", "play-song", "play-game", "search-web", "open-website", "mouse", "open-browser",
     "gmail-compose", "register-account", "facebook-post", "read-page",
 ]);
 /** Stamp destination="chrome" on a browser plan whose request
@@ -107,7 +115,7 @@ function clean(text) {
 const TALK = [
     [/^(hi|hello|hey|good (morning|afternoon|evening))\b/i, "greeting", "Hey! I'm Kelik — what shall we do today?"],
     [/^(stop|cancel|never mind|forget it|be quiet)\b(?!\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|song|music)\b)/i, "stop", "Okay, stopped. Nothing is running."],
-    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. In this version I work inside Kelik and Chrome/Kelik Browser; PC apps like Notepad come in the next update. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
+    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. I work in chat, Kelik Browser, your Chrome, and on your PC through a visible terminal panel. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
     [/\b(what are you doing|status|are you (working|busy))\b/i, "status", "I am listening. Tell me what to do."],
     [/\b(what permissions|which permissions|show (my )?permissions|what have i allowed)\b/i, "list-permissions", ""],
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
@@ -678,6 +686,20 @@ export function planFromMini(request, intent, slots) {
                 return null;
             return { kind: "stop", request, summary: "Okay, I will stop listening. Tap the microphone when you want me again." };
         }
+        case "robot_wave":
+        case "robot_raise_hand":
+        case "robot_nod":
+        case "robot_walk":
+        case "robot_step":
+        case "robot_turn":
+        case "robot_look":
+        case "robot_sit":
+        case "robot_stand":
+        case "robot_stop":
+        case "robot_learn":
+            return { kind: "greeting", request, summary: isRomanUrdu(request)
+                    ? "Ye robot command hai — sidebar mein Robot Simulator kholo, wahan banda ye action karke dikhayega."
+                    : "That is a robot command — open Robot Simulator in the sidebar and the avatar will do it there." };
         default: return null;
     }
 }
@@ -796,43 +818,28 @@ export function nextUpdateReply(request) {
         : "That won't work yet — it will come in the next update. In this version I only work inside the Kelik app and Chrome/Kelik Browser, so I don't open PC apps, Notepad or a shell yet. Ask me for something in the browser and I'll do it.";
 }
 export function pcScopeBlockedReply(plan) {
-    const target = String(plan.target ?? "").trim().toLowerCase().replace(/^the\s+/, "");
-    switch (plan.kind) {
-        case "windows-search":
-        case "keyboard":
-        case "open-and-type":
-        case "read-file":
-        case "write-file":
-        case "delete-file":
-        case "install-software":
-            return nextUpdateReply(plan.request);
-        case "run-command": {
-            const cmd = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
-            if (/^(start|open|launch|start-process)\s+(google\s+)?chrome(\.exe)?$/i.test(cmd)
-                || /^https?:\/\//i.test(cmd))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        case "open-app": {
-            if (["chrome", "google chrome", "browser", "kelik browser", "youtube", "gmail"].includes(target)
-                || /\bkelik browser\b/.test(target))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        case "close-app": {
-            const name = target
-                .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
-                .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
-            if (["chrome", "google chrome", "song", "music", "youtube"].includes(name))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        default:
-            return null;
-    }
+    // Zain lifted the 3.20.51 scope lock 2026-12-17: terminal-
+    // backed PC agent (UI front, terminal behind, permission
+    // card for dangerous work). Nothing is scope-blocked here;
+    // safety lives in desktop/pc-terminal.cjs + permissions.
+    void plan;
+    return null;
 }
 export function parseVoiceIntent(raw) {
-    const plan = applyChromeDestination(parseVoiceIntentInner(raw));
+    let plan = applyChromeDestination(parseVoiceIntentInner(raw));
+    const route = routeDecision(plan.request || raw);
+    plan = { ...plan, route };
+    // Decision routing wins for PC work the old rules sent to
+    // chat/search: files/programs/system run via hidden terminal.
+    if (route.surface === "pc-terminal"
+        && ["greeting", "question", "unknown", "search-web", "conversation"].includes(plan.kind)) {
+        plan = { ...plan, kind: "pc-terminal", target: plan.request,
+            scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
+            summary: isRomanUrdu(plan.request)
+                ? "PC par dekh kar batata hun."
+                : "Checking your PC for you.",
+            reason: route.reason };
+    }
     // Honest summary up front: never promise a PC app this
     // version will not open. Kind/target stay for learning.
     const blocked = pcScopeBlockedReply(plan);
@@ -843,6 +850,19 @@ function parseVoiceIntentInner(raw) {
     const text = request.toLowerCase();
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+    // Live Mode first: "live mode chalao" must not fall into
+    // learning/camera/conversation routes.
+    const liveModeEarly = parseLiveModeCommand(request);
+    if (liveModeEarly) {
+        return { kind: "live-mode", request, target: liveModeEarly.action,
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: liveModeEarly.action === "start"
+                ? (isRomanUrdu(request)
+                    ? "Live mode on hai. Screen dekh kar kaam karunga, target par nishan bhi lagaunga. Mouse pakro ge to ruk jaunga."
+                    : "Live mode on. I will watch the screen, mark each target, and pause the moment you take the mouse.")
+                : (isRomanUrdu(request) ? "Live mode band kar diya." : "Live mode off."),
+            reason: "Live mode command: measured screen loop, annotation overlay, user override pause/resume." };
+    }
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
         return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning ki details Settings mein hain — wahan Learning section kholo." : "Learning details live in Settings — open the Learning section there." };
     }
@@ -935,6 +955,45 @@ function parseVoiceIntentInner(raw) {
             summary: isRomanUrdu(request) ? "Unsubscribe par click kar raha hun isi page par." : "Clicking Unsubscribe on this page.",
             reason: "Unsubscribe command: current-page click only." };
     }
+    // 2048 game (Zain 2026-12-17): "2048 game khelo" /
+    // "play2048.com par game khelo" is a browser GAME, never
+    // play_music. Wherever the board is seen, Kelik reads it
+    // and plays with arrow keys; it never auto-starts a game
+    // it merely sees without this command.
+    const game2048 = parse2048Command(request);
+    if (game2048) {
+        if (game2048.action === "stop") {
+            return { kind: "stop", request, target: "2048 game",
+                summary: isRomanUrdu(request) ? "2048 game rok raha hun." : "Stopping the 2048 game." };
+        }
+        return { kind: "play-game", request,
+            target: JSON.stringify({ game: "2048", url: game2048.url, currentPage: game2048.currentPage }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "2048 game khol kar board parh raha hun, phir arrow keys se khelunga. Rukna ho to stop bolo."
+                : "Opening 2048, reading the board, then playing with the arrow keys. Say stop any time.",
+            reason: "2048 game command: read board from page, expectimax move, arrow key, verify board changed." };
+    }
+    // Words of Wonders / letter-wheel word game (Zain
+    // 2026-12-17): a browser GAME, never play_music. Kelik reads
+    // the letter wheel, solves words against the crossword slots,
+    // drags through letters with the visible mouse and verifies
+    // each word; rejected words are never retried, hints/gems are
+    // never bought, ads never clicked.
+    const wordGame = parseWordGameCommand(request);
+    if (wordGame) {
+        if (wordGame.action === "stop") {
+            return { kind: "stop", request, target: "word game",
+                summary: isRomanUrdu(request) ? "Word game rok raha hun." : "Stopping the word game." };
+        }
+        return { kind: "play-game", request,
+            target: JSON.stringify({ game: "words-of-wonders", url: wordGame.url, currentPage: wordGame.currentPage }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "Word game khol kar letter wheel parh raha hun, phir words bana kar drag karunga. Rukna ho to stop bolo."
+                : "Opening the word game, reading the letter wheel, then dragging words. Say stop any time.",
+            reason: "Word game command: read wheel, constraint-solve words, visible drag, verify accepted/rejected." };
+    }
     // Change/next song on the page already playing (Zain PC:
     // "change song" searched for a song called "change"). This
     // is a current-page click, never play-song. A named target
@@ -967,6 +1026,27 @@ function parseVoiceIntentInner(raw) {
             scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: isRomanUrdu(request) ? "Search bar mein likh kar step by step search kar raha hun." : "Typing it into the search bar and searching step by step.",
             reason: "Explicit search command." };
+    }
+    // Browser games (Zain 2026-12-17): jigsaw wherever seen is
+    // a game to play, never a song. Deterministic route before
+    // the generic play-song rules; executor opens the named game
+    // (or plays the puzzle already on the page) and drags pieces
+    // with the visible mouse, verifying progress each move.
+    if (/\b(favorite puzzles?|jigsaw)\b/i.test(text)
+        || /\b(tasveer|picture|photo)\b[^.]*\bpuzzle\b/i.test(text)
+        || /\bpuzzle\b[^.]*\b(tasveer|picture|photo)\b/i.test(text)) {
+        if (/\b(stop|band karo|band kar do|ruk jao|roko)\b/i.test(text)
+            && !/\b(khelo|play|solve)\b/i.test(text)) {
+            return { kind: "stop", request, summary: isRomanUrdu(request) ? "Theek hai, game rok diya." : "Okay, stopped the game." };
+        }
+        if (/\b(khelo|khel do|khelna|play|solve|lagao|jodo|complete|shuru|start)\b/i.test(text)) {
+            return { kind: "play-game", request, target: "jigsaw",
+                scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+                summary: isRomanUrdu(request)
+                    ? "Jigsaw puzzle khol raha hun, pieces dekh kar ek ek karke lagaunga."
+                    : "Opening the jigsaw puzzle; I'll place pieces one by one and check each one.",
+                reason: "Jigsaw game command: play in browser with visible mouse drags, never a song." };
+        }
     }
     // Search box on the page: type the query there, step by
     // step. A combined open+type keeps its open clause (the
@@ -1579,9 +1659,9 @@ function finish(session, heard, reply, plan, extra = {}) {
  * by the executor.
  */
 export const NO_PERMISSION_KINDS = new Set([
-    "play-song", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
+    "play-song", "play-game", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
     "create-website", "edit-website", "read-file", "write-file", "network-devices",
-    "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page",
+    "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page", "pc-terminal",
 ]);
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const session = cloneSession(sessionIn);
@@ -1836,6 +1916,14 @@ export function voiceInterfaceHtml(version = "") {
   #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#52665a;margin:0 0 14px}
   .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
   button.act.alt{background:#ffedd6;color:#17352b} button.act.deny{background:#c2410c}
+  .termPanel{align-self:flex-start;width:min(560px,100%);background:#12261e;color:#d8f3e3;border:1px solid #2b4a3c;border-radius:12px;overflow:hidden;font-size:13px}
+  .termPanel summary{cursor:pointer;padding:9px 12px;font-weight:700;display:flex;gap:8px;align-items:center;list-style:none}
+  .termPanel summary::-webkit-details-marker{display:none}
+  .termPanel .termState{margin-left:auto;font-size:11px;padding:2px 8px;border-radius:999px;background:#2b4a3c}
+  .termPanel .termState.running{background:#b45309;color:#fff}
+  .termPanel .termState.done{background:#15803d;color:#fff}
+  .termPanel .termState.failed{background:#b91c1c;color:#fff}
+  .termPanel pre{margin:0;padding:10px 12px;background:#0b1a13;color:#a7f3c9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
   #log{width:100%;max-width:560px;flex:none;margin-top:18px;margin-bottom:24px;padding-bottom:110px;display:flex;flex-direction:column;gap:8px}
   /* Chat bubbles: Kelik (agent) left, user right — Zain 2026-12-15 */
   .bubble{max-width:82%;padding:10px 14px 11px;border-radius:18px;line-height:1.45;font-size:15.5px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.25)}
@@ -1874,6 +1962,7 @@ export function voiceInterfaceHtml(version = "") {
   .topbar{width:100%;max-width:560px;display:flex;justify-content:flex-end}
   #sidebarSettings{display:flex;align-items:center;gap:10px;margin-top:16px;padding:12px;border-top:1px solid #f0ddc2;color:#17352b;font-weight:700;text-decoration:none;border-radius:0 0 12px 12px}
   #sidebarSettings svg{width:22px;height:22px;color:#e85d3d}
+  #sidebarRobot{display:flex;align-items:center;gap:10px;padding:12px;color:#17352b;font-weight:700;text-decoration:none}
   #engineLine{color:#e85d3d;font-size:14px;font-weight:600;text-align:center;margin:0 0 14px;max-width:560px}
   #testMic,#testMouse,#openBrowser,#testVoice{margin-top:14px;padding:11px 18px;border-radius:12px;border:1px solid #f0ddc2;background:#fffdf8;color:#17352b;font-weight:600;cursor:pointer}
   #levelWrap{display:none;width:100%;max-width:560px;height:14px;background:#fffdf8;border-radius:8px;overflow:hidden;margin-top:10px}
@@ -1957,7 +2046,7 @@ export function voiceInterfaceHtml(version = "") {
 <body>
 <div class="topbar" style="justify-content:flex-start;align-items:center"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
 <div id="sidebarScrim"></div>
-<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a></aside>
+<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a><a id="sidebarRobot" href="/robot">Robot Simulator</a></aside>
 <h1>Kelik Voice</h1>
 <p class="sub">Tap the coral call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
 ${kelikMascotSvg('id="mascot" data-state="idle"')}
@@ -2194,7 +2283,43 @@ function bubble(role,text,imageDataUrl,force,msgId,imageName){
   if(msgId)renderedMsgIds[msgId]=1;
   lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}var dl=document.createElement("a");dl.className="dl";dl.href=imageDataUrl;dl.download=imageName||"kelik-image.jpg";dl.textContent="Download image";d.appendChild(dl)}if(text){var b=document.createElement("div");b.className="md";b.innerHTML=renderMarkdown(text);d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
 function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
-function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"")}catch(e){}
+
+var termSeq=0,termPanels={},termPoll=null,termSeen={},termFetching=false;
+function termPanelFor(ev){
+  var p=termPanels[ev.id];
+  if(p)return p;
+  var d=document.createElement("details");d.className="termPanel";d.open=true;
+  var sum=document.createElement("summary");
+  sum.innerHTML="<span>Terminal</span><span class='termLabel'></span><span class='termState running'>running</span>";
+  var pre=document.createElement("pre");
+  d.appendChild(sum);d.appendChild(pre);logEl.appendChild(d);
+  p={el:d,pre:pre,label:sum.querySelector(".termLabel"),state:sum.querySelector(".termState")};
+  termPanels[ev.id]=p;scrollChatBottom();return p;
+}
+function termApply(ev){
+  if(termSeen[ev.seq])return;termSeen[ev.seq]=1;
+  if(ev.seq>termSeq)termSeq=ev.seq;
+  var p=termPanelFor(ev);
+  if(ev.label)p.label.textContent="· "+ev.label;
+  if(ev.type==="output"&&ev.line){p.pre.textContent+=ev.line+"\\n";p.pre.scrollTop=p.pre.scrollHeight}
+  if(ev.type==="done"||ev.type==="failed"){
+    p.state.textContent=ev.type;p.state.className="termState "+ev.type;
+    if(ev.line)p.pre.textContent+=ev.line+"\\n";
+  }
+  scrollChatBottom();
+}
+function termPollStart(){
+  if(termPoll)return;
+  var tick=function(){
+    if(termFetching)return;termFetching=true;
+    fetch("/api/terminal/events?since="+termSeq).then(function(r){return r.json()})
+      .then(function(data){(data.events||[]).forEach(termApply)})
+      .catch(function(){}).then(function(){termFetching=false});
+  };
+  tick();termPoll=setInterval(tick,500);
+}
+function termPollStopSoon(){setTimeout(function(){if(termPoll){clearInterval(termPoll);termPoll=null}},2500)}
+function send(payload,heard,typed){termPollStart();try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
   var sentChatId=currentChatId;
   var dupKey=(sentChatId||"new")+"|"+skey;
@@ -2226,7 +2351,7 @@ function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"
       if(currentChatId!==sentChatId){statusEl.textContent=msg;return Promise.resolve()}
       show(heard,msg,null,turnId);return typed?Promise.resolve():speak(msg);
     })
-    .then(function(){inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;if(skey)delete inFlightKeys[dupKey];if(inFlightKey===skey)inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
+    .then(function(){termPollStopSoon();inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;if(skey)delete inFlightKeys[dupKey];if(inFlightKey===skey)inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
 function sendPdf(att,question){
   if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
@@ -2705,7 +2830,7 @@ function browserListenOnce(){
     }
     rec.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";
     var finalText="";
-    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++){var best=e.results[i][0],bestScore=-1;for(var j=0;j<e.results[i].length;j++){var alt=e.results[i][j],score=(alt.confidence||0)+(/\b(open|close|shut|play|chrome|crome|youtube|you tube|website|search|click|mouse|type|pasoori|stop listening|kholo|band karo|chalao)\b/i.test(alt.transcript)?0.2:0);if(score>bestScore){bestScore=score;best=alt}}text+=best.transcript}heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
+    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++){var best=e.results[i][0],bestScore=-1;for(var j=0;j<e.results[i].length;j++){var alt=e.results[i][j],score=(alt.confidence||0)+(/\b(open|close|shut|play|chrome|crome|youtube|you tube|website|search|click|mouse|type|pasoori|stop listening|kholo|band karo|chalao)\b/i.test(alt.transcript)?0.2:0);if(score>bestScore){bestScore=score;best=alt}}text+=best.transcript}heardEl.textContent="You said: "+text;try{var lt=text.toLowerCase();if(/\\b(nahi|no|stop|ruko|mat karo|rehne do)\\b/.test(lt)){statusEl.textContent="Theek hai, ruk gaya. Dobara bolo."}else if(/\\b(open|kholo|chalao)\\b/.test(lt)&&/\\b(youtube|google|facebook|wikipedia|2048)\\b/.test(lt)&&!/\\b(send|bhej|pay|buy|delete|post|password|otp)\\b/.test(lt)){statusEl.textContent="Samajh gaya — tayyar kar raha hun…"}}catch(err){}if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
     rec.onend=function(){recRunning=false;resolve(finalText?{text:finalText}:{noSpeech:true})};
     rec.onerror=function(e){
       recRunning=false;

@@ -1,0 +1,1380 @@
+{
+  "candidate": "kelik-mini-v6.8-robot",
+  "baseVersion": "6.7.0",
+  "robotDataset": {
+    "train": 2513,
+    "heldout": 1660,
+    "weight": 2,
+    "licence": "own templates EN+Roman Urdu, generated locally 2026-12-17, no external data"
+  },
+  "datasetExamples": 36381,
+  "trainExamples": 30901,
+  "testExamples": 5097,
+  "vocabulary": 18006,
+  "intents": [
+    "add_booking",
+    "add_form",
+    "add_page",
+    "add_shop",
+    "backup_restore",
+    "change_design",
+    "check_status",
+    "close_app",
+    "conversation_chat",
+    "create_website",
+    "delete_file",
+    "fix_problem",
+    "greeting_help",
+    "install_app",
+    "keyboard_type",
+    "mouse_control",
+    "network_devices",
+    "open_and_type",
+    "open_app",
+    "open_browser",
+    "open_website",
+    "permissions",
+    "play_music",
+    "publish_site",
+    "read_file",
+    "robot_learn",
+    "robot_look",
+    "robot_nod",
+    "robot_raise_hand",
+    "robot_sit",
+    "robot_stand",
+    "robot_step",
+    "robot_stop",
+    "robot_turn",
+    "robot_walk",
+    "robot_wave",
+    "run_command",
+    "search_web",
+    "seo_help",
+    "settings",
+    "stop_listening",
+    "take_screenshot",
+    "test_microphone",
+    "test_mouse",
+    "unknown_noise",
+    "write_file"
+  ],
+  "parameters": 1166638,
+  "trainAccuracy": 0.9985,
+  "testAccuracy": 0.9351,
+  "perIntentTestAccuracy": {
+    "add_booking": 0.9309,
+    "add_form": 1.0,
+    "add_page": 1.0,
+    "add_shop": 1.0,
+    "backup_restore": 1.0,
+    "change_design": 1.0,
+    "check_status": 1.0,
+    "close_app": 1.0,
+    "conversation_chat": 0.8171,
+    "create_website": 1.0,
+    "delete_file": 0.9091,
+    "fix_problem": 1.0,
+    "greeting_help": 0.9245,
+    "install_app": 1.0,
+    "keyboard_type": 0.9697,
+    "mouse_control": 0.9571,
+    "network_devices": 1.0,
+    "open_and_type": 0.9231,
+    "open_app": 0.9394,
+    "open_browser": 1.0,
+    "open_website": 0.8947,
+    "permissions": 1.0,
+    "play_music": 0.908,
+    "publish_site": 1.0,
+    "read_file": 1.0,
+    "robot_learn": 1.0,
+    "robot_look": 1.0,
+    "robot_nod": 1.0,
+    "robot_raise_hand": 1.0,
+    "robot_sit": 1.0,
+    "robot_stand": 1.0,
+    "robot_step": 1.0,
+    "robot_stop": 1.0,
+    "robot_turn": 1.0,
+    "robot_walk": 1.0,
+    "robot_wave": 1.0,
+    "run_command": 1.0,
+    "search_web": 0.891,
+    "seo_help": 1.0,
+    "settings": 0.9479,
+    "stop_listening": 1.0,
+    "take_screenshot": 1.0,
+    "test_microphone": 1.0,
+    "test_mouse": 1.0,
+    "unknown_noise": 0.7833,
+    "write_file": 0.8862
+  },
+  "trainingSeconds": 195.3,
+  "old670": {
+    "robotHeldout": {
+      "examples": 1660,
+      "accuracy": 0.0054,
+      "perIntent": {
+        "change_design": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "close_app": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "conversation_chat": {
+          "correct": 1,
+          "examples": 2,
+          "accuracy": 0.5
+        },
+        "create_website": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "play_music": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "robot_learn": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_look": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_nod": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_raise_hand": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_sit": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_stand": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_step": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_stop": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_turn": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_walk": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "robot_wave": {
+          "correct": 0,
+          "examples": 150,
+          "accuracy": 0.0
+        },
+        "search_web": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "settings": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        }
+      },
+      "topConfusions": [
+        [
+          "robot_walk->unknown_noise",
+          94
+        ],
+        [
+          "robot_raise_hand->conversation_chat",
+          79
+        ],
+        [
+          "robot_stop->close_app",
+          73
+        ],
+        [
+          "robot_look->unknown_noise",
+          63
+        ],
+        [
+          "robot_step->conversation_chat",
+          62
+        ],
+        [
+          "robot_wave->unknown_noise",
+          58
+        ],
+        [
+          "robot_sit->unknown_noise",
+          55
+        ],
+        [
+          "robot_raise_hand->settings",
+          46
+        ],
+        [
+          "robot_turn->search_web",
+          46
+        ],
+        [
+          "robot_stop->conversation_chat",
+          46
+        ],
+        [
+          "robot_stand->unknown_noise",
+          45
+        ],
+        [
+          "robot_learn->take_screenshot",
+          44
+        ]
+      ]
+    },
+    "external": {
+      "examples": 749,
+      "accuracy": 0.8451,
+      "perIntent": {
+        "add_booking": {
+          "correct": 79,
+          "examples": 90,
+          "accuracy": 0.8778
+        },
+        "conversation_chat": {
+          "correct": 138,
+          "examples": 178,
+          "accuracy": 0.7753
+        },
+        "keyboard_type": {
+          "correct": 14,
+          "examples": 14,
+          "accuracy": 1.0
+        },
+        "mouse_control": {
+          "correct": 62,
+          "examples": 63,
+          "accuracy": 0.9841
+        },
+        "play_music": {
+          "correct": 67,
+          "examples": 73,
+          "accuracy": 0.9178
+        },
+        "search_web": {
+          "correct": 117,
+          "examples": 151,
+          "accuracy": 0.7748
+        },
+        "settings": {
+          "correct": 81,
+          "examples": 90,
+          "accuracy": 0.9
+        },
+        "write_file": {
+          "correct": 75,
+          "examples": 90,
+          "accuracy": 0.8333
+        }
+      },
+      "topConfusions": [
+        [
+          "search_web->conversation_chat",
+          20
+        ],
+        [
+          "conversation_chat->search_web",
+          18
+        ],
+        [
+          "conversation_chat->unknown_noise",
+          13
+        ],
+        [
+          "search_web->write_file",
+          11
+        ],
+        [
+          "add_booking->search_web",
+          9
+        ],
+        [
+          "write_file->search_web",
+          7
+        ],
+        [
+          "settings->play_music",
+          3
+        ],
+        [
+          "write_file->conversation_chat",
+          3
+        ],
+        [
+          "conversation_chat->keyboard_type",
+          3
+        ],
+        [
+          "search_web->greeting_help",
+          2
+        ],
+        [
+          "write_file->add_booking",
+          2
+        ],
+        [
+          "play_music->conversation_chat",
+          2
+        ]
+      ]
+    },
+    "urdu": {
+      "examples": 361,
+      "accuracy": 0.8615,
+      "perIntent": {
+        "add_booking": {
+          "correct": 48,
+          "examples": 60,
+          "accuracy": 0.8
+        },
+        "conversation_chat": {
+          "correct": 47,
+          "examples": 60,
+          "accuracy": 0.7833
+        },
+        "greeting_help": {
+          "correct": 0,
+          "examples": 1,
+          "accuracy": 0.0
+        },
+        "play_music": {
+          "correct": 54,
+          "examples": 60,
+          "accuracy": 0.9
+        },
+        "search_web": {
+          "correct": 55,
+          "examples": 60,
+          "accuracy": 0.9167
+        },
+        "settings": {
+          "correct": 53,
+          "examples": 60,
+          "accuracy": 0.8833
+        },
+        "write_file": {
+          "correct": 54,
+          "examples": 60,
+          "accuracy": 0.9
+        }
+      },
+      "topConfusions": [
+        [
+          "add_booking->search_web",
+          6
+        ],
+        [
+          "conversation_chat->add_booking",
+          5
+        ],
+        [
+          "settings->add_booking",
+          4
+        ],
+        [
+          "conversation_chat->search_web",
+          4
+        ],
+        [
+          "write_file->conversation_chat",
+          4
+        ],
+        [
+          "play_music->settings",
+          3
+        ],
+        [
+          "add_booking->write_file",
+          3
+        ],
+        [
+          "conversation_chat->write_file",
+          2
+        ],
+        [
+          "search_web->conversation_chat",
+          2
+        ],
+        [
+          "play_music->search_web",
+          2
+        ],
+        [
+          "search_web->settings",
+          2
+        ],
+        [
+          "settings->play_music",
+          2
+        ]
+      ]
+    },
+    "probe": {
+      "examples": 71,
+      "accuracy": 0.9577,
+      "perIntent": {
+        "close_app": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "conversation_chat": {
+          "correct": 12,
+          "examples": 12,
+          "accuracy": 1.0
+        },
+        "create_website": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "delete_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "greeting_help": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "keyboard_type": {
+          "correct": 0,
+          "examples": 1,
+          "accuracy": 0.0
+        },
+        "mouse_control": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "open_app": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "open_browser": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "open_website": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "permissions": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "play_music": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "read_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "search_web": {
+          "correct": 24,
+          "examples": 26,
+          "accuracy": 0.9231
+        },
+        "settings": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "stop_listening": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "take_screenshot": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "test_microphone": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "test_mouse": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "write_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        }
+      },
+      "topConfusions": [
+        [
+          "search_web->conversation_chat",
+          2
+        ],
+        [
+          "keyboard_type->open_and_type",
+          1
+        ]
+      ]
+    },
+    "browser": {
+      "agentnetHeldout": {
+        "examples": 600,
+        "accuracy": 0.5367,
+        "perIntent": {
+          "keyboard_type": {
+            "correct": 0,
+            "examples": 9,
+            "accuracy": 0.0
+          },
+          "mouse_control": {
+            "correct": 2,
+            "examples": 5,
+            "accuracy": 0.4
+          },
+          "open_website": {
+            "correct": 69,
+            "examples": 125,
+            "accuracy": 0.552
+          },
+          "play_music": {
+            "correct": 1,
+            "examples": 4,
+            "accuracy": 0.25
+          },
+          "search_web": {
+            "correct": 250,
+            "examples": 457,
+            "accuracy": 0.547
+          }
+        },
+        "topConfusions": [
+          [
+            "search_web->open_website",
+            115
+          ],
+          [
+            "open_website->search_web",
+            32
+          ],
+          [
+            "search_web->conversation_chat",
+            26
+          ],
+          [
+            "search_web->add_booking",
+            16
+          ],
+          [
+            "search_web->play_music",
+            11
+          ],
+          [
+            "search_web->mouse_control",
+            10
+          ],
+          [
+            "search_web->write_file",
+            9
+          ],
+          [
+            "search_web->keyboard_type",
+            7
+          ],
+          [
+            "open_website->play_music",
+            6
+          ],
+          [
+            "search_web->settings",
+            5
+          ],
+          [
+            "keyboard_type->search_web",
+            5
+          ],
+          [
+            "open_website->conversation_chat",
+            4
+          ]
+        ]
+      },
+      "webvoyagerHeldout": {
+        "examples": 129,
+        "accuracy": 0.9302,
+        "perIntent": {
+          "mouse_control": {
+            "correct": 0,
+            "examples": 1,
+            "accuracy": 0.0
+          },
+          "open_website": {
+            "correct": 0,
+            "examples": 2,
+            "accuracy": 0.0
+          },
+          "search_web": {
+            "correct": 120,
+            "examples": 126,
+            "accuracy": 0.9524
+          }
+        },
+        "topConfusions": [
+          [
+            "search_web->conversation_chat",
+            4
+          ],
+          [
+            "open_website->search_web",
+            2
+          ],
+          [
+            "search_web->keyboard_type",
+            2
+          ],
+          [
+            "mouse_control->open_website",
+            1
+          ]
+        ]
+      },
+      "mind2webHeldout": {
+        "examples": 749,
+        "accuracy": 0.9733,
+        "perIntent": {
+          "keyboard_type": {
+            "correct": 124,
+            "examples": 125,
+            "accuracy": 0.992
+          },
+          "mouse_control": {
+            "correct": 605,
+            "examples": 624,
+            "accuracy": 0.9696
+          }
+        },
+        "topConfusions": [
+          [
+            "mouse_control->search_web",
+            11
+          ],
+          [
+            "mouse_control->conversation_chat",
+            3
+          ],
+          [
+            "mouse_control->keyboard_type",
+            2
+          ],
+          [
+            "mouse_control->write_file",
+            1
+          ],
+          [
+            "mouse_control->open_website",
+            1
+          ],
+          [
+            "mouse_control->settings",
+            1
+          ],
+          [
+            "keyboard_type->search_web",
+            1
+          ]
+        ]
+      }
+    },
+    "hathHilao": [
+      "play_music",
+      0.7616599990364269
+    ]
+  },
+  "new680": {
+    "robotHeldout": {
+      "examples": 1660,
+      "accuracy": 0.8548,
+      "perIntent": {
+        "change_design": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "close_app": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "conversation_chat": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "create_website": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "play_music": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "robot_learn": {
+          "correct": 135,
+          "examples": 150,
+          "accuracy": 0.9
+        },
+        "robot_look": {
+          "correct": 122,
+          "examples": 150,
+          "accuracy": 0.8133
+        },
+        "robot_nod": {
+          "correct": 149,
+          "examples": 150,
+          "accuracy": 0.9933
+        },
+        "robot_raise_hand": {
+          "correct": 114,
+          "examples": 150,
+          "accuracy": 0.76
+        },
+        "robot_sit": {
+          "correct": 142,
+          "examples": 150,
+          "accuracy": 0.9467
+        },
+        "robot_stand": {
+          "correct": 148,
+          "examples": 150,
+          "accuracy": 0.9867
+        },
+        "robot_step": {
+          "correct": 150,
+          "examples": 150,
+          "accuracy": 1.0
+        },
+        "robot_stop": {
+          "correct": 90,
+          "examples": 150,
+          "accuracy": 0.6
+        },
+        "robot_turn": {
+          "correct": 120,
+          "examples": 150,
+          "accuracy": 0.8
+        },
+        "robot_walk": {
+          "correct": 91,
+          "examples": 150,
+          "accuracy": 0.6067
+        },
+        "robot_wave": {
+          "correct": 149,
+          "examples": 150,
+          "accuracy": 0.9933
+        },
+        "search_web": {
+          "correct": 1,
+          "examples": 2,
+          "accuracy": 0.5
+        },
+        "settings": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        }
+      },
+      "topConfusions": [
+        [
+          "robot_walk->robot_turn",
+          37
+        ],
+        [
+          "robot_turn->robot_stand",
+          25
+        ],
+        [
+          "robot_raise_hand->robot_turn",
+          23
+        ],
+        [
+          "robot_look->robot_turn",
+          15
+        ],
+        [
+          "robot_stop->robot_turn",
+          14
+        ],
+        [
+          "robot_stop->close_app",
+          14
+        ],
+        [
+          "robot_stop->robot_wave",
+          11
+        ],
+        [
+          "robot_learn->fix_problem",
+          10
+        ],
+        [
+          "robot_walk->unknown_noise",
+          8
+        ],
+        [
+          "robot_stop->robot_stand",
+          8
+        ],
+        [
+          "robot_stop->stop_listening",
+          7
+        ],
+        [
+          "robot_raise_hand->conversation_chat",
+          7
+        ]
+      ]
+    },
+    "external": {
+      "examples": 749,
+      "accuracy": 0.8318,
+      "perIntent": {
+        "add_booking": {
+          "correct": 76,
+          "examples": 90,
+          "accuracy": 0.8444
+        },
+        "conversation_chat": {
+          "correct": 140,
+          "examples": 178,
+          "accuracy": 0.7865
+        },
+        "keyboard_type": {
+          "correct": 14,
+          "examples": 14,
+          "accuracy": 1.0
+        },
+        "mouse_control": {
+          "correct": 61,
+          "examples": 63,
+          "accuracy": 0.9683
+        },
+        "play_music": {
+          "correct": 65,
+          "examples": 73,
+          "accuracy": 0.8904
+        },
+        "search_web": {
+          "correct": 110,
+          "examples": 151,
+          "accuracy": 0.7285
+        },
+        "settings": {
+          "correct": 84,
+          "examples": 90,
+          "accuracy": 0.9333
+        },
+        "write_file": {
+          "correct": 73,
+          "examples": 90,
+          "accuracy": 0.8111
+        }
+      },
+      "topConfusions": [
+        [
+          "conversation_chat->search_web",
+          18
+        ],
+        [
+          "search_web->conversation_chat",
+          16
+        ],
+        [
+          "write_file->search_web",
+          10
+        ],
+        [
+          "add_booking->search_web",
+          8
+        ],
+        [
+          "search_web->write_file",
+          8
+        ],
+        [
+          "conversation_chat->unknown_noise",
+          8
+        ],
+        [
+          "search_web->open_website",
+          5
+        ],
+        [
+          "search_web->keyboard_type",
+          4
+        ],
+        [
+          "conversation_chat->open_website",
+          4
+        ],
+        [
+          "add_booking->settings",
+          3
+        ],
+        [
+          "write_file->open_website",
+          3
+        ],
+        [
+          "add_booking->write_file",
+          2
+        ]
+      ]
+    },
+    "urdu": {
+      "examples": 361,
+      "accuracy": 0.867,
+      "perIntent": {
+        "add_booking": {
+          "correct": 49,
+          "examples": 60,
+          "accuracy": 0.8167
+        },
+        "conversation_chat": {
+          "correct": 49,
+          "examples": 60,
+          "accuracy": 0.8167
+        },
+        "greeting_help": {
+          "correct": 0,
+          "examples": 1,
+          "accuracy": 0.0
+        },
+        "play_music": {
+          "correct": 53,
+          "examples": 60,
+          "accuracy": 0.8833
+        },
+        "search_web": {
+          "correct": 53,
+          "examples": 60,
+          "accuracy": 0.8833
+        },
+        "settings": {
+          "correct": 54,
+          "examples": 60,
+          "accuracy": 0.9
+        },
+        "write_file": {
+          "correct": 55,
+          "examples": 60,
+          "accuracy": 0.9167
+        }
+      },
+      "topConfusions": [
+        [
+          "settings->add_booking",
+          5
+        ],
+        [
+          "add_booking->search_web",
+          5
+        ],
+        [
+          "conversation_chat->add_booking",
+          4
+        ],
+        [
+          "add_booking->write_file",
+          4
+        ],
+        [
+          "write_file->conversation_chat",
+          4
+        ],
+        [
+          "play_music->settings",
+          3
+        ],
+        [
+          "search_web->add_booking",
+          3
+        ],
+        [
+          "conversation_chat->search_web",
+          3
+        ],
+        [
+          "play_music->conversation_chat",
+          2
+        ],
+        [
+          "search_web->conversation_chat",
+          2
+        ],
+        [
+          "conversation_chat->settings",
+          2
+        ],
+        [
+          "greeting_help->search_web",
+          1
+        ]
+      ]
+    },
+    "probe": {
+      "examples": 71,
+      "accuracy": 0.9718,
+      "perIntent": {
+        "close_app": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "conversation_chat": {
+          "correct": 12,
+          "examples": 12,
+          "accuracy": 1.0
+        },
+        "create_website": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "delete_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "greeting_help": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "keyboard_type": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "mouse_control": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "open_app": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "open_browser": {
+          "correct": 2,
+          "examples": 2,
+          "accuracy": 1.0
+        },
+        "open_website": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "permissions": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "play_music": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "read_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "search_web": {
+          "correct": 24,
+          "examples": 26,
+          "accuracy": 0.9231
+        },
+        "settings": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "stop_listening": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "take_screenshot": {
+          "correct": 3,
+          "examples": 3,
+          "accuracy": 1.0
+        },
+        "test_microphone": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "test_mouse": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        },
+        "write_file": {
+          "correct": 1,
+          "examples": 1,
+          "accuracy": 1.0
+        }
+      },
+      "topConfusions": [
+        [
+          "search_web->conversation_chat",
+          1
+        ],
+        [
+          "search_web->open_website",
+          1
+        ]
+      ]
+    },
+    "browser": {
+      "agentnetHeldout": {
+        "examples": 600,
+        "accuracy": 0.49,
+        "perIntent": {
+          "keyboard_type": {
+            "correct": 0,
+            "examples": 9,
+            "accuracy": 0.0
+          },
+          "mouse_control": {
+            "correct": 2,
+            "examples": 5,
+            "accuracy": 0.4
+          },
+          "open_website": {
+            "correct": 93,
+            "examples": 125,
+            "accuracy": 0.744
+          },
+          "play_music": {
+            "correct": 1,
+            "examples": 4,
+            "accuracy": 0.25
+          },
+          "search_web": {
+            "correct": 198,
+            "examples": 457,
+            "accuracy": 0.4333
+          }
+        },
+        "topConfusions": [
+          [
+            "search_web->open_website",
+            200
+          ],
+          [
+            "open_website->search_web",
+            23
+          ],
+          [
+            "search_web->conversation_chat",
+            19
+          ],
+          [
+            "search_web->mouse_control",
+            14
+          ],
+          [
+            "search_web->add_booking",
+            9
+          ],
+          [
+            "keyboard_type->open_website",
+            5
+          ],
+          [
+            "search_web->keyboard_type",
+            5
+          ],
+          [
+            "search_web->settings",
+            4
+          ],
+          [
+            "keyboard_type->search_web",
+            3
+          ],
+          [
+            "open_website->write_file",
+            2
+          ],
+          [
+            "search_web->write_file",
+            2
+          ],
+          [
+            "mouse_control->open_website",
+            2
+          ]
+        ]
+      },
+      "webvoyagerHeldout": {
+        "examples": 129,
+        "accuracy": 0.9225,
+        "perIntent": {
+          "mouse_control": {
+            "correct": 0,
+            "examples": 1,
+            "accuracy": 0.0
+          },
+          "open_website": {
+            "correct": 0,
+            "examples": 2,
+            "accuracy": 0.0
+          },
+          "search_web": {
+            "correct": 119,
+            "examples": 126,
+            "accuracy": 0.9444
+          }
+        },
+        "topConfusions": [
+          [
+            "search_web->open_website",
+            3
+          ],
+          [
+            "search_web->conversation_chat",
+            3
+          ],
+          [
+            "open_website->search_web",
+            2
+          ],
+          [
+            "mouse_control->open_website",
+            1
+          ],
+          [
+            "search_web->keyboard_type",
+            1
+          ]
+        ]
+      },
+      "mind2webHeldout": {
+        "examples": 749,
+        "accuracy": 0.9546,
+        "perIntent": {
+          "keyboard_type": {
+            "correct": 125,
+            "examples": 125,
+            "accuracy": 1.0
+          },
+          "mouse_control": {
+            "correct": 590,
+            "examples": 624,
+            "accuracy": 0.9455
+          }
+        },
+        "topConfusions": [
+          [
+            "mouse_control->search_web",
+            19
+          ],
+          [
+            "mouse_control->open_website",
+            12
+          ],
+          [
+            "mouse_control->conversation_chat",
+            1
+          ],
+          [
+            "mouse_control->keyboard_type",
+            1
+          ],
+          [
+            "mouse_control->settings",
+            1
+          ]
+        ]
+      }
+    },
+    "hathHilao": [
+      "robot_wave",
+      0.9991636641533027
+    ],
+    "haathHilao": [
+      "robot_wave",
+      0.9992793455631429
+    ],
+    "aageChalo": [
+      "robot_walk",
+      0.9996167680843716
+    ],
+    "pasoori": [
+      "play_music",
+      0.999996403194039
+    ]
+  },
+  "gate": {
+    "robotHeldout>=0.90": false,
+    "externalDrop<=0.01": false,
+    "urduDrop<=0.01": true,
+    "probeDrop<=0.02": true,
+    "playDrop<=0.02": false,
+    "searchDrop<=0.02": false,
+    "conversationDrop<=0.02": true,
+    "browserDrop<=0.02": false,
+    "hathHilaoIsWave": true,
+    "PASS": false
+  }
+}
