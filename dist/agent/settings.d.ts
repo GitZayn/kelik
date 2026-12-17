@@ -63,6 +63,10 @@ export interface KelikSettings {
          * Mini training, deleted after the run (max 14 days).
          * Off by default; off = chats stay on this device. */
         shareChats: boolean;
+        /** Explicit consent: robot lesson text labels (action/
+         * speech/corrections, never raw video/frames/audio) upload
+         * to the central learning dataset. Off by default. */
+        robotSync: boolean;
     };
     /** Opt-in screen learning, OFF by default. */
     screenLearning: {

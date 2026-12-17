@@ -1140,6 +1140,42 @@
         if (host) host.remove();
         return { ok: true, working: false };
       }
+      case "annotate": {
+        // Live Mode annotation in Chrome: circle + label,
+        // pointer-events none (never blocks clicks), auto-clear.
+        // Secret fields are refused by the caller and here.
+        if (cmd.secret) return { ok: false, annotated: false, reason: "secret" };
+        const old = document.getElementById("kelik-annotation");
+        if (old) old.remove();
+        const host = document.createElement("div");
+        host.id = "kelik-annotation";
+        host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483645";
+        const ring = document.createElement("div");
+        const w = Number(cmd.w) || 60, h = Number(cmd.h) || 36;
+        ring.style.cssText = "position:absolute;border:3px solid #ff7a59;border-radius:50%;"
+          + "box-shadow:0 0 0 4px rgba(255,122,89,.25)";
+        ring.style.left = ((Number(cmd.x) || 0) - w / 2) + "px";
+        ring.style.top = ((Number(cmd.y) || 0) - h / 2) + "px";
+        ring.style.width = w + "px"; ring.style.height = h + "px";
+        host.appendChild(ring);
+        if (cmd.label) {
+          const tag = document.createElement("div");
+          tag.textContent = String(cmd.label).slice(0, 80);
+          tag.style.cssText = "position:absolute;background:#17352b;color:#fff;"
+            + "font:700 13px system-ui,sans-serif;padding:6px 12px;border-radius:999px;white-space:nowrap";
+          tag.style.left = Math.max(8, (Number(cmd.x) || 0) - 60) + "px";
+          tag.style.top = Math.max(8, (Number(cmd.y) || 0) - h / 2 - 40) + "px";
+          host.appendChild(tag);
+        }
+        (document.body || document.documentElement).appendChild(host);
+        setTimeout(() => { try { host.remove(); } catch {} }, Math.max(400, Number(cmd.ttlMs) || 2600));
+        return { ok: true, annotated: true };
+      }
+      case "annotate-clear": {
+        const host = document.getElementById("kelik-annotation");
+        if (host) host.remove();
+        return { ok: true, cleared: true };
+      }
       case "show-cursor":
         return showCursor(cmd.label || "here");
       case "scroll": {
@@ -1187,6 +1223,43 @@
         await glideTo(Math.round(window.innerWidth / 2), Math.round(window.innerHeight / 2), "mouse test");
         const ack = showCursor("mouse test");
         return { ok: ack.ok, cursor: ack.cursor };
+      }
+      case "word-game-cookie-reject": {
+        // Reject-only: never Accept, never ads/hints/gems.
+        const els = [...document.querySelectorAll("button,a,[role='button'],input[type='button']")];
+        for (const el of els) {
+          const t = (el.innerText || el.value || el.getAttribute("aria-label") || "").trim();
+          if (!/^(reject|decline|refuse|only necessary|necessary only|essential only|reject all|decline all|no thanks)$/i.test(t)) continue;
+          if (/accept|agree|allow all|hint|gem|shop|buy|watch ad/i.test(t)) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 14 || r.bottom < 0 || r.top > innerHeight) continue;
+          await glideTo(r.left + r.width / 2 - 4, r.top + r.height / 2 - 4, "reject cookies");
+          el.click();
+          return { ok: true, rejected: true, label: t.slice(0, 60) };
+        }
+        return { ok: true, rejected: false };
+      }
+      case "word-game-cursor-path": {
+        // Move Kelik's visible cursor along the drag path while
+        // the background worker sends real CDP mouse events.
+        const points = Array.isArray(cmd.points) ? cmd.points : [];
+        for (const p of points) {
+          await glideTo(Math.round(p.x) - 4, Math.round(p.y) - 4,
+            p.ch ? String(p.ch).toUpperCase() : "word");
+          await new Promise((r) => setTimeout(r, p.ch ? 120 : 20));
+        }
+        const ack = showCursor("word");
+        return { ok: true, cursor: ack.cursor, cursorVisible: Boolean(ack.cursor && ack.cursor.visible) };
+      }
+      case "word-game-click-point": {
+        const x = Math.round(cmd.x || 0), y = Math.round(cmd.y || 0);
+        await glideTo(x - 4, y - 4, cmd.label || "play");
+        const el = document.elementFromPoint(x, y);
+        if (el) {
+          for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+            el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+        }
+        return { ok: Boolean(el), clicked: Boolean(el) };
       }
       default:
         return { ok: false, error: "Extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karo." };

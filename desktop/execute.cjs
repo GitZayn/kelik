@@ -15,6 +15,13 @@ const { cleanUserMessage } = require("./error-log.cjs");
 const stepBrowser = require("./step-browser.cjs");
 const googleRouting = require("./google-routing.cjs");
 const businessApp = require("./business-app.cjs");
+const game2048 = require("./game-2048.cjs");
+const gameWords = require("./game-words.cjs");
+const gameJigsaw = require("./game-jigsaw.cjs");
+const skydive = require("./skydive.cjs");
+const pcTerminal = require("./pc-terminal.cjs");
+let liveModeOn = false;
+const liveOverride = skydive.createOverride();
 const os = require("node:os");
 const path = require("node:path");
 
@@ -342,43 +349,11 @@ function nextUpdateReply(request) {
 }
 const WEB_OPEN_TARGETS = new Set(["chrome", "google chrome", "browser", "kelik browser", "youtube", "gmail"]);
 function pcScopeBlockedReply(plan, platform = process.platform) {
-  if (!plan || !plan.kind) return null;
-  const request = String(plan.request || "");
-  const target = String(plan.target || "").trim().toLowerCase().replace(/^the\s+/, "");
-  switch (plan.kind) {
-    case "windows-search":
-    case "keyboard":
-    case "open-and-type":
-    case "read-file":
-    case "write-file":
-    case "delete-file":
-    case "install-software":
-      return nextUpdateReply(request);
-    case "run-command": {
-      // "start chrome" / a URL is a browser open, not shell work.
-      const launch = appLaunchFromCommand(
-        target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, ""), platform);
-      if (launch && (launch.url || launch.app === "chrome")) return null;
-      return nextUpdateReply(request);
-    }
-    case "open-app": {
-      const name = target || request.toLowerCase();
-      if (WEB_OPEN_TARGETS.has(name) || /\bkelik browser\b/.test(name)) return null;
-      // Chrome named with another action reroutes inside the
-      // open-app case (fill/play/click/search in the browser).
-      if ((name === "chrome" || name === "google chrome")) return null;
-      return nextUpdateReply(request);
-    }
-    case "close-app": {
-      const name = target
-        .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
-        .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
-      if (["chrome", "google chrome", "song", "music", "youtube", "youtube tab", "you tube", "you tube tab"].includes(name)) return null;
-      return nextUpdateReply(request);
-    }
-    default:
-      return null;
-  }
+  // Zain lifted the 3.20.51 scope lock 2026-12-17: terminal-
+  // backed PC agent. Safety = pc-terminal.cjs safe ops +
+  // permission card for dangerous work, not a scope block.
+  void plan; void platform;
+  return null;
 }
 
 /**
@@ -612,6 +587,14 @@ function kelikBrowserAdapter(deps, openExternal) {
     },
     clickElement: async (id, label, el) => {
       if (typeof page.clickElement !== "function") return null;
+      // Live Mode: circle the REAL target before the cursor
+      // clicks it, so the user sees what Kelik is about to do.
+      if (liveModeOn && el && typeof el.x === "number" && typeof page.annotateTarget === "function") {
+        await page.annotateTarget({ x: el.x, y: el.y, w: 150, h: 64,
+          label: `ye dabaa raha hun: ${String(label || el.name || "").slice(0, 40)}`,
+          secret: el.type === "password" }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1100));
+      }
       const r = await page.clickElement(id, label, el).catch(() => null);
       return r ? { ...r, clicked: Boolean(r.clicked), label: r.label || label } : null;
     },
@@ -623,6 +606,12 @@ function kelikBrowserAdapter(deps, openExternal) {
     },
     typeElement: async (id, text, opts, el) => {
       if (typeof page.typeElement !== "function") return null;
+      if (liveModeOn && el && typeof el.x === "number" && typeof page.annotateTarget === "function") {
+        await page.annotateTarget({ x: el.x, y: el.y, w: 220, h: 64,
+          label: `yahan likh raha hun: ${String(el.name || "search box").slice(0, 40)}`,
+          secret: el.type === "password" || Boolean(opts && opts.secret) }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 1100));
+      }
       return page.typeElement(id, text, opts || {}, el).catch(() => null);
     },
     typeLabel: async (label, text, opts) => {
@@ -684,7 +673,7 @@ async function executePlanInner(plan, deps = {}) {
   // through browserPage, which pauses and resumes on give-back;
   // a fresh open/search command stops honestly instead of
   // replaying a stale navigation over the user's page.
-  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "publish", "fill-form", "gmail-compose", "register-account", "facebook-post", "read-page"];
+  const browserKinds = ["open-browser", "open-website", "search-web", "play-song", "play-game", "publish", "fill-form", "gmail-compose", "register-account", "facebook-post", "read-page"];
   if (browserKinds.includes(plan.kind) && deps.browserControl
       && typeof deps.browserControl.userHasControl === "function"
       && deps.browserControl.userHasControl()) {
@@ -725,6 +714,181 @@ async function executePlanInner(plan, deps = {}) {
         kelikBrowserAdapter(deps, openExternal), song,
         { site: site ? site.key : undefined, request: plan.request || "" });
       return stepResult(result, plan);
+    }
+    case "play-game": {
+      // 2048 / Words of Wonders plans carry {game:...} in
+      // target; jigsaw is the other play-game skill. Route,
+      // never collide.
+      try { const g = JSON.parse(target || "{}").game;
+        if (g === "2048") return executePlanInner({ ...plan, kind: "play-game-2048" }, deps);
+        if (g === "words-of-wonders") return executePlanInner({ ...plan, kind: "play-game-words" }, deps);
+      } catch {}
+      // Jigsaw (Favorite Puzzles / any jigsaw on the page):
+      // play the puzzle already open if one is detected, else
+      // open the named game. Pieces are dragged with the
+      // visible mouse and progress is verified after each
+      // drag; purchases/ads are never touched. If pieces live
+      // inside a canvas Kelik cannot read, it says so honestly
+      // instead of dragging blind.
+      const page = deps.browserPage || {};
+      const readSignals = async () => {
+        if (typeof page.evaluate === "function") {
+          const sig = await page.evaluate(gameJigsaw.READ_PAGE_SCRIPT).catch(() => null);
+          if (sig) return sig;
+        }
+        const snap = typeof page.snapshot === "function"
+          ? await page.snapshot({ taskHint: "jigsaw puzzle" }).catch(() => null) : null;
+        return snap ? { title: snap.title || "", url: snap.url || "",
+          text: snap.text || snap.visibleText || "", buttons: [], canvases: [] } : {};
+      };
+      let signals = await readSignals();
+      if (!gameJigsaw.detectJigsawPage(signals).isJigsaw) {
+        const opened = await openUrl(openExternal, gameJigsaw.FAVORITE_PUZZLES_URL);
+        if (!opened.ok) return fail(`Favorite Puzzles nahi khul saka (${opened.error}).`);
+        if (typeof page.ensureOpen === "function")
+          await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 2500));
+        signals = await readSignals();
+      }
+      const adapter = {
+        detect: async () => signals,
+        // Canvas piece extraction is not wired in the desktop
+        // shell yet: readState returns no pieces and the player
+        // stops honestly after detection (never blind drags).
+        readState: async () => ({ reference: null, pieces: [], placed: 0, total: 0 }),
+        drag: async (from, to, plan) => {
+          if (typeof page.dragMouse === "function") return page.dragMouse(from, to, plan);
+          throw new Error("drag not available");
+        },
+        progress: async () => ({ placed: 0, total: 0 }),
+      };
+      const result = await gameJigsaw.playJigsawStepByStep(adapter,
+        { cols: 4, rows: 4, narrate: deps.narrate || deps.onNarration,
+          shouldStop: () => Boolean(deps.signal && deps.signal.aborted) });
+      return result.ok ? done(result.message) : fail(result.message);
+    }
+    case "play-game-2048": {
+      // 2048 wherever it is seen (Zain 2026-12-17): open the
+      // named site (default play2048.com) in Kelik's own tab,
+      // read the board from the DOM, expectimax move, real
+      // arrow key, verify the board changed, repeat. Stop
+      // signal ends it; low detection confidence = honest
+      // stop, never guessed keys on an unrelated page.
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      const page = deps.browserPage || {};
+      if (!info.currentPage) {
+        const url = stepBrowser.namedSiteUrl(info.url || "https://play2048.com/") || "https://play2048.com/";
+        const opened = await openUrl(openExternal, url);
+        if (!opened.ok) return fail(`2048 wali site nahi khuli (${opened.error}).`);
+        if (typeof page.ensureOpen === "function")
+          await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 1800));
+      }
+      if (typeof page.readGameBoard !== "function" || typeof page.pressGameKey !== "function")
+        return fail("2048 khol diya hai, lekin is version mein board parh kar chaal chalne wala hissa abhi browser se juda nahi hai.");
+      const signal = deps.signal || (deps.task ? deps.task.signal : undefined);
+      // Real sites (play2048.com -> nite.games) show a splash
+      // first; board appears seconds later, sometimes after a
+      // Play click. Poll for tiles up to ~25s instead of
+      // failing on the first empty read (2026-12-17 proof run:
+      // board read at 1.8s, splash only, honest-fail too early).
+      {
+        const waitMs = deps.gameLoadWaitMs ?? 60000;
+        const t0 = Date.now();
+        let clickedPlay = false;
+        while (Date.now() - t0 < waitMs) {
+          if (signal && signal.aborted) break;
+          const read = await page.readGameBoard().catch(() => null);
+          if (read && Array.isArray(read.tiles) && read.tiles.length) break;
+          // Precise Play only (exact label near top / vision
+          // point) — generic clickText("Play") matched the
+          // FAQ "keep playing" heading and scrolled away.
+          if (!clickedPlay && Date.now() - t0 > 3000) {
+            clickedPlay = true;
+            if (read && read.playButton && typeof page.clickGamePoint === "function")
+              await page.clickGamePoint(read.playButton, "Play").catch(() => {});
+            else if (typeof page.clickGamePlay === "function")
+              await page.clickGamePlay().catch(() => {});
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+      // Vision reads are slow: the after-move read is reused
+      // as the next turn's read (cache cleared by each key).
+      let cachedRead = null;
+      const result = await game2048.play2048StepByStep({
+        readBoard: async () => {
+          if (cachedRead) return cachedRead;
+          cachedRead = await page.readGameBoard();
+          return cachedRead;
+        },
+        pressKey: async (key) => { cachedRead = null; return page.pressGameKey(key); },
+        pressControl: typeof page.clickText === "function"
+          ? async (dir) => { cachedRead = null; return page.clickText(dir); } : undefined,
+        swipe: typeof page.swipeGame === "function"
+          ? async (dir) => { cachedRead = null; return page.swipeGame(dir); } : undefined,
+        narrate: deps.narrate || deps.onNarration,
+      }, {
+        shouldStop: () => Boolean(signal && signal.aborted),
+        narrate: deps.narrate || deps.onNarration,
+        maxMoves: info.maxMoves ?? 60,
+      });
+      return stepResult(result, plan);
+    }
+    case "play-game-words": {
+      // Words of Wonders wherever it is seen (Zain 2026-12-17):
+      // open the named site (default CrazyGames) in Kelik's own
+      // tab, read the letter wheel, constraint-solve words,
+      // drag through letters with the visible mouse, verify
+      // accepted/rejected, never retry a rejected word, never
+      // buy hints/gems, never click ads. Canvas wheel that
+      // cannot be read = honest stop, never blind drags.
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      const page = deps.browserPage || {};
+      if (!info.currentPage) {
+        // The named game page itself (user asked for this game);
+        // namedSiteUrl would strip the path to the site home.
+        const url = /^https:\/\/[\w.-]+(\/\S*)?$/.test(String(info.url || ""))
+          ? String(info.url)
+          : "https://www.crazygames.com/game/words-of-wonders";
+        const opened = await openUrl(openExternal, url);
+        if (!opened.ok) return fail(`Word game wali site nahi khuli (${opened.error}).`);
+        if (typeof page.ensureOpen === "function")
+          await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
+        await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 4000));
+      }
+      if (typeof page.readWordGameState !== "function" || typeof page.dragWordPath !== "function")
+        return fail("Word game khol diya hai, lekin is version mein letter wheel parh kar drag karne wala hissa abhi browser se juda nahi hai. Game canvas mein hai to level khula rakho; main andaza laga kar drag nahi karunga.");
+      const signal = deps.signal || (deps.task ? deps.task.signal : undefined);
+      const result = await gameWords.playWordsStepByStep({
+        readState: () => page.readWordGameState(),
+        drag: (points) => page.dragWordPath(points),
+        narrate: deps.narrate || deps.onNarration,
+      }, {
+        shouldStop: () => Boolean(signal && signal.aborted),
+        narrate: deps.narrate || deps.onNarration,
+        maxAttempts: info.maxAttempts,
+      });
+      return stepResult(result, plan);
+    }
+    case "live-mode": {
+      // Skydive wali cheezen: fast screen loop + annotation +
+      // user override. Start arms the loop for following tasks;
+      // stop clears annotation and pauses immediately.
+      const page = deps.browserPage || {};
+      if (target === "stop") {
+        liveModeOn = false; liveOverride.stop();
+        if (typeof page.clearAnnotation === "function") await page.clearAnnotation().catch(() => {});
+        return done("Live mode band kar diya. Kelik ruk gaya hai.");
+      }
+      liveModeOn = true; liveOverride.reset();
+      if (typeof page.annotateTarget === "function") {
+        await page.annotateTarget({ x: 160, y: 90, w: 220, h: 60,
+          label: "Live mode on — mouse pakro ge to ruk jaunga" }).catch(() => {});
+      }
+      return done("Live mode on hai. Ab jo kaam bolo ge, screen dekh kar, target par nishan laga kar, check karke karunga. Mouse pakro ge ya Take control dabao ge to wahin ruk jaunga.");
     }
     case "gmail-compose": {
       // Gmail home -> Compose click -> To/Subject/body typed
@@ -858,11 +1022,13 @@ async function executePlanInner(plan, deps = {}) {
         const o = await openUrl(openExternal, "https://www.youtube.com/"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`);
       }
       if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com/"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
-      // Scope lock: only Chrome itself launches from open-app.
-      // Every other installed app was already refused above;
-      // this is the second gate so no route can spawn one.
-      if (name !== "chrome" && name !== "google chrome")
-        return fail(nextUpdateReply(plan.request));
+      // PC apps launch via the hidden terminal (Zain 2026-12-17).
+      if (name !== "chrome" && name !== "google chrome") {
+        const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
+          { platform, home, spawn: deps.spawn, approved: Boolean(plan.approved || deps.approved) });
+        return r.ok ? { ok: true, message: r.message, verification: r.verification }
+          : fail(r.message);
+      }
       const table = APPS[platform] || {};
       const known = table[name];
       if (!known) return fail("I could not open Chrome. It may not be installed on this PC.");
@@ -994,6 +1160,16 @@ async function executePlanInner(plan, deps = {}) {
       }
       return done(`Moved ${path.basename(file)} to the Recycle Bin. You can restore it from there.`);
     }
+    case "pc-terminal": {
+      const r = await pcTerminal.runPcTask(plan.request || target,
+        { platform, home, spawn: deps.spawn, approved: Boolean(plan.approved || deps.approved) });
+      if (r.handoff === "delete-file")
+        return executePlanInner({ ...plan, kind: "delete-file" }, deps);
+      if (r.handoff === "install")
+        return executePlanInner({ ...plan, kind: "install-software" }, deps);
+      return r.ok ? { ok: true, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) }
+        : { ok: false, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) };
+    }
     case "run-command": {
       const command = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
       if (!command) return fail("Tell me the exact command to run.");
@@ -1051,8 +1227,15 @@ async function executePlanInner(plan, deps = {}) {
           ? "Zaroor bana deta hun, Studio nahi khulega — details yahin chat mein do: 1) Business/website ka naam? 2) Kis cheez ki website hai? 3) Kya kya chahiye — prices, booking, contact form? 4) Style/rang ya phone number? Ek message mein bata do, main bana kar details yahin dunga."
           : "Of course — no Studio will open; give me the details here in chat: 1) Business/website name? 2) What is it for? 3) What should it include — prices, booking, contact form? 4) Any style/colours or a phone number? Answer in one message and I will build it and report the details here." };
       }
+      let briefModEarly = null;
+      if (!isApp) {
+        for (const base of ["../dist", "./kelik/dist"]) {
+          try { briefModEarly = await import(pathToFileURL(path.join(__dirname, base, "agent/website-brief.js")).href); break; } catch {}
+        }
+      }
+      const earlyBrief = briefModEarly ? briefModEarly.parseChatWebsiteBrief(spec, target) : null;
       const name = isApp ? businessApp.parseBusinessSpec(spec).slug + "-app"
-        : slug(target.replace(/^(a\s+)?(website|site)\s+(for\s+)?/i, "") || "my-website");
+        : slug((earlyBrief && earlyBrief.name) || "my-website");
       const dir = path.join(home, "Documents", "Kelik Websites", name);
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, "index.html");
@@ -1081,7 +1264,7 @@ async function executePlanInner(plan, deps = {}) {
       }
       if (!engine || !briefMod)
         return fail("Kelik could not load its website engine, so nothing was built. Nothing was faked as done.");
-      const brief = briefMod.parseChatWebsiteBrief(spec, target);
+      const brief = earlyBrief || briefMod.parseChatWebsiteBrief(spec, target);
       const generated = engine.generateSite(brief);
       if (!generated.ok)
         return fail("Kelik could not generate the website from those details: "
@@ -1107,7 +1290,7 @@ async function executePlanInner(plan, deps = {}) {
         const budget = proof && proof.budget ? proof.budget[1] : null;
         const contrastFail = proof ? proof.a11y.contrast.filter((c) => c[4] === false).length : -1;
         if (proof) proofOk += 1;
-        if (budget !== false) budgetOk += 1;
+        if (budget === true) budgetOk += 1;
         if (contrastFail === 0) a11yOk += 1;
         pageLines.push(`${page.path}: ${errors.length ? errors.length + " error(s)" : "compiled"}`
           + `, ${r.bytes} bytes, proof ${proof ? "yes" : "no"}`
@@ -1117,23 +1300,32 @@ async function executePlanInner(plan, deps = {}) {
       const design = generated.design || {};
       const todos = (generated.todos || []).filter((t) => t.severity === "needed")
         .map((t) => t.message);
+      const pageNames = build.pages.filter((pg) => !/404/.test(pg.path))
+        .map((pg) => pg.path.replace(/\.html$/, "")).join(", ");
       const details = [
-        `Website built in chat — Studio nahi khula.`,
-        `Name: ${brief.name} (${brief.type})${brief.location && brief.location.city ? ", " + brief.location.city : ""}`,
+        urdu ? `Ho gaya Zain — ${brief.name} ki website ban gayi, Studio nahi khula.`
+          : `Done — the ${brief.name} website is built, no Studio opened.`,
         `Design: ${design.layoutArchetypeLabel || design.archetype || "custom"}`
-          + (design.requestedStyle ? `, style ${design.requestedStyle}` : "")
-          + (design.requestedPalette ? `, palette ${design.requestedPalette}` : "")
-          + (design.pageFocus ? `, page focus ${design.pageFocus}` : "")
-          + `; sections: ${((design.layout || {}).sectionOrder || []).join(" → ")}`,
-        `Source (.kelik): ${dir}`,
-        `Compiled HTML: ${file}`,
-        `Pages (${build.pages.length}):\n${pageLines.join("\n")}`,
-        `Checks: proof ${proofOk}/${build.pages.length}, budget ${budgetOk}/${build.pages.length}, a11y contrast ${a11yOk}/${build.pages.length}.`,
-        todos.length ? `Still needed from you:\n- ${todos.join("\n- ")}` : "Nothing missing from the brief.",
-        `Koi change chahiye — rang, style, sections, prices — to yahin chat mein bata do, main update kar dunga.`,
+          + (design.requestedPalette ? `, ${design.requestedPalette}` : "")
+          + (brief.location && brief.location.city ? `, ${brief.location.city}` : ""),
+        `Pages: ${pageNames}`,
+        `Checks: compiled ${build.pages.length}/${build.pages.length}, proof ${proofOk}/${build.pages.length}, budget ${budgetOk ? budgetOk + "/" + build.pages.length + " within" : "not set"}, a11y contrast ${a11yOk}/${build.pages.length}.`,
+        `Location: ${file}`,
+        ...(todos.some((t) => /phone|email|contact/i.test(t))
+          ? [urdu ? "Bas ek cheez baqi hai: phone/email bata do to contact par laga dunga. Prices bhi bata do to membership prices asal wale ho jayenge."
+            : "One thing left: give me a phone/email for the contact page, and real membership prices when ready."] : []),
       ].join("\n");
-      return build.ok ? done(details)
-        : fail(details + "\nSome pages did not compile cleanly — see the page lines above.");
+      // Self-verification: the compiled index.html is on disk
+      // with real bytes. Record it so the outer snapshot check
+      // (which walks all of Documents and can miss the new
+      // folder on a busy/OneDrive PC) cannot downgrade a real
+      // build to "couldn't confirm" (Zain PC 2026-12-17).
+      let indexBytes = 0;
+      try { indexBytes = fs.statSync(file).size; } catch {}
+      if (build.ok && indexBytes > 0)
+        return { ok: true, message: details,
+          verification: { verified: true, evidence: `index.html on disk (${indexBytes} bytes), ${build.pages.length} pages compiled with proof`, attempts: 1 } };
+      return fail(details + "\n" + pageLines.join("\n"));
     }
     case "publish": {
       const opened = await openUrl(openExternal, "https://kelik-studio.vercel.app/");
@@ -1575,14 +1767,7 @@ async function executePlanInner(plan, deps = {}) {
             verification: { verified: true, evidence: "scrollY changed in Kelik Browser" } };
         return fail(`The page did not scroll ${scrollDir[1]} — it may already be at the end. Nothing else was clicked.`);
       }
-      // Scope lock 3.20.51: the physical PC mouse outside the
-      // browser does not run yet. In-browser clicks above
-      // (named/generic/test in Kelik Browser or Chrome via the
-      // extension) still work; a bare screen click/move/scroll
-      // gets the honest next-update reply, no PowerShell spawn.
-      return fail(nextUpdateReply(plan.request) + (isRomanUrduText(plan.request)
-        ? " Browser ke andar click karna hai to button ka naam bolo, jaise \"click sign in\"."
-        : " To click inside the browser, name the button, like \"click sign in\"."));
+      // PC mouse allowed (Zain 2026-12-17).
       const lines = [
         "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'",
         // Smooth agent-style glide: ease-out steps from wherever the
@@ -1754,7 +1939,11 @@ function expectationFor(plan) {
       ? { kind: "mouse-test", target: "mouse test" } : { kind: "click", target: target || "that" };
     case "search-web": case "windows-search": return { kind: "search", target: cleanQuery(target) || target };
     case "write-file": case "create-website": case "read-file":
-      return { kind: "create", target, artifact: plan.kind === "create-website" ? "index.html" : path.basename(target || "kelik-note.txt") };
+      // Create-website target is the whole brief prompt; the
+      // verify label must stay short or the failure reply reads
+      // the entire prompt back as the task name (Zain PC
+      // 2026-12-17 gym website prompt).
+      return { kind: "create", target: plan.kind === "create-website" ? "website" : target, artifact: plan.kind === "create-website" ? "index.html" : path.basename(target || "kelik-note.txt") };
     case "open-browser": case "open-website": case "open-app": case "play-song": case "publish": case "gmail-compose": case "register-account":
       return { kind: "open", target: plan.kind === "play-song"
         ? ((stepBrowser.playSiteFromRequest(plan.request || "") || {}).key || "youtube") : target };

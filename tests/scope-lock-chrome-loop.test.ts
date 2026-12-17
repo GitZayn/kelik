@@ -171,63 +171,19 @@ describe("scope lock 3.20.51: Chrome loop guard", () => {
   });
 });
 
-describe("scope lock 3.20.51: PC apps are next update", () => {
-  it("notepad/notebook command = honest next-update reply, no shell spawn", async () => {
-    for (const [request, target] of [
-      ["open Notepad", "Notepad"],
-      ["notebook kholo", "notebook"],
-      ["notepad kholo hello likho", "notepad"],
-    ] as const) {
-      const d = harness();
-      const r = await executePlan({ kind: "open-app", request, target }, d);
-      expect(r.ok).toBe(false);
-      expect(r.message).toMatch(/next update/i);
-      expect(d.ran).toEqual([]);
-      expect(d.spawned).toEqual([]);
-      expect(d.opened).toEqual([]);
-    }
-    const urdu = await executePlan(
-      { kind: "open-app", request: "notebook kholo", target: "notebook" }, harness());
-    expect(urdu.message).toContain("ye abhi nahi chalega, next update mein ayega");
-    // Voice route: honest reply immediately, no permission card, not ready to run.
-    const turn = handleVoiceUtterance(createVoiceSession(), "notebook kholo");
-    expect(turn.reply).toContain("ye abhi nahi chalega, next update mein ayega");
-    expect(turn.needsPermission).toBe(false);
-    expect(turn.readyToRun).toBe(false);
-    expect(parseVoiceIntent("open notepad").summary).toMatch(/next update/i);
+describe("PC scope opened by Zain 2026-12-17: terminal-backed PC agent", () => {
+  it("notepad command routes to PC, no next-update refusal", async () => {
+    const plan = parseVoiceIntent("open notepad");
+    expect(plan.summary).not.toMatch(/next update/i);
+    expect(pcScopeBlockedReply(plan)).toBeNull();
     expect(pcScopeBlockedReply(parseVoiceIntent("open chrome"))).toBeNull();
+    const turn = handleVoiceUtterance(createVoiceSession(), "disk space kitna hai");
+    expect(turn.plan.kind).toBe("pc-terminal");
+    expect(turn.readyToRun).toBe(true);
   });
-
-  it("shell, files, Windows search, install and PC keyboard do not run", async () => {
-    const plans = [
-      { kind: "run-command", request: "run command ipconfig", target: "ipconfig" },
-      { kind: "run-command", request: "start notepad", target: "start notepad" },
-      { kind: "read-file", request: "read notes.txt", target: "notes.txt" },
-      { kind: "write-file", request: "write notes.txt", target: "notes.txt" },
-      { kind: "delete-file", request: "delete notes.txt", target: "notes.txt" },
-      { kind: "windows-search", request: "windows search mein notepad dhundo", target: "notepad" },
-      { kind: "install-software", request: "install VLC", target: "VLC" },
-      { kind: "keyboard", request: "type hello", target: "hello" },
-      { kind: "open-and-type", request: "open notepad and type hello", target: "notepad|hello" },
-      { kind: "close-app", request: "close notepad", target: "notepad" },
-      { kind: "mouse", request: "move the mouse to the centre and click", target: "centre" },
-    ];
-    for (const plan of plans) {
-      const d = harness();
-      const r = await executePlan(plan, d);
-      expect(r.ok, plan.kind).toBe(false);
-      expect(r.message, plan.kind).toMatch(/next update/i);
-      expect(d.ran, plan.kind).toEqual([]);
-      expect(d.spawned, plan.kind).toEqual([]);
-    }
-    // Brain/agent routes are gated the same way.
-    expect(agentSafetyBlock({ tool: "open_app", target: "Notepad" } as any)).toMatch(/next update/i);
-    expect(agentSafetyBlock({ tool: "run_command", text: "ipconfig" } as any)).toMatch(/next update/i);
-    expect(agentSafetyBlock({ tool: "open_app", target: "Chrome" } as any)).toBeNull();
-    const d = harness();
-    const click = await executeAgentAction({ tool: "click", x: 500, y: 250 }, d);
-    expect(click.ok).toBe(false);
-    expect(click.message).toMatch(/next update/i);
-    expect(d.ran).toEqual([]);
+  it("brain safety gate allows PC apps/commands, still blocks passwords", () => {
+    expect(agentSafetyBlock({ tool: "open_app", target: "Notepad" } as any)).toBeNull();
+    expect(agentSafetyBlock({ tool: "run_command", text: "ipconfig" } as any)).toBeNull();
+    expect(agentSafetyBlock({ tool: "run_command", text: "format c:" } as any)).toMatch(/wipe|shut down/i);
   });
 });

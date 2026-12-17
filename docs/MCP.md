@@ -88,6 +88,9 @@ negotiates protocol revisions 2024-11-05, 2025-03-26 and 2025-06-18.
 | `kelik_agent` | Kelik AI framework: project index/memory context, self-debug, requirement verification, security/performance/dependency/review/visual audits, multi-agent plan, schema, migration with rollback, generated docs. See KELIK-AI.md. |
 | `kelik_permission` | PC-use permissions: classify/guard/grant/deny/revoke/list. Deny by default; the agent never uses the user's PC without a grant. |
 | `kelik_qa` | Structured QA report: compile cleanliness, budgets, SEO/meta, accessibility, form wiring, honesty checks. `browser: true` adds headless viewport checks (overflow, tap targets). |
+| `kelik_review` | Review a website built in ANY stack (React/Next, Vue, Angular, Svelte, HTML/CSS/JS, PHP/WordPress, Django/Flask templates, Rails ERB, static): mobile overflow/viewport, tap targets, contrast, forms, SEO, links, performance, XSS sinks, honesty flags on prices/reviews. Findings carry code/severity/file/line/exact fix. See docs/REVIEW.md. |
+| `kelik_fix` | Apply Kelik's safe mechanical fixes to that site (viewport, alt, 44px targets, contrast, fluid widths, labels, JSX className/htmlFor, Django csrf…) — returns fixed files + diff. Never invents prices/reviews/content. |
+| `kelik_proof` | Score before/after safe fixes, per-category pass/warn/fail, honest verdict (PASS / READY WITH WARNINGS / NOT READY). |
 | `kelik_proof_report` | Shareable proof report (3.20, the 8th tool): pass emitted documents (`pages: [{path, html}]`) and get one self-contained HTML page summarising every guarantee `kelik_verify` recomputes per page — failures shown as failures, total page weight included. Same report as `kelik build --proof-report` / `kelik verify <dir> --report`. |
 
 Resources: `kelik://card` (language card, markdown) and
@@ -108,6 +111,11 @@ crashes on a bad call.
    proof the output is what the compiler claims.
 6. `kelik_proof_report` — the shareable page of every recomputed
    guarantee, for the site owner or client.
+
+**Other-stack loop:** build in React/Vue/HTML/PHP/… → `kelik_review`
+→ `kelik_fix` → resolve remaining human-decision items → `kelik_proof`
+→ ship only on PASS / READY WITH WARNINGS. CLI twins:
+`kelik review|fix|proof <dir>`.
 
 Deploy stays a human-approved CLI step (`kelik deploy`) and is
 deliberately not an MCP tool.

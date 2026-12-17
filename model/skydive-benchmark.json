@@ -1,0 +1,47 @@
+{
+  "at": "2026-12-16T23:36:42.427Z",
+  "tasks": [
+    {
+      "task": "open",
+      "naiveMs": 1566,
+      "liveMs": 261,
+      "speedup": 6,
+      "verified": true,
+      "falseDone": 0
+    },
+    {
+      "task": "search",
+      "naiveMs": 1565,
+      "liveMs": 258,
+      "speedup": 6.1,
+      "verified": true,
+      "falseDone": 0
+    },
+    {
+      "task": "click",
+      "naiveMs": 1564,
+      "liveMs": 258,
+      "speedup": 6.1,
+      "verified": true,
+      "falseDone": 0
+    },
+    {
+      "task": "type",
+      "naiveMs": 1567,
+      "liveMs": 258,
+      "speedup": 6.1,
+      "verified": true,
+      "falseDone": 0
+    },
+    {
+      "task": "form",
+      "naiveMs": 1567,
+      "liveMs": 261,
+      "speedup": 6,
+      "verified": true,
+      "falseDone": 0
+    }
+  ],
+  "falseDoneTotal": 0,
+  "note": "Local simulated page tasks; live-site latency is Zain PC proof."
+}
