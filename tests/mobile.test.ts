@@ -44,8 +44,8 @@ const NAV_PAGE = page(
     '                URL "/prices"',
     "            END",
     "            LINK",
-    '                TEXT "07729 820644"',
-    '                URL "tel:+447729820644"',
+    '                TEXT "07700 900123"',
+    '                URL "tel:+44 7700 900123"',
     '                BACKGROUND "#d90416"',
     "            END",
     "        END",
@@ -117,12 +117,12 @@ describe("CALLBAR (spec 3.1)", () => {
       "    CALLBAR",
       "        LINK",
       '            TEXT "Call"',
-      '            URL "tel:+447729820644"',
+      '            URL "tel:+44 7700 900123"',
       '            BACKGROUND "#d90416"',
       "        END",
       "        LINK",
       '            TEXT "WhatsApp"',
-      '            URL "https://wa.me/447729820644"',
+      '            URL "https://wa.me/447700900123"',
       '            BACKGROUND "#1faa55"',
       "        END",
       "    END",
@@ -175,7 +175,7 @@ describe("mobile navigation (spec 3.1)", () => {
     expect(html).toContain('aria-label="Menu"');
     expect(html).toContain('<nav class="k-mnav">');
     expect(html).toContain("header:has(.k-tgl:checked) nav.k-mnav{display:flex}");
-    expect(html).toContain("tel:+447729820644");
+    expect(html).toContain("tel:+44 7700 900123");
   });
 
   it("HTML: NAV nested in header COLUMNS (Header Builder) still gets hamburger", () => {

@@ -40,7 +40,7 @@ export function routeDecision(raw, context = {}) {
         return R("website-build", 0.9, "business website brief with pages/sections");
     // PC terminal: files, programs, system, disk, settings.
     if (has(/\b(file|files|folder|document|documents|downloads|desktop par|tasveer|tasveeren|photos?|pictures?)\b/)
-        && has(/\b(dhundo|dhund|find|search|list|dikhao|show|delete|hatao|kitni|kitne|size|purani|old)\b/)
+        && has(/\b(dhundo|dhund|find|search|list|dikhao|show|delete|hatao|kitni|kitne|size|purani|old|largest|biggest|sab se bari|sabse bari|konsi|kaun si|which)\b/)
         && !has(/\b(google|youtube|website|browser|chrome)\b/))
         return R("pc-terminal", 0.92, "files on this PC: terminal behind, plain answer in UI");
     if (has(/\b(disk|storage|hard disk|ram|memory|cpu|processor|battery|system info|computer slow|pc slow|space kitna|kitni jagah|free space)\b/))
@@ -61,6 +61,8 @@ export function routeDecision(raw, context = {}) {
         return R("pc-mouse", 0.88, "desktop/screen icon: PC mouse");
     if (has(/\b(mouse|ursor|cursor)\b.*\b(hilao|move|le jao)\b/) && !has(/\b(browser|chrome|page|button)\b/))
         return R("pc-mouse", 0.8, "move the PC mouse");
+    if (has(/\bopen\s+(google\s+)?chrome\b/) && has(/\b(chatgpt|claude|vercel|github|youtube|gmail|facebook|instagram)\b/))
+        return R("chrome", 0.95, "open Chrome and use a named site: site opens in Chrome");
     // Chrome: Google/login/account/current tab/explicit Chrome.
     if (has(/\b(gmail|google drive|google calendar|google account|my account|mera account)\b/)
         && !has(/\b(kya hai|what is|kaise|how|kyun|why)\b/))

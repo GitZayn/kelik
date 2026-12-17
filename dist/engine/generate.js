@@ -873,11 +873,11 @@ function trustSection(ctx) {
     ]));
     return sectionBlock(block("DIV", null, [`CLASS "trust-row"`, ...pills.flat()]), fxLines(ctx, "section"), [`BACKGROUND ${q(bandBackground(ctx))}`, `PADDING "28px 0"`]);
 }
-function pricingPreviewSection(ctx, alt = true, title = "Pricing") {
+function pricingPreviewSection(ctx, alt = true, title = "Pricing", all = false) {
     const plans = ctx.brief.pricingPlans ?? [];
     if (plans.length === 0)
         return [];
-    const shown = plans.slice(0, 3);
+    const shown = all ? plans : plans.slice(0, 3);
     const cards = shown.map((plan) => {
         const details = (plan.details ?? "").split(/\s*[;·•]\s*/).map((s) => s.trim()).filter(Boolean);
         return block("DIV", null, [
@@ -1252,7 +1252,7 @@ function pricesBody(ctx) {
         inner.push(`P "Not sure which option suits you? Send the form or call us and we will talk it through — no obligation."`);
     }
     const lines = [...sectionBlock(inner, fxLines(ctx, "section"))];
-    lines.push(...pricingPreviewSection(ctx, true, "Packages"));
+    lines.push(...pricingPreviewSection(ctx, true, "Packages", true));
     lines.push(...faqSection(ctx, false));
     lines.push(`INCLUDE "partials/cta.kelik"`);
     return lines;
@@ -2149,7 +2149,10 @@ export function generateSite(input) {
             const legal = /privacy|terms|cancellation|refund/.test(slug);
             pages.push({
                 ...(known ?? {}),
-                kind: known && slug === known.kind ? known.kind : slug,
+                // Alias slugs (pricing -> prices, about-us -> about)
+                // keep the pack kind so the page body (price table,
+                // contact form) renders, with the user's own URL.
+                kind: known ? known.kind : slug,
                 file: known && slug === known.kind ? known.file : `${slug}.kelik`,
                 path: known && slug === known.kind ? known.path : `${slug}.html`,
                 label: obj.label ?? known?.label ?? labelFor(slug),

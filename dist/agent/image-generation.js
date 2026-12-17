@@ -33,6 +33,11 @@ export function parseImageRequest(text) {
     const raw = String(text || "").trim();
     if (!raw || raw.length > 600)
         return null;
+    // Canva-named design work belongs to the Canva MCP tools,
+    // never local image generation (Zain PC 2026-12-17: a Canva
+    // poster request produced a random dragon image).
+    if (/\bcanva\b/i.test(raw))
+        return null;
     // Realtime cursor painting is its own canvas flow, never image generation.
     if (parsePaintCommand(raw))
         return null;

@@ -142,6 +142,9 @@ export interface TranscribeOptions {
     serverFetchImpl?: ServerFetchImpl;
     /** Force the one-shot CLI path (benchmarks, diagnostics). */
     forceCli?: boolean;
+    /** Interim partial: dropped instantly if the model is busy,
+     *  so a partial can never delay the final transcript. */
+    partial?: boolean;
 }
 /**
  * Transcribe one 16 kHz mono WAV utterance, fully offline.

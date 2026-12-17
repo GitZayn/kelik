@@ -72,6 +72,51 @@ export function parseDesignEditCommand(rawIn) {
         || /\b(make|design)\s+(a|an|the)?\s*(dark|light|blue|green|red|modern|new)?\s*(website|site|page)\s+(for|ki|ke liye)\b/.test(t);
     if (creating && !/\b(badlo|change|add|hero)\b/.test(t))
         return null;
+    // Undo — "undo karo", "wapas kar do", "undo that change".
+    if (/\b(undo|wapas kar do|wapas karo|pehle jaisa kar do)\b/.test(t)
+        && !/\blight\b/.test(t))
+        return { kind: "undo", urdu: urdu || /wapas|pehle/.test(t), raw };
+    // Price — "price £38 se £40 kar do", "change the price from
+    // £38 to £40", "single lesson price £40 kar do".
+    const prices = [...t.matchAll(/£\s?(\d+(?:\.\d{1,2})?)/g)].map((m) => `£${m[1]}`);
+    if (prices.length && /\b(price|qeemat|daam|lesson|package|course)\b/.test(t)
+        && /\b(kar do|karo|change|badlo|set|make|se|to)\b/.test(t)) {
+        const planM = /^(.+?)\s+(?:price|qeemat)\b/.exec(t);
+        return { kind: "price", from: prices.length > 1 ? prices[0] : undefined,
+            to: prices[prices.length - 1],
+            plan: planM && !/^(the|website|site)$/.test(planM[1].trim()) ? planM[1].trim() : undefined,
+            urdu, raw };
+    }
+    // Text — headline/tagline/phone/email, or quoted replace.
+    const quoted = [...raw.matchAll(/["\u201c]([^"\u201d]{2,160})["\u201d]/g)].map((m) => m[1].trim());
+    if (quoted.length >= 2 && /\b(badlo|change|replace|se)\b/.test(t))
+        return { kind: "text", field: "replace", from: quoted[0], value: quoted[1], urdu, raw };
+    const emailM = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(t);
+    if (emailM && /\b(email|mail)\b/.test(t) && /\b(kar do|karo|change|badlo|set)\b/.test(t))
+        return { kind: "text", field: "email", value: emailM[0], urdu, raw };
+    const phoneM = /(\+?\d[\d ]{8,}\d)/.exec(raw);
+    if (phoneM && /\b(phone|number|mobile)\b/.test(t) && /\b(kar do|karo|change|badlo|set)\b/.test(t))
+        return { kind: "text", field: "phone", value: phoneM[1].trim(), urdu, raw };
+    if (quoted.length >= 1 && /\b(headline|heading|title|tagline)\b/.test(t))
+        return { kind: "text", field: /tagline/.test(t) ? "tagline" : "headline", value: quoted[0], urdu, raw };
+    // Remove section/page — "faq section hata do", "gallery page
+    // remove karo". Never home/index.
+    const removeM = /\b(hata do|hatao|remove|delete|nikal do)\b/.test(t);
+    if (removeM) {
+        const sec = /\b(testimonials?|reviews?|faq|pricing|prices?)\b/.exec(t);
+        if (sec && /\bsection\b/.test(t))
+            return { kind: "remove", what: "section", name: sec[1], urdu, raw };
+        const pageM = /\b([a-z][a-z -]{1,30}?)\s+page\b/.exec(t);
+        if (pageM && !/^(home|index|the|website)$/.test(pageM[1].trim()))
+            return { kind: "remove", what: "page", name: pageM[1].trim(), urdu, raw };
+        if (sec)
+            return { kind: "remove", what: "section", name: sec[1], urdu, raw };
+    }
+    // Add page — "gallery page add karo", "add a gallery page".
+    const addPageM = /\badd\s+(?:a\s+|an\s+)?([a-z][a-z -]{1,30}?)\s+page\b/.exec(t)
+        || /\b([a-z][a-z -]{1,30}?)\s+page\s+(?:add|lagao|banao)\b/.exec(t);
+    if (addPageM && !/^(home|index|new|the|website)$/.test(addPageM[1].trim()))
+        return { kind: "add-page", page: addPageM[1].trim(), urdu, raw };
     // Dark / light — "dark karo", "website dark kar do", "make it
     // dark", "dark mode on karo", "light karo", "wapas light karo".
     if (/\b(dark|light)\b/.test(t)
@@ -184,6 +229,11 @@ export function designEditSummary(cmd) {
             case "add-section": return "Theek hai, section add kar raha hun.";
             case "font": return `Theek hai, font ${cmd.font ?? ""} kar raha hun.`.replace(/\s+/g, " ");
             case "mode": return cmd.mode === "dark" ? "Theek hai, website dark kar raha hun." : "Theek hai, website light kar raha hun.";
+            case "price": return `Theek hai, price ${cmd.to} kar raha hun.`;
+            case "text": return "Theek hai, text badal raha hun.";
+            case "add-page": return `Theek hai, ${cmd.page} page add kar raha hun.`;
+            case "remove": return "Theek hai, hata raha hun.";
+            case "undo": return "Theek hai, pichli tabdeeli wapas kar raha hun.";
         }
     }
     switch (cmd.kind) {
@@ -192,6 +242,11 @@ export function designEditSummary(cmd) {
         case "add-section": return "Adding that section to your website.";
         case "font": return `Changing the font to ${cmd.font ?? "that"}.`;
         case "mode": return cmd.mode === "dark" ? "Making your website dark." : "Making your website light.";
+        case "price": return `Changing the price to ${cmd.to}.`;
+        case "text": return "Changing that text on your website.";
+        case "add-page": return `Adding a ${cmd.page} page.`;
+        case "remove": return "Removing that from your website.";
+        case "undo": return "Undoing the last website change.";
     }
 }
 function q(value) {
@@ -630,6 +685,165 @@ export function applyDesignEdit(files, cmd) {
             ? `Ho gaya — website ${cmd.mode} kar di hai. ${cmd.mode === "dark" ? "Light karna ho to bas 'light karo' keh do." : ""}`.trim()
             : `Done — the website is ${cmd.mode} now.${cmd.mode === "dark" ? " Say 'light karo' any time to switch back." : ""}`;
     }
+    let deletedFiles = [];
+    let verifyNeedle;
+    const replaceEverywhere = (from, to) => {
+        let n = 0;
+        for (const path of Object.keys(out)) {
+            if (!/\.(kelik|json|md)$/.test(path))
+                continue;
+            const before = out[path];
+            if (before.includes(from)) {
+                out[path] = before.split(from).join(to);
+                n += 1;
+            }
+        }
+        return n;
+    };
+    if (cmd.kind === "price") {
+        // Resolve which old price: explicit from, else the plan named
+        // in brief.json, else ask by failing honestly (never guess a
+        // price the user did not name — standing rule).
+        let from = cmd.from;
+        if (!from && brief && Array.isArray(brief.pricingPlans) && cmd.plan) {
+            const plan = brief.pricingPlans.find((pl) => String(pl.name ?? "").toLowerCase().includes(cmd.plan)
+                || cmd.plan.includes(String(pl.name ?? "").toLowerCase().split(" ")[0]));
+            if (plan)
+                from = String(plan.price).replace(/^From\s*/i, "");
+        }
+        if (!from)
+            return fail(cmd.urdu
+                ? "Konsi price badlun? Purani aur nayi dono bata do, maslan: price £38 se £40 kar do."
+                : "Which price should I change? Tell me old and new, e.g. change the price from £38 to £40.");
+        if (from === cmd.to)
+            return { ok: true, alreadyDone: true, changed: {}, changedFiles: [],
+                detail: `price already ${cmd.to}`, message: cmd.urdu ? `Price pehle hi ${cmd.to} hai.` : `The price is already ${cmd.to}.` };
+        const n = replaceEverywhere(from, cmd.to);
+        if (!n)
+            return fail(cmd.urdu ? `${from} wali price website par nahi mili, kuch nahi badla.`
+                : `I could not find ${from} on the website, so nothing was changed.`);
+        if (brief && Array.isArray(brief.pricingPlans)) {
+            for (const pl of brief.pricingPlans)
+                if (String(pl.price).includes(from))
+                    pl.price = String(pl.price).replace(from, cmd.to);
+            out["brief.json"] = stableJson(brief);
+        }
+        detail = `price ${from} -> ${cmd.to} in ${n} file(s)`;
+        verifyNeedle = cmd.to;
+        message = cmd.urdu ? `Ho gaya — price ${from} se ${cmd.to} kar di hai.` : `Done — the price is ${cmd.to} now (was ${from}).`;
+    }
+    else if (cmd.kind === "text") {
+        let from = cmd.from;
+        if (cmd.field === "headline")
+            from = String(brief?.hero?.headline ?? "");
+        if (cmd.field === "tagline")
+            from = String(brief?.tagline ?? "");
+        if (cmd.field === "phone")
+            from = String(brief?.contact?.phoneDisplay ?? brief?.contact?.phone ?? "");
+        if (cmd.field === "email")
+            from = String(brief?.contact?.email ?? "");
+        if (!from)
+            return fail(cmd.urdu ? "Purana text nahi mila, kuch nahi badla. Dono bata do: \"purana\" ko \"naya\" se badal do."
+                : "I could not find the old text, so nothing was changed. Give me both: change \"old\" to \"new\".");
+        const n = replaceEverywhere(from, cmd.value);
+        if (!n)
+            return fail(cmd.urdu ? `"${from}" website par nahi mila, kuch nahi badla.`
+                : `"${from}" is not on the website, so nothing was changed.`);
+        if (brief) {
+            if (cmd.field === "headline") {
+                brief.hero = brief.hero ?? {};
+                brief.hero.headline = cmd.value;
+            }
+            if (cmd.field === "tagline")
+                brief.tagline = cmd.value;
+            if (cmd.field === "phone") {
+                brief.contact = brief.contact ?? {};
+                brief.contact.phone = cmd.value;
+                brief.contact.phoneDisplay = cmd.value;
+            }
+            if (cmd.field === "email") {
+                brief.contact = brief.contact ?? {};
+                brief.contact.email = cmd.value;
+            }
+            out["brief.json"] = stableJson(brief);
+        }
+        detail = `${cmd.field} text -> "${cmd.value}" in ${n} file(s)`;
+        verifyNeedle = cmd.value;
+        message = cmd.urdu ? `Ho gaya — ${cmd.field} badal diya hai: "${cmd.value}".`
+            : `Done — the ${cmd.field} is now "${cmd.value}".`;
+    }
+    else if (cmd.kind === "add-page") {
+        const slug = cmd.page.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const path = `${slug}.kelik`;
+        if (out[path])
+            return { ok: true, alreadyDone: true, changed: {}, changedFiles: [],
+                detail: `${path} already exists`, message: cmd.urdu ? `${cmd.page} page pehle se hai.` : `The ${cmd.page} page already exists.` };
+        const title = cmd.page.replace(/\b\w/g, (c) => c.toUpperCase());
+        const name = String(brief?.name ?? design.name ?? "Our Business");
+        out[path] = [
+            `PAGE ${q(`${name} — ${title}`)}`, "", "HEAD",
+            `    TITLE ${q(`${title} | ${name}`)}`,
+            `    DESCRIPTION ${q(`${title} at ${name}.`)}`,
+            '    LANGUAGE "English"', "END HEAD", "", 'LAYOUT "main"', "", "BODY",
+            "    SECTION", `        H1 ${q(title)}`,
+            `        P ${q(`Welcome to the ${title} page of ${name}.`)}`,
+            "    END", "END BODY", "", "END PAGE", "",
+        ].join("\n");
+        if (kelik && Array.isArray(kelik.pages) && !kelik.pages.some((pg) => pg.file === path))
+            kelik.pages.splice(Math.max(0, kelik.pages.length - 1), 0, { file: path, label: title, path: `${slug}.html` });
+        detail = `added page ${path}`;
+        verifyNeedle = title;
+        message = cmd.urdu ? `Ho gaya — ${title} page add kar diya hai. Us par kya likhna hai, bata do to laga dunga.`
+            : `Done — added the ${title} page. Tell me what should go on it and I will fill it in.`;
+    }
+    else if (cmd.kind === "remove" && cmd.what === "page") {
+        const slug = cmd.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        const path = `${slug}.kelik`;
+        if (!out[path] || slug === "index")
+            return fail(cmd.urdu
+                ? `${cmd.name} page nahi mila, kuch nahi hataya.` : `I could not find a ${cmd.name} page, so nothing was removed.`);
+        delete out[path];
+        deletedFiles = [path];
+        if (kelik && Array.isArray(kelik.pages))
+            kelik.pages = kelik.pages.filter((pg) => pg.file !== path);
+        detail = `removed page ${path}`;
+        message = cmd.urdu ? `Ho gaya — ${cmd.name} page hata diya hai. Wapas chahiye to "undo karo" keh do.`
+            : `Done — removed the ${cmd.name} page. Say "undo" to bring it back.`;
+    }
+    else if (cmd.kind === "remove") {
+        const heading = /testimonial|review/.test(cmd.name) ? SECTION_HEADING.reviews
+            : /faq/.test(cmd.name) ? SECTION_HEADING.faq : SECTION_HEADING.pricing;
+        let removed = 0;
+        for (const path of Object.keys(out)) {
+            if (!path.endsWith(".kelik"))
+                continue;
+            const lines = out[path].split("\n");
+            const h2 = lines.findIndex((l) => l.includes(`H2 ${q(heading)}`));
+            if (h2 < 0)
+                continue;
+            let start = h2;
+            while (start > 0 && !/^ {4}SECTION\b/.test(lines[start]))
+                start -= 1;
+            let end = h2;
+            while (end < lines.length && lines[end] !== "    END")
+                end += 1;
+            if (end >= lines.length)
+                continue;
+            lines.splice(start, end - start + 1);
+            out[path] = lines.join("\n");
+            removed += 1;
+        }
+        if (!removed)
+            return fail(cmd.urdu ? `${heading} wala section nahi mila, kuch nahi hataya.`
+                : `I could not find the ${heading} section, so nothing was removed.`);
+        detail = `removed ${heading} section from ${removed} page(s)`;
+        message = cmd.urdu ? `Ho gaya — ${heading} section hata diya hai. Wapas chahiye to "undo karo" keh do.`
+            : `Done — removed the ${heading} section. Say "undo" to bring it back.`;
+    }
+    else if (cmd.kind === "undo") {
+        return fail(cmd.urdu ? "Undo yahan se nahi hota — desktop app mein pichli tabdeeli wapas ho jati hai."
+            : "Undo runs in the desktop app, where the last change can be restored.");
+    }
     record();
     out["design.json"] = stableJson(design);
     if (kelik)
@@ -639,6 +853,6 @@ export function applyDesignEdit(files, cmd) {
         if (files[path] !== content)
             changed[path] = content;
     }
-    return { ok: true, changed, changedFiles: Object.keys(changed).sort(), message, detail };
+    return { ok: true, changed, changedFiles: Object.keys(changed).sort(), deletedFiles, verifyNeedle, message, detail };
 }
 //# sourceMappingURL=design-edit.js.map

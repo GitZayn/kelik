@@ -29,7 +29,7 @@
  */
 import { buildKnowledgeContext, buildKnowledgeIndex, groundedKnowledgeAnswer, knowledgeCitation, knowledgeRefusalReason, knowledgeTokens, searchKnowledge, MAX_KNOWLEDGE_CONTEXT_CHARS, } from "./knowledge.js";
 import { KNOWLEDGE_CORPUS, KNOWLEDGE_CORPUS_VERSION, SELF_KNOWLEDGE } from "./knowledge-corpus.js";
-import { longMemoryContext, normalizeLongMemory, rememberLong } from "./long-memory.js";
+import { applyDurableFacts, extractDurableFacts, isSecretLike, longMemoryContext, normalizeLongMemory, recallDurableMemory, rememberLong } from "./long-memory.js";
 import { selfKnowledgeAnswer } from "./self-knowledge.js";
 let index = null;
 /**
@@ -435,6 +435,9 @@ export function parseRememberCommand(raw) {
  */
 export function rememberCommandReply(state, text, at = Date.now()) {
     const clean = normalizeLongMemory(state);
+    if (isSecretLike(text)) {
+        return { saved: false, reply: "Passwords, codes and card/ID numbers are never saved to memory." };
+    }
     const result = rememberLong(clean, { kind: "fact", text }, { approved: true, at });
     if (!result.saved) {
         return {
@@ -505,4 +508,37 @@ export function buildChatContext(query, settingsOrState, opts = {}) {
 }
 /** Explicit alias: knowledge + memory assembly, separately labelled. */
 export const assembleKnowledgeMemoryContext = buildChatContext;
+/**
+ * Long-term memory chat path: stated durable facts (name,
+ * business, preference, decision) are kept on this PC and a
+ * correction replaces the old value; recall questions ("mera naam
+ * kya hai") answer from memory in any new chat; "bhool jao X"
+ * deletes. A fact embedded in a longer task is saved quietly and
+ * routing continues (reply null).
+ */
+export function durableMemoryReply(state, raw, at = Date.now()) {
+    const t = String(raw ?? "").trim();
+    if (parseRememberCommand(t))
+        return { reply: null }; // explicit remember keeps its consent gate
+    const recall = recallDurableMemory(state, t);
+    if (recall)
+        return { reply: recall.reply, nextState: recall.nextState };
+    const applied = applyDurableFacts(state, t, at);
+    if (!applied.facts.length)
+        return { reply: null };
+    const nextState = applied.changed ? applied.state : undefined;
+    const pure = t.length <= 90 && !/\b(banao|karo|kholo|open|make|create|search|chalao|play)\b/i.test(t);
+    if (!pure)
+        return { reply: null, nextState };
+    const urdu = /\b(mera|meri|mujhe|hai)\b/i.test(t);
+    const what = applied.facts.map((f) => f.key === "name" ? (urdu ? `naam ${f.value}` : `your name, ${f.value}`)
+        : f.key === "business" ? (urdu ? `business ${f.value}` : `your business, ${f.value}`) : f.text).join(", ");
+    return {
+        reply: urdu
+            ? `Yaad kar liya: ${what}. Ye sirf is computer par rahega, Settings mein kabhi bhi dekh ya delete kar sakte ho.`
+            : `Remembered: ${what}. It stays only on this computer; view or delete it anytime in Settings.`,
+        nextState,
+    };
+}
+export { extractDurableFacts };
 //# sourceMappingURL=knowledge-routing.js.map

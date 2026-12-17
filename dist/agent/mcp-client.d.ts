@@ -58,6 +58,21 @@ export declare function publicMcpServer(cfg: McpServerConfig): {
     approvedTools?: string[];
     enabled?: boolean;
 };
+export interface CanvaDesignResult {
+    ok: boolean;
+    reply: string;
+    editUrl?: string;
+    viewUrl?: string;
+    designId?: string;
+    tool?: string;
+    verifiedText: boolean;
+    verifiedMascot: boolean;
+}
+export declare function isCanvaDesignRequest(text: string): boolean;
+export declare function findCanvaServer(servers: McpServerConfig[]): McpServerConfig | null;
+export declare function canvaDesignAnswer(servers: McpServerConfig[], request: string, opts?: McpClientOptions & {
+    sleep?: (ms: number) => Promise<void>;
+}): Promise<CanvaDesignResult>;
 export declare function findApprovedExaSearch(servers: McpServerConfig[]): {
     cfg: McpServerConfig;
     tool: string;

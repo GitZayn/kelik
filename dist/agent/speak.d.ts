@@ -41,6 +41,18 @@ export interface SpeakOptions {
 export declare function rankVoice(voice: VoiceInfo, language?: string): number;
 export declare function pickBestVoice(voices: VoiceInfo[], language?: string, preferred?: string): VoiceInfo | undefined;
 /**
+ * Split a reply into speakable chunks (Zain: "call par bolte
+ * bolte ruk jata hai"). One whole-reply utterance hit the old
+ * 20s client/server timeouts and the 900-char script slice, so
+ * long replies were cut off mid-speech. Sentence chunks of
+ * <=220 chars each finish well inside any timeout, queue in
+ * order, and a failed chunk retries once instead of ending
+ * the reply.
+ */
+export declare function splitSpeechChunks(text: string, maxChars?: number): string[];
+/** Generous per-chunk timeout: speech runs ~12 chars/sec. */
+export declare function speechTimeoutMs(text: string): number;
+/**
  * SSML with human prosody: a breath between sentences, a short
  * pause at commas, gentle rate/pitch. This is most of what makes
  * the same voice stop sounding like a robot reading a list.
@@ -78,6 +90,10 @@ export declare function azureSynthesize(text: string, options: SpeakOptions): Pr
     voice: string;
     error?: string;
 }>;
-/** Speak one reply: Azure neural if keyed/chosen, else best Windows voice. */
+/**
+ * Speak one reply, however long: sentence chunks queued in
+ * order, each retried once on failure, remaining chunks still
+ * spoken if one fails. Only an explicit stop ends it early.
+ */
 export declare function speakOnce(text: string, options?: SpeakOptions): Promise<SpeakResult>;
 export {};

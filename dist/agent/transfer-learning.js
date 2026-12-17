@@ -371,9 +371,11 @@ const TRANSFER_ASK = /\b(transfer learning|cross[- ]domain|another field|differe
 // ask, not generic chat for the model brain to guess at.
 const PROBLEM_STRUCTURE = /\b(queue|phans|phasa|atka|rukawat|bottleneck|slow|waiting|delay|der lag|backlog|overload|funnel|leak|growth ruk|sales ruk|orders ruk)\b/i;
 const PROBLEM_ASK = /\b(kya karun|kya karoon|kya karna chahiye|what should i do|how (do|can) i (fix|solve)|masla hal|problem solve|solve kar)\b/i;
-const BROWSER_COMMAND = /\b(click|open|kholo|play|chalao|search|subscribe|skip ad|type|likho|scroll)\b/i;
+const BROWSER_COMMAND = /\b(click|open|kholo|khol do|play|chalao|search|dhundo|find|subscribe|skip ad|type|likho|scroll|turn on|turn off)\b[^.]*\b(vercel|github|youtube|chrome|browser|project|repo|page|site|deployments?|video|song)\b|\b(vercel|github|youtube|chrome|browser|project|repo)\b[^.]*\b(kholo|khol do|open karo|click)\b/i;
 export function isTransferLearningAsk(text) {
     const t = String(text ?? "");
+    if (BROWSER_COMMAND.test(t))
+        return false; // action executes, never analogy (Zain PC 3.20.71)
     if (TRANSFER_ASK.test(t))
         return true;
     return PROBLEM_STRUCTURE.test(t) && PROBLEM_ASK.test(t) && !BROWSER_COMMAND.test(t);

@@ -41,7 +41,7 @@ BODY
     END HEADER
     SLOT
     FOOTER
-        TEXT "Call 07729 820644"
+        TEXT "Call 07700 900123"
     END FOOTER
 END BODY
 END LAYOUT
@@ -56,7 +56,7 @@ LAYOUT "main"
 BUSINESS
     TYPE "DrivingSchool"
     NAME "Demo Driving School"
-    PHONE "07729 820644"
+    PHONE "07700 900123"
     EMAIL "hello@demo.example"
 END BUSINESS
 DATA "prices" GITHUB "demo/prices"
@@ -100,7 +100,7 @@ LAYOUT "main"
 BUSINESS
     TYPE "DrivingSchool"
     NAME "Demo Driving School"
-    PHONE "07729 820644"
+    PHONE "07700 900123"
 END BUSINESS
 BODY
     MAIN
@@ -181,7 +181,7 @@ describe("editor model + edits", () => {
       { lesson: "Ten hour block", price: "350" },
     ]);
     expect(model.tokens.brand).toBe("#0B57D0");
-    expect(model.business.props.PHONE).toBe("07729 820644");
+    expect(model.business.props.PHONE).toBe("07700 900123");
   });
 
   it("text edit rewrites exactly the targeted source text", () => {

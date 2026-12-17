@@ -55,23 +55,86 @@ function parsePages(raw) {
     return found.filter((p) => !seen.has(p.slug) && seen.add(p.slug))
         .map(({ slug, label }) => ({ slug, label }));
 }
+/** Long master-prompt briefs (Zain 2026-12-17, Apex Driving
+ * Academy): labelled fields, bullet/numbered sections, price
+ * tables and hex palettes must all survive parsing — a long
+ * brief is a build order, never a generic fail. */
+function cleanField(v) {
+    return v.replace(/\*\*/g, "").replace(/^["“]|["”]$/g, "").trim();
+}
+function labelled(raw, labels) {
+    for (const label of labels) {
+        const m = raw.match(new RegExp(`(?:\\*\\*)?${label}(?:\\*\\*)?\\s*[:\\-]\\s*([^\\n]+)`, "i"));
+        if (m?.[1]) {
+            const cut = m[1].split(/\s+(?:Business Name|Tagline|Slogan|Location|City|Phone|Email|Address|Business Hours|Opening Hours|Sunday|Services|Pricing|Prices|Pages|Areas|Colour palette|Color palette|Hero headline|Headline|Primary CTA)\s*:/i)[0] ?? m[1];
+            const v = cleanField(cut).replace(/\.$/, "");
+            if (v)
+                return v;
+        }
+    }
+    return undefined;
+}
+/** Section body after a heading/label, until the next heading. */
+function section(raw, names) {
+    for (const name of names) {
+        // Heading form, label-colon form, then standalone line —
+        // never a numbered list item that merely mentions the
+        // name ("8. Areas We Cover" is a page, not the section).
+        const patterns = [
+            new RegExp(`(?:^|\\n)[ \\t]*#{1,4}[ \\t]*(?:\\d+\\.[ \\t]*)?(?:\\*\\*)?${name}(?:\\*\\*)?[ \\t]*[:\\-]?[ \\t]*\\n`, "i"),
+            new RegExp(`(?:^|\\n)[ \\t]*(?:\\*\\*)?${name}(?:\\*\\*)?[ \\t]*:[ \\t]*`, "i"),
+            new RegExp(`(?:^|\\n)[ \\t]*(?:\\*\\*)?${name}(?:\\*\\*)?[ \\t]*\\n`, "i"),
+        ];
+        for (const re of patterns) {
+            const m = re.exec(raw);
+            if (!m)
+                continue;
+            const rest = raw.slice(m.index + m[0].length);
+            const end = rest.search(/\n[ \t]*(?:#{1,4}[ \t]|(?:\*\*)?(?:Services|Pricing|Prices|Pages|Areas We Cover|Colour palette|Color palette|Typography|Hero|FAQ|Footer|Booking|SEO|Technical|Quality|Final|Homepage|Trust Bar|Why Choose Us|How It Works|Testimonials|Business Information|Design Direction)(?:\*\*)?[ \t]*[:\-])/i);
+            const body = (end >= 0 ? rest.slice(0, end) : rest).trim();
+            if (body)
+                return body;
+        }
+    }
+    return "";
+}
+function listItems(body) {
+    if (!body)
+        return [];
+    const lines = body.split(/\n/).map((l) => l.trim()).filter(Boolean);
+    const bulleted = lines.filter((l) => /^[-•*]|^\d+[.)]/.test(l))
+        .map((l) => cleanField(l.replace(/^[-•*]\s*/, "").replace(/^\d+[.)]\s*/, "")));
+    if (bulleted.length >= 2)
+        return bulleted;
+    const first = lines[0] ?? "";
+    if (first.includes(","))
+        return first.split(/,|\band\b/i).map((x) => cleanField(x).replace(/\.$/, "")).filter(Boolean);
+    return bulleted;
+}
+function slugify(label) {
+    return label.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 export function parseChatWebsiteBrief(text, target = "") {
     const raw = String(text ?? "").replace(/^create a website\.?\s*brief from user:\s*/i, "").trim();
     const phone = raw.match(/(?:\+44\s?|0)(?:7\d{3}[\s-]?\d{6}|7\d{9}|\d{4}[\s-]?\d{6}|\d{3}[\s-]?\d{3}[\s-]?\d{4})/)?.[0]?.trim();
-    const email = raw.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0];
+    const email = raw.replace(/([\w.+-]+@[\w-]+)\.\s+(co)\.\s+(uk)/gi, "$1.$2.$3")
+        .match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0]?.replace(/\.+$/, "");
     const type = TYPE_RULES.find(([re]) => re.test(raw))?.[1] ?? "generic-business";
     // City: "London mein", "in London", "London based".
-    const city = raw.match(/\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:mein|main|based)\b/)?.[1]
+    const labelledName = labelled(raw, ["Business Name", "Website Name", "Company Name", "Name"]);
+    const locationField = labelled(raw, ["Location", "City"]);
+    const city = (locationField ? locationField.split(",")[0]?.trim() : undefined)
+        ?? raw.match(/\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:mein|main|based)\b/)?.[1]
         ?? raw.match(/\bin\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\b/)?.[1];
     // Name: explicit naming first ("named IronWorks", "naam
     // IronWorks hai", "website for IronWorks Gym", a short first
     // clause that is a name, not the command). Otherwise derive
     // one from city + tier + type — a detailed prompt never
     // stops to ask for a name.
-    let name = "";
+    let name = labelledName && labelledName.length <= 60 ? labelledName : "";
     const named = raw.match(/\b(?:named|called|naam)\s+(?:hai\s+)?["“]?([A-Z][\w&' -]{1,40}?)(?:["”]|,|\.|$)/)
         ?? raw.match(/\b(?:website|site|page)\s+for\s+(?:the\s+|a\s+)?([A-Z][^,.;]+)/);
-    if (named?.[1] && !/^(me|us|my|a|the)\b/i.test(named[1].trim())
+    if (!name && named?.[1] && !/^(me|us|my|a|the)\b/i.test(named[1].trim())
         && !/\b(website|banao|style|page)\b/i.test(named[1]))
         name = named[1].trim();
     if (!name) {
@@ -88,7 +151,21 @@ export function parseChatWebsiteBrief(text, target = "") {
         name = `${city ? `${city} ` : ""}${premium}${TYPE_LABEL[type] ?? "Business"}`.trim();
     }
     name = titleCase(name).slice(0, 60);
-    const pages = parsePages(raw);
+    let pages = parsePages(raw);
+    const pageItems = listItems(section(raw, ["Website Pages", "Pages", "Page List"]))
+        .map((l) => l.replace(/\s*\([^)]*\)\s*$/, "").trim())
+        .filter((l) => l.length >= 3 && l.length <= 50 && !/£|https?:/i.test(l));
+    if (pageItems.length >= 3) {
+        const seenSlug = new Set();
+        pages = pageItems.flatMap((label) => {
+            const slug = /^home$/i.test(label) ? "home" : slugify(label);
+            if (!slug || seenSlug.has(slug))
+                return [];
+            seenSlug.add(slug);
+            const legal = /privacy|terms|cancellation|refund|cookie/i.test(label);
+            return [{ slug, label, ...(legal ? { nav: false } : {}) }];
+        });
+    }
     const services = [];
     const addService = (label, description) => {
         if (!services.some((s) => s.name === label))
@@ -135,24 +212,104 @@ export function parseChatWebsiteBrief(text, target = "") {
                     : /\bteal\b[^.;]*\bcoral\b/i.test(raw) ? "teal and coral palette"
                         : /\bcobalt\b/i.test(raw) ? "cobalt and white palette"
                             : undefined;
+    const serviceItems = listItems(section(raw, ["Services", "Our Services", "What We Offer"]))
+        .map((l) => l.split(/\s+[-–:]\s+/)[0]?.trim() ?? l)
+        .filter((l) => l.length >= 3 && l.length <= 60 && !/£/.test(l));
+    if (serviceItems.length >= 2) {
+        services.length = 0;
+        for (const label of serviceItems)
+            addService(label);
+    }
+    // Pricing table rows + inline "Name £38" / "Name: From £499".
+    const pricingPlans = [];
+    const priceBody = section(raw, ["Pricing", "Prices", "Price List"]) || raw;
+    for (const line of priceBody.split(/\n/).flatMap((l) => l.includes("£") && l.includes(",") && !l.trim().startsWith("|") ? l.split(/,\s*(?=[A-Z0-9])/) : [l])) {
+        const row = line.match(/^\|\s*([^|]+?)\s*\|\s*((?:from\s*)?£[\d,]+(?:\.\d{2})?)\s*\|/i)
+            ?? line.match(/^[-•*]?\s*([^:£|]{3,50}?)\s*[:\-]?\s*((?:from\s*)?£[\d,]+(?:\.\d{2})?)\.?\s*$/i);
+        if (row?.[1] && row[2] && !/service|price/i.test(row[1])) {
+            const pname = cleanField(row[1]);
+            if (!pricingPlans.some((x) => x.name.toLowerCase() === pname.toLowerCase()))
+                pricingPlans.push({ name: pname, price: row[2].replace(/^from/i, "From") });
+        }
+    }
+    if (pricingPlans.length) {
+        const mid = pricingPlans[Math.min(2, pricingPlans.length - 1)];
+        if (mid)
+            mid.popular = true;
+        for (const svc of services) {
+            const plan = pricingPlans.find((x) => x.name.toLowerCase().includes(svc.name.toLowerCase().replace(/ lessons?| courses?/g, "").trim())
+                || svc.name.toLowerCase().includes(x.name.toLowerCase().replace(/ lesson| course/g, "").trim()));
+            if (plan && !svc.price)
+                svc.price = plan.price;
+        }
+    }
+    for (const pg of pages) {
+        const svc = services.find((x) => x.name.toLowerCase() === pg.label.toLowerCase());
+        if (svc)
+            pg.service = svc.name;
+    }
+    const areas = listItems(section(raw, ["Areas We Cover", "Areas", "Coverage Areas"]))
+        .filter((l) => l.length >= 3 && l.length <= 40 && !/£|include|following/i.test(l));
+    const hexFor = (labels) => {
+        for (const label of labels) {
+            const m = raw.match(new RegExp(`${label}[^#\\n]{0,40}(#[0-9a-fA-F]{6})`, "i"));
+            if (m?.[1])
+                return m[1].toUpperCase();
+        }
+        return undefined;
+    };
+    const brand = {
+        primary: hexFor(["Primary"]), secondary: hexFor(["Secondary"]),
+        accent: hexFor(["Accent"]), background: hexFor(["Background"]),
+        light: hexFor(["Light Sections", "Light"]), text: hexFor(["Text"]),
+    };
+    const hasBrand = Object.values(brand).some(Boolean);
+    const tagline = labelled(raw, ["Tagline", "Slogan"]);
+    const address = labelled(raw, ["Address"]);
+    const hoursText = labelled(raw, ["Business Hours", "Opening Hours", "Hours"]);
+    const headline = labelled(raw, ["Headline", "Hero Headline"])
+        ?? raw.match(/Headline:\s*["“]([^"”]+)["”]/i)?.[1];
+    const primaryCta = labelled(raw, ["Primary CTA", "CTA"])
+        ?? raw.match(/Primary CTA\s*\n?\s*([^\n]+)/i)?.[1]?.trim();
+    const font = raw.match(/\b(Manrope|Inter|Plus Jakarta Sans|Poppins|Montserrat|Roboto|Open Sans|Lato|Work Sans|DM Sans)\b/)?.[1];
+    const trustItems = listItems(section(raw, ["Trust Bar", "Trust Indicators"]))
+        .map((l) => l.replace(/\*+$/, "").trim()).filter((l) => l.length >= 3 && l.length <= 60);
+    const whyItems = listItems(section(raw, ["Why Choose Us", "Why Choose"]))
+        .map((l) => l.replace(/\*+$/, "").trim()).filter((l) => l.length >= 3 && l.length <= 60);
     const freeTrial = /\bfree trial\b/i.test(raw);
-    const description = type === "gym"
-        ? `${name} is a ${/\bpremium\b/i.test(raw) ? "premium " : ""}gym${city ? ` in ${city}` : ""} with coach-led classes, personal trainers and clear membership pricing.${freeTrial ? " Book a free trial to try it first." : ""}`
-        : undefined;
+    const statedDescription = labelled(raw, ["Driving School Description", "Business Description", "Description", "About"]);
+    const description = statedDescription && statedDescription.length > 40 ? statedDescription
+        : type === "gym"
+            ? `${name} is a ${/\bpremium\b/i.test(raw) ? "premium " : ""}gym${city ? ` in ${city}` : ""} with coach-led classes, personal trainers and clear membership pricing.${freeTrial ? " Book a free trial to try it first." : ""}`
+            : undefined;
     return {
         name, type,
         ...(description ? { description } : {}),
         request: raw,
-        ...(city ? { location: { city } } : {}),
+        ...(tagline ? { tagline } : {}),
+        ...((city || areas.length || address) ? { location: {
+                ...(city ? { city } : {}), ...(areas.length ? { areas } : {}),
+                ...(address ? { address } : {})
+            } } : {}),
+        ...(hoursText ? { hoursText } : {}),
+        ...(hasBrand ? { brand } : {}),
+        ...(font ? { typography: { heading: font, body: font } } : {}),
+        ...(pricingPlans.length ? { pricingPlans } : {}),
+        ...(trustItems.length >= 2 ? { trustItems } : {}),
+        ...(whyItems.length >= 2 ? { whyItems } : {}),
         ...((phone || email) ? { contact: {
                 ...(phone ? { phone: phone.replace(/[\s-]/g, ""), phoneDisplay: phone } : {}),
                 ...(email ? { email } : {}),
-            } } : {}),
+                ...(address ? { address } : {}),
+            } } : (address ? { contact: { address } } : {})),
         ...(services.length ? { services } : {}),
         ...(pages.length ? { pages } : {}),
         ...((style || palette) ? { design: {
                 ...(style ? { style } : {}),
                 ...(palette ? { palette } : {}),
+            } } : {}),
+        ...(!freeTrial && headline ? { hero: {
+                headline, ...(primaryCta ? { primaryCta: cleanField(primaryCta) } : {}),
             } } : {}),
         ...(freeTrial ? {
             hero: {

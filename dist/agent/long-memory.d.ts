@@ -18,7 +18,8 @@ export interface LongMemoryItem {
     id: string;
     kind: "episodic" | "semantic" | "procedural" | "project" | "preference" | "fact";
     text: string;
-    at: number;
+    at: number; /** Stable slot (name/business/preference:...) — a correction replaces the old value. */
+    key?: string;
 }
 export interface LongMemoryState {
     consent: boolean;
@@ -92,3 +93,35 @@ export declare function longMemoryContext(state: LongMemoryState, now?: number):
  * procedural = how the user likes things done, project = project state. */
 export declare const MEMORY_CATEGORIES: readonly ["episodic", "semantic", "procedural", "project"];
 export declare const memoryByCategory: (state: LongMemoryState, kind: LongMemoryItem["kind"]) => LongMemoryItem[];
+/** Secrets are never remembered, even if the user asks. */
+export declare function isSecretLike(text: string): boolean;
+export interface DurableFact {
+    key: string;
+    kind: LongMemoryItem["kind"];
+    text: string;
+    value: string;
+}
+/**
+ * Durable facts the user states about themselves: name, business,
+ * preferences, decisions. Deterministic patterns (English + Roman
+ * Urdu); questions and secrets never extract. Stating one of these
+ * to Kelik is the approval to keep it on this PC (see
+ * applyDurableFacts) — it is shown in Settings and deletable.
+ */
+export declare function extractDurableFacts(raw: string): DurableFact[];
+/**
+ * Save stated durable facts locally. A correction (same key, new
+ * value) replaces the old item instead of piling up. Stating the
+ * fact turns long-memory consent on for these items; the caller
+ * tells the user and Settings can view/edit/delete everything.
+ */
+export declare function applyDurableFacts(state: LongMemoryState, raw: string, at?: number): {
+    state: LongMemoryState;
+    facts: DurableFact[];
+    changed: boolean;
+};
+/** Deterministic recall/forget replies from long memory, or null. */
+export declare function recallDurableMemory(state: LongMemoryState, raw: string): {
+    reply: string;
+    nextState?: LongMemoryState;
+} | null;

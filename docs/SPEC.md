@@ -2473,7 +2473,7 @@ A page-level `BUSINESS` block emits schema.org JSON-LD:
 BUSINESS
     TYPE "DrivingSchool"   // default LocalBusiness; allowlisted
     NAME "WH Driving School"   // required
-    PHONE "07729 820644"
+    PHONE "07700 900123"
     EMAIL "…"
     URL "https://…"
     AREA "Luton, Dunstable"    // comma list → areaServed

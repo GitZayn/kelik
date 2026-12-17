@@ -86,6 +86,16 @@ export function conversationReply(text) {
             return pick(JOKES_UR);
         return "جی، میں سن رہا ہوں۔ اور بتائیں، کیا چل رہا ہے؟";
     }
+    if (/\b(kahan se aye|kahan sy aye|kahan se ho|kidhar se aye|where are you from|tumhari umar|how old are you|kahan rehte ho|where do you live|insan ho|are you human|kis ne banaya|who made you)\b/i.test(low))
+        return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main kisi sheher se nahi aya, main software hun — tumhare PC par desktop app mein rehta hun aur Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I'm software, living in the desktop app on your PC, running on Kelik Mini.";
+    if (/^(assalam ?o ?alaikum|assalamualaikum|salam|aoa)\b/i.test(low))
+        return "Walaikum assalam yar! Bolo, kya karna hai?";
+    if (/^(hi|hello|hey)\b/i.test(low) && low.length < 40)
+        return ur ? "Hello yar! Bolo, kya karna hai?" : "Hello! What would you like to do?";
+    if (/\b(tum kon ho|tum kaun ho|who are you|tumhara naam)\b/i.test(low))
+        return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I run on Kelik Mini.";
+    if (/\b(love you|i love you|pyar|pyaar|mohabbat|miss you|yaad aa rahi|dil karta hai tumse baat)/i.test(low))
+        return ur ? "Ye sun kar dil khush ho gaya yar. Main bhi tumhare sath hun, bolo kya chal raha hai?" : "That means a lot. I'm right here with you — tell me what's on your mind.";
     if (/\b(gussa|naraz|bakwas|bekar|useless|angry|frustrat)/i.test(low))
         return ur ? "Sorry yar, meri galti hai. Batao kahan ghalat hua, abhi theek karke dikhata hun." : "You're right, sorry — my mistake. Tell me where it went wrong and I'll put it right now.";
     if (/\b(zabardast|kamal|amazing|awesome|excited|jeet gaya|jeet gayi)/i.test(low))
@@ -123,11 +133,19 @@ export function isConversationTalk(text) {
     const low = String(text ?? "").toLowerCase();
     if (/\b(kholo|band karo|chalao|search karo|website banao|click|likho)\b/i.test(low))
         return false;
+    // Action wins over small talk: "hello, open calculator",
+    // "thanks, make a website", "hi play pasoori" are commands
+    // with a greeting attached, never a greeting reply. Past-tense
+    // thanks ("thanks for opening it") has no bare action verb.
+    if (/\b(open|launch|start|close|quit|play|search|google|make|create|build|send|write|type|click|download|install|delete|remove|show me|find|check|banao|bana do|bhej|bhejo|dhundo|dekho|lagao|sunao|chalao|kholo|band karo)\b/i.test(low)
+        && !/\b(thanks?|thank you|shukriya) for\b/i.test(low)
+        && !/\b(joke|latifa|mazay ki baat)\b/i.test(low))
+        return false;
     // Chrome named with a real action is a command with Chrome
     // as destination ("mere chrome pe form fill karo"), not talk.
     if (/\bchrome\b/i.test(low) && /\b(play|search|click|fill|bhar|chalao|subscribe|type|form)\b/i.test(low))
         return false;
-    return /\b(shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|i am happy|i'm happy|good news)\b/i.test(low)
+    return /^(hi|hello|hey|salam|assalam|aoa)\b/i.test(low) || /\b(kahan se aye|kahan sy aye|kahan se ho|tumhari umar|how old are you|kahan rehte ho|insan ho|kis ne banaya|who made you|kese ho|kaise ho|kaisay ho|kya haal|tum kon ho|who are you|shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|love you|i love you|pyar hai|mohabbat hai|miss you|yaad aa rahi|i am happy|i'm happy|good news)\b/i.test(low)
         || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
 }
 //# sourceMappingURL=conversation.js.map

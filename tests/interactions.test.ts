@@ -92,7 +92,7 @@ const WIDGETS = page(
     "        END",
     '        BUTTON',
     '            TEXT "Copy phone"',
-    '            ONCLICK "COPY 07729 820644"',
+    '            ONCLICK "COPY 07700 900123"',
     "        END",
     '        BUTTON',
     '            TEXT "Share"',
@@ -129,7 +129,7 @@ function withCode(diags: Diagnostic[], code: string): Diagnostic[] {
 describe("interaction model", () => {
   it("parses click actions and rejects unknown verbs", () => {
     expect(parseClickAction("TOGGLE details")).toEqual({ verb: "TOGGLE", arg: "details" });
-    expect(parseClickAction("copy 07729 820644")).toEqual({ verb: "COPY", arg: "07729 820644" });
+    expect(parseClickAction("copy 07700 900123")).toEqual({ verb: "COPY", arg: "07700 900123" });
     expect(parseClickAction("SHARE")).toEqual({ verb: "SHARE", arg: "" });
     expect(parseClickAction("EVAL alert(1)")).toBeNull();
     expect(parseClickAction("TOGGLE 9bad")).toBeNull();
@@ -353,7 +353,7 @@ describe("html target interactions", () => {
   });
 
   it("renders copy/share buttons and SHOWIF wiring", () => {
-    expect(html).toContain('data-kelik-onclick="COPY:07729 820644"');
+    expect(html).toContain('data-kelik-onclick="COPY:07700 900123"');
     expect(html).toContain('data-kelik-onclick="SHARE"');
     expect(html).toContain("data-showif");
     expect(html).toContain('data-kelik-field="experience"');

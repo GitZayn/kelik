@@ -202,6 +202,7 @@ export function parseWhisperOutput(stdout) {
 let running = null;
 let serverBrokenUntil = 0;
 let requestQueue = Promise.resolve();
+let queueBusy = false;
 function freePort() {
     return new Promise((resolve, reject) => {
         const srv = createServer();
@@ -355,8 +356,12 @@ export async function transcribeWav(dir, wav, options = {}) {
         const startedAt = Date.now();
         // Serialize: one model, one utterance at a time, in order.
         const run = () => transcribeViaServer(dir, wav, options.timeoutMs ?? 30_000, options.spawnImpl ?? spawn, options.serverFetchImpl ?? fetch);
+        if (options.partial && queueBusy) {
+            return { ok: false, engine: "whisper", via: "server", error: "partial skipped (busy)", ms: 0 };
+        }
+        queueBusy = true;
         const queued = requestQueue.then(run, run);
-        requestQueue = queued.catch(() => undefined);
+        requestQueue = queued.catch(() => undefined).then(() => { queueBusy = false; });
         const raw = await queued;
         if (raw !== null) {
             const text = correctHeardCommand(parseWhisperOutput(raw));

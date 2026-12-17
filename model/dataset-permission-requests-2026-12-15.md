@@ -1,7 +1,11 @@
 # Dataset permission requests — SENT 2026-12-15
 
 **Status: all 7 emails SENT 2026-12-15 (Zain approved final drafts and each
-approval card; verified in Gmail Sent, 7 messages). Nothing downloaded,
+approval card; verified in Gmail Sent, 7 messages). Two bounced same evening:
+shuyanzh@cs.cmu.edu (WebArena) and cc shunyuy@princeton.edu (WebShop).
+Resent 2026-12-15 23:25 PKT with Zain approval to shuyan.zhou@duke.edu
+(WebArena, no cc) and shunyuyao.cs@gmail.com (WebShop, greeting adjusted),
+verified in Sent, no new bounce at check ~23:26 PKT. Nothing downloaded,
 nothing used.** Until written permission arrives, every dataset below stays
 BLOCKED for Kelik (see `browser-agent-dataset-audit-2026-12-15.md`).
 

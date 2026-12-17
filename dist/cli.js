@@ -1878,7 +1878,7 @@ async function commandVoiceApp(args) {
                 }
                 try {
                     const data = JSON.parse(body || "{}");
-                    const result = await transcribeWav(hearingDir, Buffer.from(String(data.wavBase64 || ""), "base64"));
+                    const result = await transcribeWav(hearingDir, Buffer.from(String(data.wavBase64 || ""), "base64"), { partial: !!data.partial });
                     res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
                     res.end(JSON.stringify(result));
                 }

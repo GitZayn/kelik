@@ -23,10 +23,11 @@
  * routes (desktop/server.cjs and cli.ts /api/voice) reach the
  * executor with no other change.
  */
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { applyDesignEdit, parseDesignEditCommand, } from "./design-edit.js";
+import { buildProject } from "../engine/project-io.js";
 function isProject(dir) {
     return existsSync(join(dir, "design.json")) && existsSync(join(dir, "kelik.json"));
 }
@@ -97,7 +98,7 @@ function readProjectFiles(dir) {
             const full = join(abs, entry.name);
             if (entry.isDirectory())
                 walk(full, depth - 1);
-            else if (entry.name.endsWith(".kelik")) {
+            else if (/\.(kelik|json|svg|txt|xml|md)$/.test(entry.name) && !entry.name.endsWith(".html")) {
                 const rel = relative(dir, full).split(sep).join("/");
                 if (!(rel in files))
                     read(rel);
@@ -124,14 +125,77 @@ export function applyDesignEditToProject(dir, command) {
         };
     }
     const files = readProjectFiles(dir);
+    // Undo: restore the snapshot taken before the last edit.
+    const historyPath = join(dir, ".kelik-edit-history.json");
+    if (cmd.kind === "undo") {
+        let history = [];
+        try {
+            history = JSON.parse(readFileSync(historyPath, "utf8"));
+        }
+        catch { /* none */ }
+        const snapshot = history.pop();
+        if (!snapshot)
+            return { ok: false, changed: {}, changedFiles: [], projectDir: dir,
+                message: cmd.urdu ? "Wapas karne ke liye koi pichli tabdeeli nahi hai." : "There is no previous website change to undo.",
+                detail: "no edit history" };
+        for (const [rel, content] of Object.entries(snapshot)) {
+            const target = join(dir, rel);
+            if (content === null) {
+                try {
+                    rmSync(target);
+                }
+                catch { /* gone */ }
+            }
+            else {
+                mkdirSync(dirname(target), { recursive: true });
+                writeFileSync(target, content, "utf8");
+            }
+        }
+        writeFileSync(historyPath, JSON.stringify(history), "utf8");
+        const rebuilt = rebuildProject(dir);
+        return { ok: rebuilt.ok, changed: {}, changedFiles: Object.keys(snapshot), projectDir: dir,
+            message: (cmd.urdu ? "Ho gaya — pichli tabdeeli wapas kar di hai." : "Done — the last website change is undone.")
+                + rebuilt.note, detail: "undo restored previous files" };
+    }
     const result = applyDesignEdit(files, cmd);
-    if (result.ok) {
+    if (result.ok && !result.alreadyDone) {
+        // Snapshot everything this edit touches, for undo.
+        const snapshot = {};
+        for (const rel of [...Object.keys(result.changed), ...(result.deletedFiles ?? [])])
+            snapshot[rel] = files[rel] ?? null;
+        let history = [];
+        try {
+            history = JSON.parse(readFileSync(historyPath, "utf8"));
+        }
+        catch { /* fresh */ }
+        history.push(snapshot);
+        writeFileSync(historyPath, JSON.stringify(history.slice(-20)), "utf8");
         for (const [rel, content] of Object.entries(result.changed)) {
             const target = join(dir, rel);
+            mkdirSync(dirname(target), { recursive: true });
             const tmp = `${target}.kelik-edit-tmp`;
             writeFileSync(tmp, content, "utf8");
             renameSync(tmp, target);
         }
+        for (const rel of result.deletedFiles ?? []) {
+            try {
+                rmSync(join(dir, rel));
+            }
+            catch { /* already gone */ }
+            const html = join(dir, rel.replace(/\.kelik$/, ".html"));
+            try {
+                rmSync(html);
+            }
+            catch { /* no html */ }
+        }
+        // Rebuild every page, verify the change is in the HTML, and
+        // give the preview path. A failed build is reported, never
+        // claimed as done.
+        const rebuilt = rebuildProject(dir, result.verifyNeedle);
+        if (!rebuilt.ok)
+            return { ...result, ok: false, projectDir: dir,
+                message: result.message + rebuilt.note };
+        return { ...result, projectDir: dir, message: result.message + rebuilt.note };
     }
     return { ...result, projectDir: dir };
 }
@@ -155,5 +219,31 @@ export function applyDesignEditCommand(text, options = {}) {
         };
     }
     return applyDesignEditToProject(dir, cmd);
+}
+/** Compile the project to HTML in place and verify a needle. */
+function rebuildProject(dir, needle) {
+    try {
+        const files = readProjectFiles(dir);
+        const build = buildProject(files);
+        let allHtml = "";
+        for (const page of build.pages) {
+            if (page.result.html) {
+                const out = join(dir, page.path);
+                mkdirSync(dirname(out), { recursive: true });
+                writeFileSync(out, page.result.html, "utf8");
+                allHtml += page.result.html + "\n";
+            }
+        }
+        const preview = join(dir, "index.html");
+        const compiled = build.pages.filter((pg) => pg.result.html).length;
+        if (!compiled)
+            return { ok: true, note: ` Tabdeeli lag gayi hai, lekin is project ki saari files yahan nahi hain is liye preview rebuild nahi ho saka: ${preview}` };
+        if (needle && !allHtml.includes(needle))
+            return { ok: false, note: ` Lekin "${needle}" rebuilt pages par nazar nahi aya — preview: ${preview}` };
+        return { ok: true, note: ` Website dobara ban gayi hai (${build.pages.length} pages), preview: ${preview}` };
+    }
+    catch (error) {
+        return { ok: false, note: ` Rebuild nahi ho saka (${String(error?.message || error)}).` };
+    }
 }
 //# sourceMappingURL=design-edit-fs.js.map

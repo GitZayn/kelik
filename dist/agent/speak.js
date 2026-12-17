@@ -67,6 +67,54 @@ export function pickBestVoice(voices, language = "en-GB", preferred) {
 }
 const xmlEscape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 /**
+ * Split a reply into speakable chunks (Zain: "call par bolte
+ * bolte ruk jata hai"). One whole-reply utterance hit the old
+ * 20s client/server timeouts and the 900-char script slice, so
+ * long replies were cut off mid-speech. Sentence chunks of
+ * <=220 chars each finish well inside any timeout, queue in
+ * order, and a failed chunk retries once instead of ending
+ * the reply.
+ */
+export function splitSpeechChunks(text, maxChars = 220) {
+    const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (!clean)
+        return [];
+    const guarded = clean.replace(/(\d)\.(\d)/g, "$1\u0001$2");
+    const sentences = guarded.match(/[^.!?…۔]+[.!?…۔]+|[^.!?…۔]+$/g) || [guarded];
+    const out = [];
+    let cur = "";
+    const push = (v) => { const t = v.replace(/\u0001/g, ".").trim(); if (t)
+        out.push(t); };
+    for (const raw of sentences) {
+        let sentence = raw.trim();
+        while (sentence.length > maxChars) {
+            const cut = sentence.lastIndexOf(" ", maxChars);
+            const at = cut > maxChars * 0.4 ? cut : maxChars;
+            if (cur) {
+                push(cur);
+                cur = "";
+            }
+            push(sentence.slice(0, at));
+            sentence = sentence.slice(at).trim();
+        }
+        if (!sentence)
+            continue;
+        if (cur && cur.length + sentence.length + 1 > maxChars) {
+            push(cur);
+            cur = sentence;
+        }
+        else
+            cur = cur ? cur + " " + sentence : sentence;
+    }
+    if (cur)
+        push(cur);
+    return out;
+}
+/** Generous per-chunk timeout: speech runs ~12 chars/sec. */
+export function speechTimeoutMs(text) {
+    return Math.min(600_000, Math.max(30_000, String(text ?? "").length * 220 + 20_000));
+}
+/**
  * SSML with human prosody: a breath between sentences, a short
  * pause at commas, gentle rate/pitch. This is most of what makes
  * the same voice stop sounding like a robot reading a list.
@@ -142,6 +190,7 @@ export function parseVoicesOutput(stdout) {
         .filter((v) => v.name);
 }
 let currentSpeakChild = null;
+let speakGeneration = 0;
 let currentSpeakAbort = null;
 const defaultExec = (file, args, options, callback) => {
     currentSpeakChild = execFile(file, args, options, (error, stdout, stderr) => {
@@ -151,6 +200,7 @@ const defaultExec = (file, args, options, callback) => {
 };
 /** Barge-in: stop the sentence Kelik is speaking right now. */
 export function stopSpeaking() {
+    speakGeneration++;
     let stopped = false;
     if (currentSpeakAbort) {
         try {
@@ -251,8 +301,7 @@ async function playWav(wav, options) {
         catch { /* already gone */ }
     }
 }
-/** Speak one reply: Azure neural if keyed/chosen, else best Windows voice. */
-export async function speakOnce(text, options = {}) {
+async function speakChunkOnce(text, options = {}) {
     const platform = options.platform ?? process.platform;
     const clean = String(text ?? "").trim();
     if (!clean)
@@ -288,10 +337,37 @@ export async function speakOnce(text, options = {}) {
     return speakWindows(clean, options);
 }
 async function speakWindows(clean, options) {
-    const stdout = await runPowerShell(windowsSpeakScript(clean, options), options);
+    const stdout = await runPowerShell(windowsSpeakScript(clean, options), { ...options, timeoutMs: options.timeoutMs ?? speechTimeoutMs(clean) });
     const spoken = stdout.match(/KELIK_SPOKEN(?::(.*))?/);
     if (spoken)
         return { ok: true, engine: "windows-voice", voice: (spoken[1] || "").trim() || undefined };
     return { ok: false, engine: "windows-voice", error: "Windows voice could not speak. The reply is on screen." };
+}
+/**
+ * Speak one reply, however long: sentence chunks queued in
+ * order, each retried once on failure, remaining chunks still
+ * spoken if one fails. Only an explicit stop ends it early.
+ */
+export async function speakOnce(text, options = {}) {
+    const chunks = splitSpeechChunks(text);
+    if (!chunks.length)
+        return { ok: true, engine: "windows-voice" };
+    const generation = speakGeneration;
+    let last = { ok: true, engine: "windows-voice" };
+    let spoken = 0;
+    for (const chunk of chunks) {
+        if (generation !== speakGeneration || options.signal?.aborted) {
+            return { ok: false, engine: "stopped", error: "Stopped." };
+        }
+        last = await speakChunkOnce(chunk, options);
+        if (!last.ok && !last.unavailable && generation === speakGeneration && !options.signal?.aborted) {
+            last = await speakChunkOnce(chunk, options); // resume: one retry, never drop the rest
+        }
+        if (last.ok)
+            spoken++;
+        if (last.unavailable)
+            return last;
+    }
+    return spoken === chunks.length ? last : { ...last, ok: spoken > 0 };
 }
 //# sourceMappingURL=speak.js.map

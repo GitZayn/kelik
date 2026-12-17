@@ -28,7 +28,7 @@
  * topic (or an error) and refuses command-shaped text.
  */
 import { type KnowledgeContext, type KnowledgeIndex } from "./knowledge.js";
-import { type LongMemoryState } from "./long-memory.js";
+import { extractDurableFacts, type LongMemoryState } from "./long-memory.js";
 /**
  * Bundled-corpus index, built once on first knowledge question.
  * Version-pinned to the current corpus version: any stale doc
@@ -138,3 +138,19 @@ export declare function buildChatContext(query: string, settingsOrState?: unknow
 }): ChatContext;
 /** Explicit alias: knowledge + memory assembly, separately labelled. */
 export declare const assembleKnowledgeMemoryContext: typeof buildChatContext;
+export interface DurableMemoryResult {
+    /** Reply when the message was only a fact/recall/forget; null = keep routing normally. */
+    reply: string | null;
+    /** New state to persist locally, when something changed. */
+    nextState?: LongMemoryState;
+}
+/**
+ * Long-term memory chat path: stated durable facts (name,
+ * business, preference, decision) are kept on this PC and a
+ * correction replaces the old value; recall questions ("mera naam
+ * kya hai") answer from memory in any new chat; "bhool jao X"
+ * deletes. A fact embedded in a longer task is saved quietly and
+ * routing continues (reply null).
+ */
+export declare function durableMemoryReply(state: LongMemoryState, raw: string, at?: number): DurableMemoryResult;
+export { extractDurableFacts };

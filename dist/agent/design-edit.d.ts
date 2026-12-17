@@ -53,6 +53,35 @@ export type DesignEditCommand = {
     mode: "dark" | "light";
     urdu: boolean;
     raw: string;
+} | {
+    kind: "price";
+    from?: string;
+    to: string;
+    plan?: string;
+    urdu: boolean;
+    raw: string;
+} | {
+    kind: "text";
+    field: "headline" | "tagline" | "phone" | "email" | "replace";
+    value: string;
+    from?: string;
+    urdu: boolean;
+    raw: string;
+} | {
+    kind: "add-page";
+    page: string;
+    urdu: boolean;
+    raw: string;
+} | {
+    kind: "remove";
+    what: "section" | "page";
+    name: string;
+    urdu: boolean;
+    raw: string;
+} | {
+    kind: "undo";
+    urdu: boolean;
+    raw: string;
 };
 export interface DesignEditResult {
     ok: boolean;
@@ -64,6 +93,9 @@ export interface DesignEditResult {
     /** Only the files whose contents actually change. */
     changed: Record<string, string>;
     changedFiles: string[];
+    deletedFiles?: string[];
+    /** Text that must appear in rebuilt HTML to verify the edit. */
+    verifyNeedle?: string;
     /** Plain reply in the user's language mix. */
     message: string;
     /** Short factual detail, e.g. "hero heading 50px -> 58px". */
