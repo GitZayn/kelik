@@ -1,0 +1,135 @@
+/**
+ * Decision routing (Zain 2026-12-17): "esko pata nhi chalta
+ * konsa kam browser ka hai konsa chrome browser ka konsa pc ka".
+ * One classifier decides WHERE a request runs, with a reason
+ * and confidence, logged by the host. Ask only when truly
+ * ambiguous. Rules:
+ *  - Google / login / account work        -> Chrome
+ *  - public web / search / video          -> Kelik Browser
+ *    (unless user says Chrome / current tab -> Chrome)
+ *  - files / programs / system            -> PC terminal
+ *  - screen icon / desktop click          -> PC mouse
+ *  - questions / talk                     -> chat, no browser
+ *  - website create                       -> chat details + engine
+ *  - robot / game commands                -> robot / game
+ */
+
+export type RouteSurface =
+  | "chat" | "kelik-browser" | "chrome" | "pc-terminal"
+  | "pc-mouse" | "website-build" | "robot" | "game";
+
+export interface RouteDecision {
+  surface: RouteSurface;
+  confidence: number; // 0..1
+  reason: string;
+  /** True only when truly ambiguous — host asks one question. */
+  ask: boolean;
+  question?: string;
+}
+
+const R = (surface: RouteSurface, confidence: number, reason: string): RouteDecision =>
+  ({ surface, confidence, reason, ask: false });
+
+export function routeDecision(raw: string, context: { chromeConnected?: boolean; currentTab?: boolean } = {}): RouteDecision {
+  const t = ` ${String(raw ?? "").toLowerCase().replace(/\s+/g, " ").trim()} `;
+  const has = (re: RegExp) => re.test(t);
+  if (!t.trim()) return { surface: "chat", confidence: 0.4, reason: "empty request", ask: true, question: "Kya karna hai Zain? / What would you like me to do?" };
+
+  // Negation / stop of everything: chat.
+  if (/^\s*(stop|ruk jao|band karo|rehne do|never mind|cancel)\s*$/.test(t.trim()))
+    return R("chat", 0.95, "bare stop: nothing to route");
+
+  // Robot simulator commands.
+  if (has(/\b(robot|avatar|simulator)\b/) || has(/\b(hath hilao|haath hilao|hath uthao|sar hilao|dance karo|live mere sath|live mere saath)\b/))
+    return R("robot", 0.95, "robot/avatar command");
+
+  // Games Kelik plays itself.
+  if (has(/\b(2048|words of wonders|word game|lafzon wali game|favorite puzzles|jigsaw|tasveer wali puzzle)\b/) && has(/\b(khelo|khilao|play|band karo|stop)\b/))
+    return R("game", 0.95, "game Kelik plays in its browser with its cursor");
+  if (has(/\b(game khelo|game khilao)\b/)) return R("game", 0.85, "play-a-game command");
+
+  // Website build: details in chat, engine builds, no browser.
+  if (has(/\b(website|web site|landing page|home ?page|online store|ecommerce site)\b/)
+      && has(/\b(banao|bana do|bana|create|build|make|design|chahiye|chayea)\b/)
+      && !has(/\b(search|google|open|kholo|dekho|check)\b/))
+    return R("website-build", 0.95, "website create: details in chat, engine builds, Studio/browser does not open");
+  if (has(/\b(gym|bakery|salon|restaurant|clinic|shop|driving school)\b/) && has(/\b(website|pages?|hero|pricing|timetable)\b/)
+      && has(/\b(banao|bana|create|build|make|hon|ho)\b/))
+    return R("website-build", 0.9, "business website brief with pages/sections");
+
+  // PC terminal: files, programs, system, disk, settings.
+  if (has(/\b(file|files|folder|document|documents|downloads|desktop par|tasveer|tasveeren|photos?|pictures?)\b/)
+      && has(/\b(dhundo|dhund|find|search|list|dikhao|show|delete|hatao|kitni|kitne|size|purani|old)\b/)
+      && !has(/\b(google|youtube|website|browser|chrome)\b/))
+    return R("pc-terminal", 0.92, "files on this PC: terminal behind, plain answer in UI");
+  if (has(/\b(disk|storage|hard disk|ram|memory|cpu|processor|battery|system info|computer slow|pc slow|space kitna|kitni jagah|free space)\b/))
+    return R("pc-terminal", 0.92, "system/disk question about this PC");
+  if (has(/\b(konse|kaun se|which|running|chal rahe|chal rahay)\b.*\b(program|programs|apps?|process)\b/)
+      || has(/\b(program|app)\b.*\b(band karo|close|kill|chal raha hai|running)\b/))
+    return R("pc-terminal", 0.9, "programs on this PC");
+  if (has(/\b(notepad|calculator|paint|word|excel|powerpoint|settings|file explorer|task manager|control panel|terminal|powershell|cmd)\b/)
+      && has(/\b(kholo|open|launch|start|band karo|close|chalao)\b/))
+    return R("pc-terminal", 0.92, "installed PC app/settings: terminal launches it");
+  if (has(/\b(install|uninstall)\b.*\b(app|program|software)\b/) || has(/\b(software|app|program)\b.*\b(install|uninstall)\b/))
+    return R("pc-terminal", 0.9, "install/uninstall is PC terminal work (permission first)");
+  if (has(/\b(windows search|taskbar search|start menu)\b/))
+    return R("pc-terminal", 0.85, "Windows search is PC work, not Google");
+
+  // PC mouse: screen/desktop/icon clicks outside browser.
+  if (has(/\b(desktop|screen par|screen pe|icon)\b/) && has(/\b(click|dabao|press|kholo|open)\b/)
+      && !has(/\b(browser|chrome|youtube|website|page)\b/))
+    return R("pc-mouse", 0.88, "desktop/screen icon: PC mouse");
+  if (has(/\b(mouse|ursor|cursor)\b.*\b(hilao|move|le jao)\b/) && !has(/\b(browser|chrome|page|button)\b/))
+    return R("pc-mouse", 0.8, "move the PC mouse");
+
+  // Chrome: Google/login/account/current tab/explicit Chrome.
+  if (has(/\b(gmail|google drive|google calendar|google account|my account|mera account)\b/)
+      && !has(/\b(kya hai|what is|kaise|how|kyun|why)\b/))
+    return R("chrome", 0.93, "Google service/account work belongs in user's Chrome");
+  if (has(/\b(sign ?in|log ?in|login|sign ?up|register)\b/) && has(/\b(google|gmail|facebook|account|website|site)\b/)
+      && !has(/\b(kaise|kese|how|kyun|why|kya hota)\b/))
+    return R("chrome", 0.9, "login/account work: Chrome, never Kelik Browser");
+  if (has(/\b(current tab|is tab|isi tab|ye tab|same tab|jo page khula|khula hua page)\b/))
+    return R("chrome", 0.92, "user named the current/open tab");
+  if (has(/\bchrome\b/) && has(/\b(mein|main|pe|par|in|on|mere|meri|my)\b/)
+      && !/^\s*(open|launch|start)\s+(google\s+)?chrome\s*$/.test(t.trim()))
+    return R("chrome", 0.92, "Chrome named as the place for another action");
+  if (/^\s*(open|launch|start)\s+(google\s+)?chrome\s*$/.test(t.trim())
+      || /^\s*(google\s+)?chrome\s+(kholo|khol do|open karo)\s*$/.test(t.trim()))
+    return R("chrome", 0.95, "explicit open Chrome itself");
+  if (has(/\b(subscribe|unsubscribe)\b/) && !has(/\b(kaise|how|kyun|why|kya)\b/))
+    return R(context.currentTab ? "chrome" : "kelik-browser", 0.85,
+      "subscribe click on the open video page, never a search");
+
+  // Kelik Browser: public web, search, video, song, sites.
+  if (has(/\b(youtube|song|gaana|gana|music|video|pasoori|chalao|lagao|play karo|sunao)\b/)
+      && has(/\b(chalao|lagao|play|sunao|kholo|open|search|dhundo|badlo|change|next|dusra|agla)\b/))
+    return R("kelik-browser", 0.92, "public video/song: Kelik Browser with visible cursor");
+  if (has(/\b(search|google karo|dhundo|look up|find)\b/) && has(/\b(google|internet|web|online|website|price|prices|news|weather|mausam)\b/))
+    return R("kelik-browser", 0.9, "public web search");
+  if (has(/\b(https?:\/\/|www\.|\.com\b|\.co\.uk\b|\.org\b)/) && has(/\b(open|kholo|go|jao|check|dekho)\b/))
+    return R("kelik-browser", 0.9, "named public website");
+  if (has(/\b(form)\b/) && has(/\b(fill|bhar|bharo|submit)\b/))
+    return R(has(/\bchrome\b/) ? "chrome" : "kelik-browser", 0.88, "web form fill");
+  if (has(/\b(facebook|instagram|twitter|whatsapp web)\b/) && has(/\b(post|kholo|open|check|message)\b/))
+    return R("chrome", 0.85, "logged-in social account: Chrome");
+
+  // Chat: questions, explanations, talk. No browser opens.
+  if (has(/\b(kya hai|kya hota|what is|what are|kaise|kese|how|kyun|why|samjhao|explain|batao|matlab|meaning|transfer learning|seekhna|clients chahiye|plan banao)\b/)
+      || t.trim().endsWith("?"))
+    return R("chat", 0.9, "question/explanation: answer in chat, no browser");
+  if (has(/^\s*(hi|hello|hey|salam|assalam|kaise ho|kese ho|shukriya|thanks|thank you|theek hai|acha|ok|okay)\b/))
+    return R("chat", 0.92, "conversation");
+
+  // Truly ambiguous: bare open/do-it with no object.
+  if (/^\s*(kholo|open karo|open|ye karo|ye kar do|kar do|karo|do it|chalao)\s*$/.test(t.trim()))
+    return { surface: "chat", confidence: 0.35, reason: "no object named", ask: true,
+      question: "Kya kholun Zain — browser, Chrome, ya PC ka koi program? / What shall I open — browser, Chrome, or a PC program?" };
+
+  return { surface: "chat", confidence: 0.55, reason: "no clear action surface; answer in chat first", ask: false };
+}
+
+/** One-line log for host/task log (no raw secrets). */
+export function routeLogLine(d: RouteDecision): string {
+  return `route=${d.surface} confidence=${d.confidence.toFixed(2)} reason=${d.reason}${d.ask ? " ask=1" : ""}`;
+}

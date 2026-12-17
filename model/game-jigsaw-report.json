@@ -1,0 +1,216 @@
+{
+  "date": "2026-12-17",
+  "game": "Favorite Puzzles (jigsaw) — solver self-test",
+  "method": "template matching + edge shape + Hungarian assignment + corners/edges/interior + failed-pair learning; not neural training",
+  "runs": [
+    {
+      "image": "blobs",
+      "cols": 3,
+      "rows": 3,
+      "pieces": 9,
+      "placed": 9,
+      "attempts": 9,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "blobs",
+      "cols": 4,
+      "rows": 3,
+      "pieces": 12,
+      "placed": 12,
+      "attempts": 12,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "blobs",
+      "cols": 5,
+      "rows": 4,
+      "pieces": 20,
+      "placed": 20,
+      "attempts": 20,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "blobs",
+      "cols": 6,
+      "rows": 5,
+      "pieces": 30,
+      "placed": 30,
+      "attempts": 30,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "blobs",
+      "cols": 8,
+      "rows": 6,
+      "pieces": 48,
+      "placed": 48,
+      "attempts": 48,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "stripes",
+      "cols": 3,
+      "rows": 3,
+      "pieces": 9,
+      "placed": 9,
+      "attempts": 9,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "stripes",
+      "cols": 4,
+      "rows": 3,
+      "pieces": 12,
+      "placed": 12,
+      "attempts": 12,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "stripes",
+      "cols": 5,
+      "rows": 4,
+      "pieces": 20,
+      "placed": 20,
+      "attempts": 20,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "stripes",
+      "cols": 6,
+      "rows": 5,
+      "pieces": 30,
+      "placed": 28,
+      "attempts": 30,
+      "failures": 2,
+      "accuracy": 0.933
+    },
+    {
+      "image": "stripes",
+      "cols": 8,
+      "rows": 6,
+      "pieces": 48,
+      "placed": 37,
+      "attempts": 64,
+      "failures": 27,
+      "accuracy": 0.771
+    },
+    {
+      "image": "skyline",
+      "cols": 3,
+      "rows": 3,
+      "pieces": 9,
+      "placed": 9,
+      "attempts": 9,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "skyline",
+      "cols": 4,
+      "rows": 3,
+      "pieces": 12,
+      "placed": 12,
+      "attempts": 12,
+      "failures": 0,
+      "accuracy": 1
+    },
+    {
+      "image": "skyline",
+      "cols": 5,
+      "rows": 4,
+      "pieces": 20,
+      "placed": 18,
+      "attempts": 19,
+      "failures": 1,
+      "accuracy": 0.9
+    },
+    {
+      "image": "skyline",
+      "cols": 6,
+      "rows": 5,
+      "pieces": 30,
+      "placed": 27,
+      "attempts": 33,
+      "failures": 6,
+      "accuracy": 0.9
+    },
+    {
+      "image": "skyline",
+      "cols": 8,
+      "rows": 6,
+      "pieces": 48,
+      "placed": 42,
+      "attempts": 65,
+      "failures": 23,
+      "accuracy": 0.875
+    }
+  ],
+  "totals": {
+    "pieces": 357,
+    "placed": 333,
+    "accuracy": 0.933,
+    "attempts": 392,
+    "failures": 59
+  },
+  "transfer": {
+    "task": "cards-to-folders (non-game drag/drop)",
+    "correct": 4,
+    "total": 4,
+    "lessons": [
+      {
+        "skill": "visual-matching",
+        "lesson": "Crop ko reference ke har cell se mila kar score do; sirf rang nahi, texture grid bhi.",
+        "transfersTo": "screenshot mein button/icon dhundna, duplicate photo pehchanna"
+      },
+      {
+        "skill": "global-assignment",
+        "lesson": "Hungarian assignment: do items ek hi target claim nahi kar sakte.",
+        "transfersTo": "cards ko columns mein, files ko folders mein, tasks ko logon mein baantna"
+      },
+      {
+        "skill": "spatial-planning",
+        "lesson": "Corners pehle, phir edges, phir interior — pakki jagah se shuru karo.",
+        "transfersTo": "form ke pakke fields pehle, mushkil fields baad mein"
+      },
+      {
+        "skill": "drag-drop-precision",
+        "lesson": "Press, smoothstep eased moves, centre par release, phir verify.",
+        "transfersTo": "kanban card drag, file drag, slider set karna"
+      },
+      {
+        "skill": "zoom-scroll",
+        "lesson": "Tray scroll/zoom karke har piece ko view mein lao, phir drag karo; chhupa item andaze se nahi uthao.",
+        "transfersTo": "lambi list mein item dhundna, chhota text zoom karke parhna"
+      },
+      {
+        "skill": "failed-placement-recovery",
+        "lesson": "Fail hui jodi hamesha ke liye exclude; baaki dobara assign; attempts cap.",
+        "transfersTo": "galat click ke baad doosra tareeka, ek hi galti dobara nahi"
+      },
+      {
+        "skill": "progress-verification",
+        "lesson": "Har drag ke baad progress count check; barha to lock, nahi to seekho.",
+        "transfersTo": "har browser step ke baad screen verify, false-done zero"
+      },
+      {
+        "skill": "confidence-honesty",
+        "lesson": "Confidence kam ho to ruk kar batao; purchases/ads kabhi nahi.",
+        "transfersTo": "uncertain page par guessed click nahi, user se poochho"
+      }
+    ]
+  },
+  "limits": [
+    "Fixture pieces are rectangular crops with brightness/noise perturbation; real Favorite Puzzles pieces have tab/blank shapes, rotation option and canvas rendering.",
+    "Live CrazyGames pieces live inside a game canvas/iframe; desktop shell cannot yet extract piece crops, so in-app play detects and stops honestly instead of blind dragging.",
+    "Game skill does not prove general intelligence; transfer is tested only on the drag/drop assignment task above."
+  ]
+}

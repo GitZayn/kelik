@@ -142,10 +142,9 @@ describe("corrections apply next time the same phrase is said", () => {
     turn = handleVoiceUtterance(session, "kelik please open diary");
     expect(turn.plan.kind).toBe("open-app");
     expect(turn.plan.target?.toLowerCase()).toContain("notepad");
-    // Scope lock 3.20.51: correction learned, but Notepad is
-    // next update — honest reply, nothing runs.
-    expect(turn.readyToRun).toBe(false);
-    expect(turn.reply).toMatch(/next update/i);
+    // Scope lock lifted 2026-12-17: corrected Notepad command runs.
+    expect(turn.readyToRun).toBe(true);
+    expect(turn.reply).not.toMatch(/next update/i);
   });
 
   it("server: correction is learned (brain never swallows it) and applied after", async () => {
@@ -165,10 +164,9 @@ describe("corrections apply next time the same phrase is said", () => {
         expect(corrected.reply).toContain("learned");
         expect(corrections).toHaveLength(1);
         const again = await post("kelik please open diary zara");
-        // Correction applied (plan target learned), but scope
-        // lock: Notepad does not execute in 3.20.51.
-        expect(again.reply).toMatch(/next update/i);
-        expect(targets).toEqual([]); // diary/notepad are PC apps: scope-locked, never executed
+        // Correction applied and executed (scope lock lifted 2026-12-17).
+        expect(again.reply).not.toMatch(/next update/i);
+        expect(targets[targets.length - 1]?.toLowerCase()).toContain("notepad");
         expect(brainCalls).toBe(0);
       },
     );

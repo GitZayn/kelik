@@ -34,9 +34,9 @@ describe("kelik mini model", () => {
   it("is a small model trained from scratch, shipped offline", () => {
     expect(KELIK_MINI_META.trainedFromScratch).toBe(true);
     expect(KELIK_MINI_META.offline).toBe(true);
-    expect(KELIK_MINI_META.parameters).toBe(1_137_571); // Mini v6.7
+    expect(KELIK_MINI_META.parameters).toBe(1_208_814); // Mini v6.8 robot
     expect(KELIK_MINI_META.testAccuracy).toBeGreaterThan(0.9);
-    expect(KELIK_MINI_INTENTS.length).toBe(35);
+    expect(KELIK_MINI_INTENTS.length).toBe(46);
   });
 
   it.each(CASES)("understands unseen paraphrase: %s", (text, intent) => {

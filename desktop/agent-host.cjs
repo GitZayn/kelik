@@ -191,15 +191,7 @@ async function executeAgentAction(action, deps = {}) {
     return result;
   }
 
-  // Scope lock 3.20.51: the physical PC mouse/keyboard outside
-  // the browser does not run yet (it could open PC apps from
-  // the taskbar/desktop). Browser work uses read_page /
-  // click_text / type_in_page in Kelik Browser, or the Chrome
-  // extension in the user's Chrome. No shell spawn here.
-  if (["click", "double_click", "right_click", "move", "drag", "scroll", "type", "key"].includes(tool)) {
-    return fail("That won't work yet — it will come in the next update. In this version Kelik only works inside the Kelik app and Chrome/Kelik Browser, so the physical PC mouse and keyboard are not used. Nothing was clicked or typed.");
-  }
-
+  // PC mouse/keyboard allowed (Zain 2026-12-17 decision routing).
   if (platform !== "win32" && ["click", "double_click", "right_click", "move", "drag", "scroll", "type", "key"].includes(tool)) {
     // xdotool path (Linux) when present; honest otherwise.
     if (platform === "linux") {
