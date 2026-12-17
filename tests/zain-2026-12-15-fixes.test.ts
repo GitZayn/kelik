@@ -164,7 +164,7 @@ describe("live talk snapshot only for visual questions", () => {
     expect(html).toContain("liveRec.interimResults=true");
     expect(html).toContain("Hearing: ");
     expect(html).toContain("speechSynthesis.cancel()");
-    expect(html).toContain("sentences.slice(0,2)");
+    expect(html).not.toContain("sentences.slice(0,2)"); // 3.20.70: whole reply spoken in chunks, never truncated
     expect(html).toContain("768/Math.max");
   });
   it("desktop voice interface does the same", () => {
@@ -177,9 +177,9 @@ describe("live talk snapshot only for visual questions", () => {
     expect(src).toContain("hideImage?null:(att.dataUrl||att.previewDataUrl)");
     // Realtime: 550ms silence wait (was 800), barge-in present,
     // hearing indicator, short spoken reply in live talk.
-    expect(src).toContain("silenceMs>360");
+    expect(src).toContain("silenceMs>240");
     expect(src).toContain("stopSpeakingNow()");
     expect(src).toContain("Hearing you");
-    expect(src).toContain("sentences.slice(0,2)");
+    expect(src).toContain("sentence.length>220"); // chunked speech, no two-sentence truncation
   });
 });

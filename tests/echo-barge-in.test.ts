@@ -80,7 +80,7 @@ describe("echo suppression — Kelik must not stop on its own voice", () => {
   });
 
   it("echo guard after TTS ends + noise floor frozen while speaking", () => {
-    expect(page).toContain("echoGuardUntil=Date.now()+1500");
+    expect(page).toContain("echoGuardUntil=Date.now()+600");
     expect(page).toContain("if(!inEchoWindow)noiseFloor=noiseFloor*0.95+rms*0.05");
     // Mic constraints stay on.
     expect(page).toContain("echoCancellation:true,noiseSuppression:true,autoGainControl:true");

@@ -63,7 +63,7 @@ describe("execute without a model key (kar nhi raha)", () => {
     ["chrome band karo", "close-app"], ["pasoori chalao", "play-song"],
     ["move the mouse to the centre and click", "mouse"],
     ["type hello", "keyboard"], ["search karo cricket score", "search-web"],
-    ["hello", "greeting"], ["salam kelik", "greeting"],
+    ["hello", "conversation"], ["salam kelik", "conversation"],
   ])("%s is an everyday %s, ready to run, no permission card", (text, kind) => {
     expect(isEverydayCommand(text)).toBe(true);
     const turn = handleVoiceUtterance(createVoiceSession(), text);
@@ -72,7 +72,7 @@ describe("execute without a model key (kar nhi raha)", () => {
     expect(turn.reply.length).toBeGreaterThan(5);
     // Scope lock lifted 2026-12-17 (terminal-backed PC agent):
     // PC-app/keyboard kinds run like browser kinds now.
-    if (kind !== "greeting") expect(turn.readyToRun).toBe(true);
+    if (kind !== "conversation") expect(turn.readyToRun).toBe(true);
     expect(turn.reply).not.toMatch(/next update/i);
   });
 

@@ -37,7 +37,7 @@ describe("English UI, Urdu only in reply to Urdu", () => {
   });
 
   it("English user gets English replies; Urdu user gets Urdu", () => {
-    expect(parseVoiceIntent("hello").summary).toMatch(/I'm Kelik/);
+    expect(parseVoiceIntent("hello").summary).toMatch(/Hello/);
     expect(parseVoiceIntent("search in your browser").summary)
       .toMatch(/What should I search for/);
     expect(conversationReply("thank you so much")).toMatch(/Anytime/);

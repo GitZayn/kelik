@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   azureSynthesize, azureVoiceFor, listVoices, parseVoicesOutput,
-  pickBestVoice, prosodySsml, rankVoice, speakOnce, windowsSpeakScript,
+  pickBestVoice, prosodySsml, rankVoice, speakOnce, splitSpeechChunks, speechTimeoutMs, windowsSpeakScript,
 } from "../src/agent/speak.js";
 import { defaultSettings, exportSettings, mergeSettingsSave, normalizeSettings, redactSettings } from "../src/agent/settings.js";
 import { settingsHtml } from "../src/agent/settings-page.js";
@@ -84,6 +84,30 @@ describe("natural voice (Zain: robotic voice hai)", () => {
     expect(result.ok).toBe(true);
     expect(result.engine).toBe("windows-voice");
     expect(result.voice).toContain("Sonia");
+  });
+
+  it("long reply speaks every chunk, no mid-speech cutoff (Zain: bolte bolte ruk jata hai)", async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `Sentence number ${i + 1} explains the plan in some detail so the reply runs long.`).join(" ");
+    const chunks = splitSpeechChunks(long);
+    expect(chunks.length).toBeGreaterThan(3);
+    expect(chunks.every((c) => c.length <= 220)).toBe(true);
+    expect(chunks.join(" ")).toContain("Sentence number 12");
+    expect(speechTimeoutMs(long)).toBeGreaterThan(20_000);
+    let calls = 0;
+    const result = await speakOnce(long, {
+      platform: "win32", engine: "windows",
+      execFileImpl: (_f, _a, _o, cb) => { calls++; cb(null, "KELIK_SPOKEN:Microsoft Sonia Online (Natural)\n", ""); },
+    });
+    expect(result.ok).toBe(true);
+    expect(calls).toBe(chunks.length);
+    // A failed chunk retries once and the rest still speak.
+    let n = 0;
+    const retry = await speakOnce(long, {
+      platform: "win32", engine: "windows",
+      execFileImpl: (_f, _a, _o, cb) => { n++; cb(null, n === 2 ? "KELIK_SPEAK_ERROR:x\n" : "KELIK_SPOKEN:Sonia\n", ""); },
+    });
+    expect(retry.ok).toBe(true);
+    expect(n).toBe(chunks.length + 1);
   });
 
   it("settings: voice picker fields, Azure key redacted and never in backup", () => {

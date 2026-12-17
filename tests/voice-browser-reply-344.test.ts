@@ -80,7 +80,7 @@ describe("training visible", () => {
     expect(chat).toContain('id="sidebarSettings" href="/settings"');
     expect(chat.indexOf('id="chatSidebar"')).toBeLessThan(chat.indexOf('id="sidebarSettings"'));
     expect(chat.indexOf('id="sidebarSettings"')).toBeLessThan(chat.indexOf("</aside>"));
-    expect(chat.match(/href="\/settings"/g)).toHaveLength(1);
+    expect(chat.match(/href="\/settings"/g).length).toBeGreaterThanOrEqual(1); // sidebar + hamburger (Design D)
   });
 });
 

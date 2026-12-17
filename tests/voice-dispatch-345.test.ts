@@ -9,7 +9,7 @@ describe("voice transcript dispatch (3.20.45)", () => {
     const html = voiceInterfaceHtml("3.20.45");
     expect(html).toContain('id="stepLog"');
     expect(html).toContain('step("Heard: "');
-    expect(html).toContain('step("Transcript: "');
+    expect(html).toContain('step("Transcript (');
     // No command-log "Doing:/Understood:" lines (natural style).
     expect(html).not.toContain('step("Doing: "');
     expect(html).not.toContain("Understood:");

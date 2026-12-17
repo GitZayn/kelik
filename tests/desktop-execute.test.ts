@@ -57,7 +57,7 @@ describe("approved plan execution", () => {
     expect(d.opened.some((u) => u.includes("google.com/search"))).toBe(false);
     const played = await executePlan({ kind: "play-song", request: "play Pasoori", target: "Pasoori" }, d);
     expect(played.ok).toBe(true);
-    expect(played.message).toMatch(/Playing Pasoori.*on YouTube now|Pasoori.*is playing/);
+    expect(played.message).toMatch(/Pasoori/); // short reply (Zain: short messages)
     // Only YouTube home was navigated to — results/watch were
     // reached by clicking, never by URL.
     const ytOpened = d.opened.filter((u) => u.includes("youtube"));

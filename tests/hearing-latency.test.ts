@@ -12,12 +12,12 @@ const voice = readFileSync(new URL("../src/agent/voice-interface.ts", import.met
 const whisper = readFileSync(new URL("../src/agent/whisper.ts", import.meta.url), "utf8");
 
 describe("hearing latency", () => {
-  it("endpoint wait is 360ms with a 2048 frame", () => {
-    expect(voice).toContain("silenceMs>360");
-    expect(voice).toContain("createScriptProcessor(2048,1,1)");
+  it("endpoint wait is 240ms with a 1024 frame", () => {
+    expect(voice).toContain("silenceMs>240");
+    expect(voice).toContain("createScriptProcessor(1024,1,1)");
     const before = 550 + 4096 / 48; // ms, worst-case frame
-    const after = 360 + 2048 / 48;
-    expect(before - after).toBeGreaterThan(230);
+    const after = 240 + 1024 / 48;
+    expect(before - after).toBeGreaterThan(350);
   });
 
   it("trailing silence is trimmed before Whisper", () => {
@@ -31,7 +31,9 @@ describe("hearing latency", () => {
   });
 
   it("interim transcript shows during long sentences", () => {
-    expect(voice).toContain("speechMs>2200");
+    expect(voice).toContain("speechMs>1000");
+    expect(voice).toContain("partial:true");
+    expect(whisper).toContain("partial skipped (busy)");
     expect(voice).toContain('"● Hearing: "');
   });
 

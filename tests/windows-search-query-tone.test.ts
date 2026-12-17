@@ -63,7 +63,7 @@ describe("talks like a person", () => {
     expect(bad).not.toContain("I could not do that");
     expect(bad).toContain("Naam bata do");
     expect(conversationalReply("open Chrome", true, "Opening Chrome.", "open-app")).not.toMatch(/^Opening/);
-    expect(parseVoiceIntent("hello").summary).toContain("what shall we do today"); // English greeting by default
+    expect(parseVoiceIntent("hello").summary).toContain("What would you like to do?"); // English greeting by default
     expect(parseVoiceIntent("hello").summary).not.toContain("bolo");
   });
 });

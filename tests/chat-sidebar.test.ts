@@ -13,7 +13,7 @@ describe("chat history sidebar", () => {
     expect(desktop).toContain('aria-label="Open chat history"');
     expect(desktop).toContain('aria-controls="chatSidebar"');
     expect(desktop).toContain('<aside id="chatSidebar"');
-    expect(desktop).toContain("Your chats");
+    expect(desktop).toContain("Side chats"); // Design D label
     expect(desktop).toContain("+ New chat");
     expect(desktop).toContain('id="chatList"');
     expect(desktop).toContain('del.textContent="Delete"');
@@ -47,7 +47,7 @@ describe("chat history sidebar", () => {
     expect(web).toContain('id="chatsBtn"');
     expect(web).toContain('aria-label="Open chat history"');
     expect(web).toContain('<aside id="chatSidebar"');
-    expect(web).toContain("Your chats");
+    expect(web).toContain("Side chats"); // Design D label
     expect(web).toContain("+ New chat");
     expect(web).toContain("kelik-web-chats");
     expect(web).toContain("function openChat(id)");

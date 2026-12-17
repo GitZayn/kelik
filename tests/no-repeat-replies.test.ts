@@ -29,7 +29,7 @@ describe("no repeated replies — desktop", () => {
   it("speech is serialised and browser-TTS fallback cannot double-speak", () => {
     expect(page).toContain("speakChain=speakChain.then");
     expect(page).toContain("function fallback(){if(started||fellBack)");
-    expect(page).toContain("u.onerror=fallback;");
+    expect(page).toContain("u.onerror=function()"); // chunked speech fallback
   });
 
   it("no spoken ack on every turn, no reply repeated in status/step log", () => {
