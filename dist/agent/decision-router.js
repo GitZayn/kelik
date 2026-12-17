@@ -22,6 +22,11 @@ export function routeDecision(raw, context = {}) {
     // Negation / stop of everything: chat.
     if (/^\s*(stop|ruk jao|band karo|rehne do|never mind|cancel)\s*$/.test(t.trim()))
         return R("chat", 0.95, "bare stop: nothing to route");
+    // Kelik Library tab: in-app gallery, never Chrome/a website
+    // (Zain PC: "Library kholo" opened a random site in Chrome).
+    if (has(/\blibrary\b/) && has(/\b(kholo|khol do|open|dikhao|dikha do|show)\b/)
+        && !has(/\b(chrome|browser|website|site|web|internet|google|online|public|school|university|college|nearest|near me|address|timing|hours|book|books)\b/))
+        return R("chat", 0.96, "Kelik Library tab inside the app: sent + received images, no Chrome, no website");
     // Robot simulator commands.
     if (has(/\b(robot|avatar|simulator)\b/) || has(/\b(hath hilao|haath hilao|hath uthao|sar hilao|dance karo|live mere sath|live mere saath)\b/))
         return R("robot", 0.95, "robot/avatar command");
@@ -45,6 +50,32 @@ export function routeDecision(raw, context = {}) {
         return R("pc-terminal", 0.92, "files on this PC: terminal behind, plain answer in UI");
     if (has(/\b(disk|storage|hard disk|ram|memory|cpu|processor|battery|system info|computer slow|pc slow|space kitna|kitni jagah|free space)\b/))
         return R("pc-terminal", 0.92, "system/disk question about this PC");
+    // Graphics/driver questions about THIS PC run in the hidden
+    // terminal (dxdiag learned command) — never typed into the
+    // Windows search bar (Zain PC: dxdiag searched, nothing ran).
+    if (has(/\bdxdiag\b/)
+        || (has(/\b(graphics card|gpu|display adapter|video controller)\b/)
+            && has(/\b(driver|konsa|kaun sa|which|mera|mere|meri|my|pc|computer|installed|purana|old|version|date|kitna|hai)\b/))
+        || (has(/\bdriver\b/) && has(/\b(graphics|gpu|purana|old|version|date|kitna)\b/)))
+        return R("pc-terminal", 0.94, "graphics card/driver on this PC: terminal executes dxdiag-class command, backend search stays hidden");
+    // Wi-Fi signal/channel on THIS PC: terminal executes the
+    // learned netsh command, backend search stays hidden (Zain
+    // PC: "Mere Wi-Fi ka signal kitna strong hai aur konsay
+    // channel par hai, batao" died generic in chat/brain).
+    // Knowledge/toggle/settings asks stay chat/PC-app routes.
+    if (has(/\b(wi-?fi|wireless|wlan)\b/) && has(/\bpassword\b/))
+        return R("pc-terminal", 0.94, "Wi-Fi password ask: terminal refuses passwords, never searched or typed");
+    if (has(/\bnetsh\b/)
+        || (has(/\b(wi-?fi|wireless|wlan)\b/)
+            && has(/\b(signal|channel|ssid|strength|connected|connection|kitna|kitni|konsa|konsay|kaun sa|mera|mere|meri|my|batao|check|dekho|strong|weak|kamzor|hai)\b/)
+            && !has(/\b(band karo|band kar do|turn off|turn on|on karo|off karo|connect karo|disconnect|kholo|open karo|settings|bhool|forgot|reset|change karo|badal do)\b/)
+            && !(has(/\b(kya hai|kya hota|what is|kaise kaam|kese kaam|how does|how do|kyun|why)\b/)
+                && !has(/\b(signal|channel|ssid|strength|mera|mere|meri|my)\b/))))
+        return R("pc-terminal", 0.94, "Wi-Fi signal/channel on this PC: terminal executes netsh wlan, backend search stays hidden");
+    if (has(/\bipconfig\b/)
+        || (has(/\b(ip address|mera ip|my ip|ip konsa|ip kya hai)\b/) && !has(/\bpublic ip\b/)
+            && !has(/\b(kya hota|what is|kaise kaam|how does)\b/)))
+        return R("pc-terminal", 0.92, "this PC's IP address: terminal executes ipconfig-class command");
     if (has(/\b(konse|kaun se|which|running|chal rahe|chal rahay)\b.*\b(program|programs|apps?|process)\b/)
         || has(/\b(program|app)\b.*\b(band karo|close|kill|chal raha hai|running)\b/))
         return R("pc-terminal", 0.9, "programs on this PC");
