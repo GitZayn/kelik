@@ -7,10 +7,75 @@
  * and never shown back by the settings API (only "saved" +
  * last 4). Nothing leaves the user's computer.
  */
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { KELIK_SHORTCUT, isValidShortcut } from "./desktop-features.js";
 import { PC_SCOPES } from "./permissions.js";
 import { normalizeConnectors } from "./connectors.js";
 import { defaultLongMemory, normalizeLongMemory } from "./long-memory.js";
+export const SECRET_WORD_MAX_ATTEMPTS = 3;
+const SECRET_YES_RE = /\b(haan|han|yes|yeah|yep|approve|approved|allow|ok|okay|sure|ji|kar do|kardo|go ahead)\b/i;
+const SECRET_NO_RE = /\b(nahi|nahin|na|no|nope|deny|mat karo|ruk|ruko|stop|cancel|band karo|naa)\b/i;
+export function hashSecretWord(word, salt = randomBytes(16).toString("hex")) {
+    const clean = String(word || "").trim().toLowerCase();
+    if (clean.length < 3)
+        throw new Error("secret word too short");
+    return { algo: "scrypt", salt, hash: scryptSync(clean, salt, 32).toString("hex") };
+}
+export function verifySecretWord(word, stored) {
+    if (!stored || !stored.salt || !stored.hash)
+        return false;
+    try {
+        const got = scryptSync(String(word || "").trim().toLowerCase(), stored.salt, 32);
+        const want = Buffer.from(stored.hash, "hex");
+        return got.length === want.length && timingSafeEqual(got, want);
+    }
+    catch {
+        return false;
+    }
+}
+/** Set from Settings only. Returns hashes — never the plain words. */
+export function setSecretWords(input = {}) {
+    if (input.via !== "settings")
+        return { ok: false, reason: "Secret words can only be set in Settings, never by chat or voice." };
+    const yes = String(input.yesWord || "").trim().toLowerCase();
+    const no = String(input.noWord || "").trim().toLowerCase();
+    if (yes.length < 3 || no.length < 3)
+        return { ok: false, reason: "Both secret words must be at least 3 characters." };
+    if (yes === no)
+        return { ok: false, reason: "The secret yes-word and no-word cannot be the same." };
+    if (SECRET_YES_RE.test(yes) || SECRET_NO_RE.test(no) || SECRET_NO_RE.test(yes) || SECRET_YES_RE.test(no))
+        return { ok: false, reason: "A secret word cannot be a normal yes/no — choose your own special word." };
+    return { ok: true, stored: { yes: hashSecretWord(yes), no: hashSecretWord(no) } };
+}
+/** Change from Settings only, with a current secret word. */
+export function changeSecretWords(input = {}) {
+    if (input.via !== "settings")
+        return { ok: false, reason: "Secret words can only be changed in Settings, never by chat or voice." };
+    const currentOk = Boolean(input.stored
+        && (verifySecretWord(input.currentWord || "", input.stored.yes)
+            || verifySecretWord(input.currentWord || "", input.stored.no)));
+    if (!currentOk && !input.secureCardVerified)
+        return { ok: false, reason: "Enter one of your current secret words first to change them." };
+    return setSecretWords({ yesWord: input.newYesWord, noWord: input.newNoWord, via: "settings" });
+}
+function normalizeSecretWordHash(input) {
+    const h = input;
+    if (!h || typeof h !== "object" || h.algo !== "scrypt")
+        return undefined;
+    if (typeof h.salt !== "string" || !/^[0-9a-f]{16,64}$/i.test(h.salt))
+        return undefined;
+    if (typeof h.hash !== "string" || !/^[0-9a-f]{64}$/i.test(h.hash))
+        return undefined;
+    return { algo: "scrypt", salt: h.salt.toLowerCase(), hash: h.hash.toLowerCase() };
+}
+export function normalizeSecretWords(input) {
+    const s = input;
+    if (!s || typeof s !== "object")
+        return undefined;
+    const yes = normalizeSecretWordHash(s.yes);
+    const no = normalizeSecretWordHash(s.no);
+    return yes && no ? { yes, no } : undefined;
+}
 export function defaultSettings() {
     return {
         version: 1,
@@ -121,6 +186,9 @@ export function normalizeSettings(input) {
         },
         connectors: normalizeConnectors(s.connectors),
         longMemory: normalizeLongMemory(s.longMemory),
+        // Hashes only: plain yesWord/noWord fields in any input
+        // are dropped here, never carried into stored settings.
+        secretWords: normalizeSecretWords(s.secretWords),
         history: Array.isArray(s.history)
             ? s.history.filter((h) => h && typeof h.request === "string").slice(-200).map((h) => ({ at: Number(h.at) || 0, request: String(h.request).slice(0, 500), reply: String(h.reply ?? "").slice(0, 500) }))
             : [],
@@ -150,6 +218,7 @@ export function exportSettings(s) {
     clean.learning.robotSync = false;
     delete clean.model.apiKey; // a backup may be shared; the key never travels
     delete clean.voice.azureKey;
+    delete clean.secretWords; // hashes never travel in a backup either
     for (const c of Object.values(clean.connectors)) {
         if (c) {
             delete c.accessToken;
@@ -165,6 +234,10 @@ export function redactSettings(s) {
     delete clean.model.apiKey;
     const azureKey = clean.voice.azureKey;
     delete clean.voice.azureKey;
+    // Secret words: only set / not set ever leaves the server —
+    // never the plain word, never the hash, never a hint.
+    const secretSet = Boolean(clean.secretWords);
+    delete clean.secretWords;
     for (const c of Object.values(clean.connectors)) {
         if (c) {
             delete c.accessToken;
@@ -172,6 +245,7 @@ export function redactSettings(s) {
         }
     }
     return { ...clean,
+        voiceApproval: { wordsSet: secretSet },
         model: { ...clean.model, apiKeySaved: Boolean(key), ...(key ? { apiKeyHint: `••••${key.slice(-4)}` } : {}) },
         voice: { ...clean.voice, azureKeySaved: Boolean(azureKey), ...(azureKey ? { azureKeyHint: `••••${azureKey.slice(-4)}` } : {}) } };
 }
@@ -223,6 +297,29 @@ export function mergeSettingsSave(current, incoming) {
         delete next.voice.azureKey;
     else if (!next.voice.azureKey && stored.voice.azureKey)
         next.voice.azureKey = stored.voice.azureKey;
+    // Secret words are server-owned like connector tokens: a
+    // save may carry NEW plain words typed in Settings
+    // (yesWord/noWord, plus currentWord when changing) and
+    // they are hashed here before anything is stored; blank
+    // fields keep the stored hashes, and hash objects or the
+    // redacted { set } shape coming back from a page/backup
+    // are ignored, so a save can never plant or wipe hashes.
+    next.secretWords = stored.secretWords;
+    const sw = inc.secretWords && typeof inc.secretWords === "object" ? inc.secretWords : null;
+    const newYes = typeof sw?.yesWord === "string" ? sw.yesWord.trim() : "";
+    const newNo = typeof sw?.noWord === "string" ? sw.noWord.trim() : "";
+    if (newYes || newNo) {
+        if (!newYes || !newNo)
+            throw new Error("Enter both secret words — a secret yes-word and a secret no-word.");
+        const result = stored.secretWords
+            ? changeSecretWords({ via: "settings", stored: stored.secretWords,
+                currentWord: typeof sw.currentWord === "string" ? sw.currentWord : "",
+                newYesWord: newYes, newNoWord: newNo })
+            : setSecretWords({ via: "settings", yesWord: newYes, noWord: newNo });
+        if (!result.ok)
+            throw new Error(result.reason);
+        next.secretWords = result.stored;
+    }
     return next;
 }
 export function importSettings(json) {
@@ -232,6 +329,9 @@ export function importSettings(json) {
     // until the user turns it on themselves in Settings.
     restored.learning.shareChats = false;
     restored.learning.robotSync = false;
+    // A backup never carries secret words (export deletes
+    // them); a crafted backup cannot plant hashes either.
+    delete restored.secretWords;
     return restored;
 }
 export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"];

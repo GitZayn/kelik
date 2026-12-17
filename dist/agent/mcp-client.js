@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 let rpcId = 1;
 const INIT = { protocolVersion: "2025-03-26", capabilities: {},
-    clientInfo: { name: "Kelik", version: "3.20.71" } };
+    clientInfo: { name: "Kelik", version: "3.20.72" } };
 export class McpAuthError extends Error {
     resourceMetadata;
     scope;
@@ -460,6 +460,27 @@ function resultText(result) {
     catch { /* ignore */ }
     return parts.join("\n");
 }
+/** First Canva preview image URL anywhere in a tool result:
+ * design.thumbnail.url, thumbnails[].url, items[].thumbnail.url. */
+function findThumbnailUrl(obj, depth = 0) {
+    if (!obj || typeof obj !== "object" || depth > 7)
+        return undefined;
+    for (const key of ["thumbnail", "thumbnails"]) {
+        const v = obj[key];
+        if (typeof v?.url === "string" && /^https:\/\//.test(v.url))
+            return v.url;
+        if (Array.isArray(v))
+            for (const item of v)
+                if (typeof item?.url === "string" && /^https:\/\//.test(item.url))
+                    return item.url;
+    }
+    for (const v of Object.values(obj)) {
+        const hit = findThumbnailUrl(v, depth + 1);
+        if (hit)
+            return hit;
+    }
+    return undefined;
+}
 function schemaProps(tool) {
     const s = tool?.inputSchema;
     return (s && typeof s === "object" && s.properties) || {};
@@ -492,10 +513,20 @@ export async function canvaDesignAnswer(servers, request, opts = {}) {
             ? "Canva connected nahi hai, is liye poster Canva mein nahi bana — aur maine random tasveer bhi nahi banai. Settings → MCP Servers mein canva add karo (https://mcp.canva.com/mcp), Discover tools dabao, sign in karo, phir create-design tool approve karke dobara bolo."
             : "Canva is not connected, so no Canva poster was made — and I did not substitute a random image. Add canva in Settings → MCP Servers (https://mcp.canva.com/mcp), press Discover tools, sign in, approve the create-design tool, then ask again.");
     const approved = new Set(cfg.approvedTools ?? []);
-    if (!approved.has("create-design"))
+    // Gate BEFORE starting the job: create alone starts a job
+    // whose result/link/preview can never be fetched without the
+    // poll + preview tools (Zain PC: job started, no link came
+    // back, poster never reached the chat).
+    const missingTools = [
+        ...["create-design", "get-create-design-async-job"]
+            .filter((t) => !approved.has(t)),
+        ...(approved.has("get-design-pages") || approved.has("get-design")
+            ? [] : ["get-design-pages"]),
+    ];
+    if (missingTools.length)
         return fail(urdu
-            ? `Canva mila hai lekin create-design tool approved nahi hai, is liye design nahi bana. Settings → MCP Servers → canva mein create-design, get-create-design-async-job aur get-design-content approve karo, phir dobara bolo. Random tasveer nahi banai.`
-            : `Canva is connected but the create-design tool is not approved, so no design was made. Approve create-design, get-create-design-async-job and get-design-content in Settings → MCP Servers → canva, then ask again. No random image was substituted.`);
+            ? `Canva mila hai lekin ye tools approved nahi hain: ${missingTools.join(", ")} — is liye design shuru hi nahi kiya. Settings → MCP Servers → canva mein create-design, get-create-design-async-job, get-design-pages aur get-design-content approve karo, phir dobara bolo. Poster yahin chat mein dikhaunga, Canva kholna nahi parega. Random tasveer nahi banai.`
+            : `Canva is connected but these tools are not approved: ${missingTools.join(", ")} — so no design job was started. Approve create-design, get-create-design-async-job, get-design-pages and get-design-content in Settings → MCP Servers → canva, then ask again. I will show the poster right here in chat. No random image was substituted.`);
     // Discover first: proves sign-in (OAuth opens if needed) and
     // gives the real input schema instead of guessed arg names.
     const tools = await discoverMcpTools(cfg, opts);
@@ -526,21 +557,45 @@ export async function canvaDesignAnswer(servers, request, opts = {}) {
         throw new Error("Canva create-design failed: " +
             String(result?.content?.[0]?.text || "the Canva MCP server returned an error."));
     let obj = mcpResultObject(result);
-    // Async job: poll with job_id + continuation_token.
+    // Async job: poll with the NEWEST job_id + continuation_token
+    // until Canva says completed (docs: in_progress -> wait
+    // polling_policy.wait_seconds -> poll again; polling sooner
+    // returns polled_too_early; failed carries failure.message).
+    // Never stop after a few tries and send the user to Canva —
+    // the poster must come back here, in this chat.
     const sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-    for (let attempt = 0; attempt < 8; attempt++) {
-        const editUrl = deepFind(obj, ["edit_url", "editUrl"]);
-        if (editUrl)
+    const designOf = (o) => o?.design || o?.job?.result?.design
+        || o?.design_summary || o?.result?.design || null;
+    const linkOf = (o, r) => {
+        const d = designOf(o);
+        const edit = deepFind(o, ["edit_url", "editUrl", "edit_design_url"])
+            || (typeof d?.url === "string" && /canva\.com\/(d|design)\//.test(d.url) ? d.url : undefined)
+            || resultText(r).match(/https:\/\/(?:www\.)?canva\.com\/(?:d|design)\/[^\s"')]+/)?.[0];
+        const id = deepFind(o, ["design_id", "designId"]) || d?.id;
+        return { editUrl: edit || (id ? `https://www.canva.com/design/${id}/edit` : undefined),
+            viewUrl: deepFind(o, ["view_url", "viewUrl"]),
+            designId: id ? String(id) : undefined };
+    };
+    let waitedMs = 0;
+    for (let attempt = 0; attempt < 40; attempt++) {
+        const status = String(obj?.status || obj?.job?.status || "").toLowerCase();
+        if (status === "failed" || obj?.failure || obj?.job?.error)
+            throw new Error("Canva design job failed: " +
+                String(obj?.failure?.message || obj?.job?.error?.message
+                    || obj?.error?.message || "unknown Canva error."));
+        if (["completed", "success", "succeeded", "done"].includes(status))
+            break;
+        if (linkOf(obj, result).editUrl && status !== "in_progress"
+            && status !== "pending" && status !== "polled_too_early")
             break;
         const jobId = deepFind(obj, ["job_id", "jobId"]) || obj?.job?.id;
-        const token = deepFind(obj, ["continuation_token", "continuationToken"]);
-        const status = String(obj?.status || obj?.job?.status || "").toLowerCase();
-        if (status === "failed" || obj?.job?.error)
-            throw new Error("Canva design job failed: " +
-                String(obj?.job?.error?.message || obj?.error?.message || "unknown Canva error."));
-        if (!jobId || !approved.has("get-create-design-async-job"))
+        if (!jobId)
             break;
+        const token = deepFind(obj, ["continuation_token", "continuationToken"]);
         const waitSec = Math.min(30, Math.max(1, Number(obj?.polling_policy?.wait_seconds) || 15));
+        if (waitedMs + waitSec * 1000 > 330_000)
+            break;
+        waitedMs += waitSec * 1000;
         await sleep(waitSec * 1000);
         const pollTool = tools.find((t) => t.name === "get-create-design-async-job");
         const props = schemaProps(pollTool);
@@ -555,15 +610,40 @@ export async function canvaDesignAnswer(servers, request, opts = {}) {
                 String(result?.content?.[0]?.text || "the Canva MCP server returned an error."));
         obj = mcpResultObject(result);
     }
-    const editUrl = deepFind(obj, ["edit_url", "editUrl"])
-        || resultText(result).match(/https:\/\/(?:www\.)?canva\.com\/design\/[^\s"')]+/)?.[0];
-    const viewUrl = deepFind(obj, ["view_url", "viewUrl"]);
-    const designId = deepFind(obj, ["design_id", "designId"])
-        || obj?.design?.id || obj?.job?.result?.design?.id || obj?.design_summary?.id;
+    let { editUrl, viewUrl, designId } = linkOf(obj, result);
     if (!editUrl && !viewUrl)
         return fail(urdu
-            ? "Canva ne design job shuru kiya lekin edit link wapas nahi diya, is liye main poster bana hua nahi kahunga. Canva khol kar recent designs check karo, ya dobara bolo."
-            : "Canva started the design job but returned no edit link, so I will not claim the poster is done. Check recent designs in Canva, or ask again.");
+            ? "Canva poster abhi tayyar nahi hua — job complete honay ka link wapas nahi aya, is liye main bana hua nahi kahunga. Dobara bolo, main phir bana kar yahin chat mein dikhaunga."
+            : "The Canva poster is not ready yet — the job returned no completed link, so I will not claim it is done. Ask again and I will make it and show it here in chat.");
+    // Preview for THIS chat: thumbnail from the job result, else
+    // get-design-pages (items[].thumbnail.url), else get-design
+    // (design.thumbnail.url + urls). Signed URLs expire fast, so
+    // the host downloads the image immediately and shows it in
+    // the chat bubble — the user never has to open Canva to see it.
+    let thumbnailUrl = findThumbnailUrl(obj);
+    if ((!thumbnailUrl || !designId) && designId) {
+        for (const name of ["get-design-pages", "get-design"]) {
+            if (thumbnailUrl)
+                break;
+            if (!approved.has(name) || !tools.some((t) => t.name === name))
+                continue;
+            try {
+                const tool = tools.find((t) => t.name === name);
+                const props = schemaProps(tool);
+                const key = ["design_id", "designId", "id"].find((k) => k in props) ?? "design_id";
+                const got = await callMcpTool(cfg, name, { [key]: designId }, opts);
+                if (got?.isError)
+                    continue;
+                const gotObj = mcpResultObject(got);
+                thumbnailUrl = findThumbnailUrl(gotObj)
+                    || findThumbnailUrl(JSON.parse(JSON.stringify(gotObj ?? {})));
+                const links = linkOf(gotObj, got);
+                editUrl = editUrl || links.editUrl;
+                viewUrl = viewUrl || links.viewUrl;
+            }
+            catch { /* preview is best-effort; link still returned */ }
+        }
+    }
     // Verify text/mascot from the design itself when the read
     // tool is approved; otherwise say plainly it is unverified.
     let verifiedText = false;
@@ -593,12 +673,12 @@ export async function canvaDesignAnswer(servers, request, opts = {}) {
         ? `Text check: ${verifiedText ? "sahi mila" : "confirm nahi hua"}; mascot check: ${!wantsMascot ? "manga hi nahi tha" : verifiedMascot ? "sahi mila" : "confirm nahi hua — link khol kar dekho, galat ho to bolo, badal dunga"}.`
         : `Text check: ${verifiedText ? "verified in the design" : "not confirmed"}; mascot check: ${!wantsMascot ? "not requested" : verifiedMascot ? "verified in the design" : "not confirmed — open the link and tell me if it is wrong, I will fix it"}.`;
     return {
-        ok: true, tool: "create-design", editUrl, viewUrl,
+        ok: true, tool: "create-design", editUrl, viewUrl, thumbnailUrl,
         designId: designId ? String(designId) : undefined,
         verifiedText, verifiedMascot,
         reply: (urdu
-            ? `Canva poster ban gaya. Edit link: ${link}\n${checks}`
-            : `Your Canva poster is ready. Edit link: ${link}\n${checks}`) +
+            ? `Canva poster ban gaya — ${thumbnailUrl ? "yahin chat mein upar dikha diya hai" : "preview tasveer nahi mili, link ye hai"}. Edit link: ${link}\n${checks}`
+            : `Your Canva poster is ready — ${thumbnailUrl ? "shown above right here in chat" : "no preview image came back, here is the link"}. Edit link: ${link}\n${checks}`) +
             (verifyNote ? ` (${verifyNote})` : ""),
     };
 }

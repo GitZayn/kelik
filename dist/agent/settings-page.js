@@ -100,6 +100,18 @@ export function settingsHtml(version = "") {
   <p class="hint">Everyday actions (play a song, open Chrome/websites, search, fill a form, create a website) run straight away with no permission card. Kelik routes work itself: chat, Kelik Browser, your Chrome, or your PC through a visible terminal panel. Kelik only asks first for risky actions: publish, screen, logins and payments.</p>
 </section>
 
+<section><h2>Secret words</h2>
+  <p class="hint" id="secretWordsStatus" role="status">Secret words are not set.</p>
+  <p class="hint">Your own secret yes-word and no-word for guarded actions (delete, payment, install, publish, logins and other risky actions Kelik asks about first). When secret words are set, a normal spoken or typed "yes" is not enough to approve a guarded action — Kelik repeats the exact action and waits for your secret yes-word. A wrong word, silence, or an unclear answer counts as no, and after 3 wrong tries Kelik stops and does nothing. For delete or payment you must also repeat the file name or the amount. The Allow once / Deny buttons on screen still work as before.</p>
+  <label for="secretYesWord">Secret yes-word (only you know it)</label>
+  <input id="secretYesWord" type="password" autocomplete="new-password" placeholder="Type your secret yes-word">
+  <label for="secretNoWord">Secret no-word (only you know it)</label>
+  <input id="secretNoWord" type="password" autocomplete="new-password" placeholder="Type your secret no-word">
+  <label for="secretCurrentWord">Current secret word (only needed to change words already set)</label>
+  <input id="secretCurrentWord" type="password" autocomplete="off" placeholder="Type one current secret word to change them">
+  <p class="hint">Choose words that are not normal yes/no words, at least 3 characters each, and different from each other. They are saved only on this computer as a one-way hash — the words themselves are never saved, shown back, logged, put in chat history, or included in a settings backup. This page only ever shows "set" or "not set". Leave the boxes blank to keep the words already set. Secret words can only be set or changed here in Settings, never by chat or voice.</p>
+</section>
+
 <section><h2>Language</h2>
   <label for="language">Kelik language</label>
   <select id="language"><option value="en">English</option><option value="ur">Urdu</option></select>
@@ -263,6 +275,10 @@ function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption
   loadVoices(s.voice.voiceName||"");
   el("speakReplies").checked=s.voice.speakReplies;el("microphone").checked=s.voice.microphone;
   el("defaultDuration").value=s.permissions.defaultDuration;el("askEveryTime").checked=s.permissions.askEveryTime;
+  el("secretYesWord").value="";el("secretNoWord").value="";el("secretCurrentWord").value="";
+  el("secretWordsStatus").textContent=(s.voiceApproval&&s.voiceApproval.wordsSet)
+    ? "Secret words are set. Guarded voice/chat approvals need your secret yes-word. To change them, type both new words plus one current secret word, then Save settings."
+    : "Secret words are not set. Guarded actions can still be approved with a normal yes. Type a secret yes-word and no-word below, then Save settings, to require them.";
   el("language").value=s.language;el("theme").value=s.theme;
   el("modelProvider").value=s.model.provider||"";el("modelName").value=s.model.name||"";el("modelBaseUrl").value=s.model.baseUrl||"";
   el("apiKeyReference").value=s.model.apiKeyReference||"";el("apiKey").value="";el("apiKeyRemove").checked=false;el("apiKeyHint").textContent=s.model.apiKeySaved?("API key saved on this computer ("+(s.model.apiKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"No API key saved yet. It will be saved only on this computer, never sent to Kelik, and never included in a settings backup.";
@@ -341,6 +357,7 @@ function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption
 function collect(){return{version:1,
   voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value||(el("voiceName").dataset.loaded?"":((S&&S.voice&&S.voice.voiceName)||"")),engine:el("voiceEngine").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
+  secretWords:{yesWord:el("secretYesWord").value.trim()||undefined,noWord:el("secretNoWord").value.trim()||undefined,currentWord:el("secretCurrentWord").value.trim()||undefined},
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,browser:el("browserChoice").value,
@@ -352,15 +369,21 @@ function collect(){return{version:1,
   longMemory:{consent:el("longMemoryConsent").checked,retentionDays:el("longMemoryRetentionDays").value===""?90:Math.max(0,Math.min(3650,Math.floor(Number(el("longMemoryRetentionDays").value)||0))),items:(S&&S.longMemory&&S.longMemory.items)||[]},
   history:(S&&S.history)||[]};}
 function save(msg){if(!S){el("saved").textContent="Settings are still loading — wait a second, then save again. Nothing was changed.";return}fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
-  .then(function(r){return r.json()}).then(function(s){fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
+  .then(function(r){return r.json()}).then(function(s){
+    // A refused save (e.g. secret words need a current word)
+    // comes back as {error}: show it, keep the loaded
+    // settings, and clear the secret boxes so the typed
+    // words do not sit on screen.
+    if(s&&s.error){el("secretYesWord").value="";el("secretNoWord").value="";el("secretCurrentWord").value="";el("saved").textContent=s.error;return}
+    fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
   .catch(function(){el("saved").textContent="Could not save. Is Kelik running on this computer?"})}
 el("saveBtn").addEventListener("click",function(){save()});
 el("testApiBtn").addEventListener("click",function(){
   if(!S){el("saved").textContent="Settings are still loading — wait a second, then test again. Nothing was changed.";return}
   var out=el("apiTestResult");out.textContent="Testing API… saving settings, then one tiny call to the provider.";
   fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(collect())})
-  .then(function(r){return r.json()}).then(function(s){fill(s);return fetch("/api/settings/test-api",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})})
-  .then(function(r){return r.json()}).then(function(t){
+  .then(function(r){return r.json()}).then(function(s){if(s&&s.error){out.textContent="✗ "+s.error;return null}fill(s);return fetch("/api/settings/test-api",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})})
+  .then(function(r){return r?r.json():null}).then(function(t){if(!t)return;
     var head=(t.ok?"✓ ":"✗ ")+t.message;
     var meta="Provider: "+t.provider+" · Model: "+(t.model||"(default)")+" · Key: "+(t.keySaved?("saved "+(t.keyHint||"••••")):"not saved")+" · Time: "+(t.ms/1000).toFixed(1)+"s";
     out.textContent=head+"  ["+meta+"]"+(t.reply?"  Model replied: "+t.reply:"");
@@ -372,12 +395,12 @@ el("screenLearningEnabled").addEventListener("change",function(){save(el("screen
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;if(backup.voice)delete backup.voice.azureKey;if(backup.learning){backup.learning.shareChats=false;backup.learning.robotSync=false}Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;delete backup.secretWords;if(backup.voice)delete backup.voice.azureKey;if(backup.learning){backup.learning.shareChats=false;backup.learning.robotSync=false}Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
   var f=el("importFile").files[0];if(!f)return;
-  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;if(restored.learning){restored.learning.shareChats=false;restored.learning.robotSync=false}fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
+  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;delete restored.secretWords;if(restored.learning){restored.learning.shareChats=false;restored.learning.robotSync=false}fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
 
 function loadShareChatsStatus(){

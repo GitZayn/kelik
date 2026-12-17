@@ -63,6 +63,8 @@ export interface CanvaDesignResult {
     reply: string;
     editUrl?: string;
     viewUrl?: string;
+    /** Signed Canva preview (short-lived): host shows it in chat now. */
+    thumbnailUrl?: string;
     designId?: string;
     tool?: string;
     verifiedText: boolean;

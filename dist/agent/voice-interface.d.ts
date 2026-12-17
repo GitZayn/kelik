@@ -30,7 +30,7 @@ export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, durableMemoryReply, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "pc-terminal" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "play-game" | "live-mode" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "canva-design" | "conversation" | "question" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "pc-terminal" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "play-game" | "live-mode" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "canva-design" | "robot" | "library" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -114,6 +114,17 @@ export interface VoiceTurn {
     readyToRun: boolean;
 }
 export declare function createVoiceSession(policy?: PermissionPolicy, learnedCorrections?: LearnedCorrection[]): VoiceSession;
+/**
+ * Website build ask in either word order (Zain PC 2026-12-17:
+ * "Karachi Biryani House London ki website banao. Phone…
+ * Chicken biryani 9 pound… Pages: Home, Menu… Laal aur
+ * sunahra rang" reached the model brain, which asked him to
+ * open Notepad). Roman Urdu puts the noun first ("website
+ * banao"); English puts the verb first ("build a website").
+ * Both are a chat build — never the brain, never Notepad,
+ * never Studio. Search/open/how-to/negated asks are not builds.
+ */
+export declare function isWebsiteBuildRequest(raw: string): boolean;
 /**
  * Zain's rule: search ONLY what he said to search — never his
  * whole prompt. Strip instruction words (search/open/play/
@@ -215,6 +226,24 @@ export declare function conversationalReply(userText: string, ok: boolean, messa
  */
 export declare function isExplicitActionCommand(raw: string): boolean;
 export declare function isExplicitRobotCommand(raw: string): boolean;
+/** Library from chat (Zain PC screenshot 2026-12-17): "Library
+ * kholo" became a generic open-app, failed, and recovery opened
+ * a random library website in Chrome. Library is Kelik's own
+ * in-app tab (sent + received images): the plan kind "library"
+ * makes the chat page open that gallery itself — never Chrome,
+ * never a website search, never a PC program. An explicitly
+ * external library (Chrome/website/public/school...) is not
+ * hijacked. */
+export declare function parseLibraryCommand(request: string): VoiceActionPlan | null;
+/** Robot action from chat (Zain PC 2026-12-17): "Robot ko hath
+ * hilane ko kaho" only got told to open the sidebar himself.
+ * The plan kind "robot" makes the chat page open the Robot
+ * Simulator screen itself and run the action there. */
+export declare function robotActionPlan(request: string, action: string): VoiceActionPlan;
+/** Deterministic robot command, no Mini guess needed. Needs an
+ * explicit robot/avatar/simulator word, or a bare body command,
+ * plus an action word actually spoken. */
+export declare function parseRobotCommand(request: string): VoiceActionPlan | null;
 export declare function planFromMini(request: string, intent: string, slots: {
     app?: string;
     song?: string;
@@ -265,7 +294,25 @@ export declare function parsePermissionAnswer(raw: string): {
  * by the executor.
  */
 export declare const NO_PERMISSION_KINDS: ReadonlySet<VoiceIntentKind>;
-export declare function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now?: number): VoiceTurn;
+/**
+ * Song-change follow-up (Zain PC 2026-12-17): Pasoori was
+ * playing, "song change kardo" was not recognised (kardo, one
+ * word), Kelik asked "Which song would you like to play
+ * instead?", and the bare name "dilan teer bijan" then got
+ * "Please tell me the song name" / generic fail. A bare song
+ * name right after a song is playing, a song-change ask, or
+ * Kelik asking which song IS the answer: play that song.
+ * Returns the song name, or null when there is no song
+ * context or the text is a real command/question/talk.
+ */
+export declare function songNameFollowUp(session: VoiceSession, raw: string, recentTurns?: {
+    role?: string;
+    text?: string;
+}[]): string | null;
+export declare function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now?: number, recentTurns?: {
+    role?: string;
+    text?: string;
+}[]): VoiceTurn;
 /** Resolve the pending permission question (voice or button). */
 export declare function answerVoicePermission(sessionIn: VoiceSession, answer: "allow" | "deny", duration?: GrantDuration, now?: number, heard?: string): VoiceTurn;
 /** The permission card text for the pending action, if any. */

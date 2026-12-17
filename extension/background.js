@@ -149,14 +149,30 @@ async function kelikTab(createUrl) {
   await groupKelikTab(tab);
   return tab;
 }
+// Bring Chrome to front WITHOUT touching its size/state
+// (Zain 2026-12-17: "jab chrome use karta hai to chrome ki
+// screen ko chota kar deta hai, maximize kar deta hai").
+// state:"normal" un-maximizes a maximized window (it shrinks
+// to its old small size), so never send a state for a visible
+// window — maximized stays maximized, normal keeps its exact
+// size/position. Only a minimized window needs a state change
+// to become visible at all; restoring it is the one exception.
+async function focusChromeWindow(windowId) {
+  if (windowId == null) return;
+  try {
+    const win = await chrome.windows.get(windowId).catch(() => null);
+    const update = { focused: true };
+    if (win && win.state === "minimized") update.state = "normal";
+    await chrome.windows.update(windowId, update);
+  } catch { /* focus is best-effort; size is never touched */ }
+}
 async function freshTaskTab(command, url) {
   const tab = await chrome.tabs.create({ url: url || "about:blank", active: true });
   if (command && typeof command.taskId === "number") bindTaskTab(command.taskId, tab.id);
   kelikTabId = tab.id;
   await chrome.storage.local.set({ kelikTabId }).catch(() => {});
   await groupKelikTab(tab);
-  if (tab.windowId != null)
-    await chrome.windows.update(tab.windowId, { focused: true, state: "normal" }).catch(() => {});
+  await focusChromeWindow(tab.windowId);
   postMirrorTabs().catch(() => {});
   return tab;
 }
@@ -364,8 +380,7 @@ async function startMirror(tabId) {
   // tasks keep working in their own tabs undisturbed.
   mirrorTabId = tab.id;
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-  if (tab.windowId != null)
-    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  await focusChromeWindow(tab.windowId);
   await postMirrorTabs();
   const wsOk = await mirrorWsConnect();
   if (!wsOk) { await startMirrorFallback("Kelik app stream not reachable — still pictures."); return { ok: true, mode: "fallback" }; }
@@ -510,8 +525,7 @@ async function runInTab(command) {
     const tab = await workTab(command, null);
     if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab in Chrome yet." };
     await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-    if (tab.windowId != null)
-      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    await focusChromeWindow(tab.windowId);
     if (command.type === "word-game-screenshot") {
       try {
         const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
@@ -617,8 +631,7 @@ async function runInTab(command) {
       if (!command.useCurrentTab && !command.useOpenedTab) await groupKelikTab(tab);
       // Chrome FRONT (Zain: Kelik upar rehta hai, tab dab jata
       // hai): focus Chrome window on every open.
-      if (tab.windowId != null)
-        await chrome.windows.update(tab.windowId, { focused: true, state: "normal" }).catch(() => {});
+      await focusChromeWindow(tab.windowId);
     } else {
       await chrome.tabs.create({ url: command.url, active: true });
     }

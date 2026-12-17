@@ -397,7 +397,7 @@
         return r.width > 0 && r.height > 0 && !isHiddenStyle(el, window);
       };
       var skipBtn = document.querySelector(
-        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[class*='skip-ad']");
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
       var skipVisible = visEl(skipBtn)
         && !(skipBtn.disabled || skipBtn.getAttribute("aria-disabled") === "true");
       var adText = "";
@@ -406,7 +406,7 @@
       for (var a = 0; a < adTextEls.length; a++)
         if (visEl(adTextEls[a])) adText += " " + clean(adTextEls[a].textContent);
       var cd = (adText + " " + clean(skipBtn ? skipBtn.innerText : ""))
-        .match(/skip (?:ads? )?in (\d{1,2})/i);
+        .match(/(?:skip (?:ads? )?in|video will begin in|ad ends in) (\d{1,2})/i);
       var overlayEl = document.querySelector(".ytp-ad-overlay-container, .ytp-ad-image-overlay");
       var overlayCloseEl = document.querySelector(
         ".ytp-ad-overlay-close-button, .ytp-ad-overlay-close-container button");
@@ -721,8 +721,16 @@
       if (score > bestScore) { bestScore = score; best = el; }
     }
     if (!best || bestScore < 55) return null;
+    // Card inner controls (Vercel "..." menu) must never steal
+    // the card click: inner only when it itself matches want.
     const inner = best.querySelector && best.querySelector("button, a[href], [role='button']");
-    return inner && visible(inner) ? inner : best;
+    if (inner && visible(inner)) {
+      const slug2 = want.replace(/ /g, "-");
+      const innerOk = namesOf(inner).some((n) => wants.some((w) => n === w || n.startsWith(w + " ")))
+        || (inner.href && new RegExp("/" + slug2 + "([/?#]|$)").test(String(inner.href).toLowerCase()));
+      if (innerOk) return inner;
+    }
+    return best;
   }
 
   const isSecretField = (el) => {

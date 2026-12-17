@@ -1,7 +1,7 @@
 const TYPE_RULES = [
     [/\b(gym|fitness|personal trainer|personal training|crossfit|boxing|yoga|pilates|martial arts?|bootcamp|strength training)\b/i, "gym"],
     [/\b(driving school|driving lessons?|instructor)\b/i, "driving-school"],
-    [/\b(restaurant|cafe|café|bakery|takeaway|pizza|burger|coffee shop|food)\b/i, "restaurant"],
+    [/\b(restaurant|cafe|café|bakery|takeaway|pizza|burger|coffee shop|food|biryani|kebab|dhaba|paratha|lassi|chai wala)\b/i, "restaurant"],
     [/\b(salon|barber|hair|beauty|nails|spa|grooming)\b/i, "salon"],
     [/\b(plumber|electrician|builder|roofing|carpenter|handyman|gardener|cleaning|decorator|trades?)\b/i, "trades"],
 ];
@@ -116,22 +116,39 @@ function slugify(label) {
 }
 export function parseChatWebsiteBrief(text, target = "") {
     const raw = String(text ?? "").replace(/^create a website\.?\s*brief from user:\s*/i, "").trim();
-    const phone = raw.match(/(?:\+44\s?|0)(?:7\d{3}[\s-]?\d{6}|7\d{9}|\d{4}[\s-]?\d{6}|\d{3}[\s-]?\d{3}[\s-]?\d{4})/)?.[0]?.trim();
+    const phone = raw.match(/(?:\+44\s?|0)(?:7\d{3}[\s-]?\d{6}|7\d{9}|20[\s-]?\d{4}[\s-]?\d{4}|\d{4}[\s-]?\d{3}[\s-]?\d{4}|\d{4}[\s-]?\d{6}|\d{3}[\s-]?\d{3}[\s-]?\d{4})/)?.[0]?.trim();
     const email = raw.replace(/([\w.+-]+@[\w-]+)\.\s+(co)\.\s+(uk)/gi, "$1.$2.$3")
         .match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0]?.replace(/\.+$/, "");
     const type = TYPE_RULES.find(([re]) => re.test(raw))?.[1] ?? "generic-business";
     // City: "London mein", "in London", "London based".
     const labelledName = labelled(raw, ["Business Name", "Website Name", "Company Name", "Name"]);
     const locationField = labelled(raw, ["Location", "City"]);
-    const city = (locationField ? locationField.split(",")[0]?.trim() : undefined)
+    let city = (locationField ? locationField.split(",")[0]?.trim() : undefined)
         ?? raw.match(/\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:mein|main|based)\b/)?.[1]
         ?? raw.match(/\bin\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\b/)?.[1];
+    if (!city) {
+        const known = [...raw.matchAll(/\b(London|Manchester|Birmingham|Leeds|Glasgow|Liverpool|Sheffield|Bristol|Edinburgh|Cardiff|Belfast|Bradford|Leicester|Coventry|Nottingham|Newcastle|Southampton|Portsmouth|Brighton|Oxford|Cambridge|Karachi|Lahore|Islamabad|Rawalpindi|Faisalabad|Multan|Peshawar|Quetta|Delhi|Mumbai|Dubai|Toronto|New York)\b/gi)]
+            .map((m) => ({ name: titleCase(m[1]), at: m.index ?? 0 }));
+        // A city inside the business name ("Karachi Biryani House")
+        // is not the location when another city follows it.
+        city = (known.filter((k) => k.at > 0).at(-1) ?? known[0])?.name;
+    }
     // Name: explicit naming first ("named IronWorks", "naam
     // IronWorks hai", "website for IronWorks Gym", a short first
     // clause that is a name, not the command). Otherwise derive
     // one from city + tier + type — a detailed prompt never
     // stops to ask for a name.
     let name = labelledName && labelledName.length <= 60 ? labelledName : "";
+    if (!name) {
+        const ki = raw.match(/^(.{2,60}?)\s+(?:ki|ka|ke)\s+(?:website|web site|site)\s+(?:banao|bana do|banado|chahiye|chayea)\b/i);
+        let clause = (ki?.[1] ?? "").replace(/^(mujhe|mere liye|please|ek)\s+/i, "").trim();
+        if (city && clause.toLowerCase().endsWith(` ${city.toLowerCase()}`)
+            && clause.split(/\s+/).length > city.split(/\s+/).length + 1)
+            clause = clause.slice(0, -city.length).trim();
+        if (clause && clause.split(/\s+/).length <= 6
+            && !/\b(mein|main|ek|website|banao|style|page|premium|gym|salon)\b/i.test(clause))
+            name = clause;
+    }
     const named = raw.match(/\b(?:named|called|naam)\s+(?:hai\s+)?["“]?([A-Z][\w&' -]{1,40}?)(?:["”]|,|\.|$)/)
         ?? raw.match(/\b(?:website|site|page)\s+for\s+(?:the\s+|a\s+)?([A-Z][^,.;]+)/);
     if (!name && named?.[1] && !/^(me|us|my|a|the)\b/i.test(named[1].trim())
@@ -211,7 +228,12 @@ export function parseChatWebsiteBrief(text, target = "") {
                 : /\bcharcoal\b[^.;]*\blime\b/i.test(raw) ? "charcoal and lime palette"
                     : /\bteal\b[^.;]*\bcoral\b/i.test(raw) ? "teal and coral palette"
                         : /\bcobalt\b/i.test(raw) ? "cobalt and white palette"
-                            : undefined;
+                            : /\b(laal|lal|red)\b[^.;]*\b(sunahra|sunahri|golden|gold)\b/i.test(raw)
+                                || /\b(sunahra|sunahri|golden|gold)\b[^.;]*\b(laal|lal|red)\b/i.test(raw) ? "red and gold palette"
+                                : /\b(neela|neeli|blue)\b[^.;]*\b(narangi|orange)\b/i.test(raw) ? "navy and amber palette"
+                                    : /\b(hara|hari|green)\b[^.;]*\b(sunahra|sunahri|golden|gold|cream)\b/i.test(raw) ? "forest and cream palette"
+                                        : /\b(kala|kali|black)\b[^.;]*\b(safed|safaid|white)\b[^.;]*\b(laal|lal|red)\b/i.test(raw) ? "black and white with red palette"
+                                            : undefined;
     const serviceItems = listItems(section(raw, ["Services", "Our Services", "What We Offer"]))
         .map((l) => l.split(/\s+[-–:]\s+/)[0]?.trim() ?? l)
         .filter((l) => l.length >= 3 && l.length <= 60 && !/£/.test(l));
@@ -231,6 +253,26 @@ export function parseChatWebsiteBrief(text, target = "") {
             if (!pricingPlans.some((x) => x.name.toLowerCase() === pname.toLowerCase()))
                 pricingPlans.push({ name: pname, price: row[2].replace(/^from/i, "From") });
         }
+    }
+    // Inline Roman Urdu prices: "Chicken biryani 9 pound, kebab
+    // roll 7 pound, lassi 4 pound" / "chai 100 rupay".
+    for (const m of raw.matchAll(/([A-Za-z][A-Za-z '&-]{2,40}?)\s+(\d+(?:\.\d{2})?)\s*(pounds?|gbp|rupay|rupees|rs)\b/gi)) {
+        const pname = titleCase(cleanField(m[1].split(/[.;]/).at(-1) ?? "")
+            .replace(/^(phone|pages?|menu|home|about|gallery|contact)\s+/i, "").trim());
+        if (!pname || pname.split(/\s+/).length > 5 || /website|banao|phone|pages/i.test(pname))
+            continue;
+        const price = /rupay|rupees|rs/i.test(m[3]) ? `Rs ${m[2]}` : `£${m[2]}`;
+        if (!pricingPlans.some((x) => x.name.toLowerCase() === pname.toLowerCase()))
+            pricingPlans.push({ name: pname, price });
+    }
+    if (type === "restaurant" && pricingPlans.length) {
+        // Menu items are the services; generic Menu/Gallery labels
+        // from the page list are not dishes.
+        for (let i = services.length - 1; i >= 0; i--)
+            if (/^(menu|gallery)$/i.test(services[i]?.name ?? ""))
+                services.splice(i, 1);
+        for (const plan of pricingPlans)
+            addService(plan.name);
     }
     if (pricingPlans.length) {
         const mid = pricingPlans[Math.min(2, pricingPlans.length - 1)];
@@ -263,6 +305,12 @@ export function parseChatWebsiteBrief(text, target = "") {
         accent: hexFor(["Accent"]), background: hexFor(["Background"]),
         light: hexFor(["Light Sections", "Light"]), text: hexFor(["Text"]),
     };
+    if (!brand.primary && /\b(laal|lal|red)\b/i.test(raw) && /\b(sunahra|sunahri|golden|gold)\b/i.test(raw)) {
+        brand.primary = "#B91C1C";
+        brand.accent = brand.accent ?? "#C98A2D";
+        brand.background = brand.background ?? "#FFF9F0";
+        brand.text = brand.text ?? "#2B1D16";
+    }
     const hasBrand = Object.values(brand).some(Boolean);
     const tagline = labelled(raw, ["Tagline", "Slogan"]);
     const address = labelled(raw, ["Address"]);
@@ -279,9 +327,11 @@ export function parseChatWebsiteBrief(text, target = "") {
     const freeTrial = /\bfree trial\b/i.test(raw);
     const statedDescription = labelled(raw, ["Driving School Description", "Business Description", "Description", "About"]);
     const description = statedDescription && statedDescription.length > 40 ? statedDescription
-        : type === "gym"
-            ? `${name} is a ${/\bpremium\b/i.test(raw) ? "premium " : ""}gym${city ? ` in ${city}` : ""} with coach-led classes, personal trainers and clear membership pricing.${freeTrial ? " Book a free trial to try it first." : ""}`
-            : undefined;
+        : type === "restaurant"
+            ? `${name}${city ? ` in ${city}` : ""} — see the menu and prices${/\bonline order|order online|order wala button/i.test(raw) ? ", then order online" : ""}.`
+            : type === "gym"
+                ? `${name} is a ${/\bpremium\b/i.test(raw) ? "premium " : ""}gym${city ? ` in ${city}` : ""} with coach-led classes, personal trainers and clear membership pricing.${freeTrial ? " Book a free trial to try it first." : ""}`
+                : undefined;
     return {
         name, type,
         ...(description ? { description } : {}),
@@ -308,8 +358,9 @@ export function parseChatWebsiteBrief(text, target = "") {
                 ...(style ? { style } : {}),
                 ...(palette ? { palette } : {}),
             } } : {}),
-        ...(!freeTrial && headline ? { hero: {
-                headline, ...(primaryCta ? { primaryCta: cleanField(primaryCta) } : {}),
+        ...(!freeTrial && (headline || /\bonline order|order online|order wala button|order button/i.test(raw)) ? { hero: {
+                headline: headline ?? `Welcome to ${name}`,
+                primaryCta: primaryCta ? cleanField(primaryCta) : "Order online",
             } } : {}),
         ...(freeTrial ? {
             hero: {

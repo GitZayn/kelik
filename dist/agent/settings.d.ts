@@ -77,7 +77,52 @@ export interface KelikSettings {
     connectors: ConnectorsState;
     /** Long-term memory: consent OFF by default, PC only, view/delete anytime. */
     longMemory: LongMemoryState;
+    /**
+     * Secret yes/no words for guarded voice/chat approval
+     * (Zain approved 2026-12-17). Stored HASHED only (scrypt +
+     * salt, this computer only): the plain words are never
+     * saved, logged, shown back, or put in a backup. The
+     * settings API only ever reports set / not set. Absent =
+     * not set, and the normal approval flow is unchanged.
+     */
+    secretWords?: SecretWordsStored;
 }
+/** One secret word, hashed. Local settings file only. */
+export interface SecretWordHash {
+    algo: "scrypt";
+    salt: string;
+    hash: string;
+}
+export interface SecretWordsStored {
+    yes: SecretWordHash;
+    no: SecretWordHash;
+}
+export declare const SECRET_WORD_MAX_ATTEMPTS = 3;
+export declare function hashSecretWord(word: string, salt?: string): SecretWordHash;
+export declare function verifySecretWord(word: string, stored: SecretWordHash | null | undefined): boolean;
+export type SecretWordsResult = {
+    ok: true;
+    stored: SecretWordsStored;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Set from Settings only. Returns hashes — never the plain words. */
+export declare function setSecretWords(input?: {
+    yesWord?: string;
+    noWord?: string;
+    via?: string;
+}): SecretWordsResult;
+/** Change from Settings only, with a current secret word. */
+export declare function changeSecretWords(input?: {
+    via?: string;
+    currentWord?: string;
+    secureCardVerified?: boolean;
+    stored?: SecretWordsStored | null;
+    newYesWord?: string;
+    newNoWord?: string;
+}): SecretWordsResult;
+export declare function normalizeSecretWords(input: unknown): SecretWordsStored | undefined;
 export declare function defaultSettings(): KelikSettings;
 /** Validate + repair any settings object; unknown fields are dropped. */
 export declare function normalizeSettings(input: unknown): KelikSettings;
@@ -87,7 +132,10 @@ export declare function clearHistory(s: KelikSettings): KelikSettings;
 /** Backup = one JSON file the user owns. Restore validates everything. */
 export declare function exportSettings(s: KelikSettings): string;
 /** What the settings page/API may see: never the key itself. */
-export declare function redactSettings(s: KelikSettings): KelikSettings & {
+export declare function redactSettings(s: KelikSettings): Omit<KelikSettings, "secretWords"> & {
+    voiceApproval: {
+        wordsSet: boolean;
+    };
     model: KelikSettings["model"] & {
         apiKeySaved: boolean;
         apiKeyHint?: string;
