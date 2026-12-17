@@ -10,9 +10,9 @@
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux"
+    "dist:win": "node ../scripts/ensure-extension-icons.mjs && electron-builder --win",
+    "dist:mac": "node ../scripts/ensure-extension-icons.mjs && electron-builder --mac",
+    "dist:linux": "node ../scripts/ensure-extension-icons.mjs && electron-builder --linux"
   },
   "devDependencies": {
     "electron": "^33.2.1",

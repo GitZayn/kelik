@@ -290,6 +290,25 @@ describe("packaged desktop files are complete", () => {
     const settings = readFileSync(join(root, "src/agent/settings-page.ts"), "utf8");
     expect(settings).toContain("kelik-extension folder");
     expect(settings).toContain("not its parent resources folder");
+    // Icons are binary PNGs and snapshot pushes carry UTF-8 text
+    // only, so extension/icons/*.png are not in the GitHub repo.
+    // Their exact bytes live as base64 in
+    // scripts/ensure-extension-icons.mjs, run by prebuild/pretest
+    // and desktop dist:* before tests/packaging. Guard that wiring
+    // so a CI checkout can always materialise icon16 etc.
+    const ensure = readFileSync(
+      join(root, "scripts/ensure-extension-icons.mjs"),
+      "utf8",
+    );
+    for (const icon of ["icon16.png", "icon32.png", "icon48.png", "icon128.png"]) {
+      expect(ensure, `ensure script carries ${icon}`).toContain(icon);
+    }
+    const rootPkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    expect(rootPkg.scripts.pretest).toContain("ensure-extension-icons");
+    expect(rootPkg.scripts.prebuild).toContain("ensure-extension-icons");
+    for (const k of ["dist:win", "dist:mac", "dist:linux"]) {
+      expect(pkg.scripts[k], k).toContain("ensure-extension-icons");
+    }
   });
 
   it("main.cjs startup modules are all packaged", () => {

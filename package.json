@@ -31,7 +31,9 @@
   "main": "dist/index.js",
   "name": "kelik",
   "scripts": {
+    "prebuild": "node scripts/ensure-extension-icons.mjs",
     "build": "tsc",
+    "pretest": "node scripts/ensure-extension-icons.mjs",
     "test": "vitest run",
     "test:browsers": "node tests/browsers/run.mjs",
     "test:watch": "vitest",
