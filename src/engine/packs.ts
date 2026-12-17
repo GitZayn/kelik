@@ -262,6 +262,47 @@ const salon: IndustryPack = {
   homeDescription: (b) => `${b.name} — professional treatments${inCity(b)}. See treatments, prices and book an appointment.`,
 };
 
+const gym: IndustryPack = {
+  id: "gym",
+  label: "Gym / fitness",
+  businessType: "ExerciseGym",
+  pages: [
+    { kind: "home", file: "index.kelik", path: "index.html", label: "Home" },
+    { kind: "classes", file: "classes.kelik", path: "classes.html", label: "Classes" },
+    { kind: "trainers", file: "trainers.kelik", path: "trainers.html", label: "Trainers" },
+    { kind: "pricing", file: "pricing.kelik", path: "pricing.html", label: "Pricing" },
+    { kind: "contact", file: "contact.kelik", path: "contact.html", label: "Contact" },
+  ],
+  serviceNoun: "class",
+  serviceNounPlural: "classes",
+  cta: "Book a free trial",
+  formTitle: "Free trial booking",
+  extraFields: [
+    { name: "Preferred Date", type: "DATE", placeholder: "Preferred date" },
+    { name: "Goal", type: "TEXT", placeholder: "Your goal — strength, fitness, weight loss..." },
+  ],
+  heroHeadline: (b) => `Train hard${inCity(b)}. Stay strong.`,
+  heroSub: (b) =>
+    b.description ??
+    `${b.name} is a gym${inCity(b)} with coach-led classes, personal trainers and clear membership pricing.${hoursLine(b)} Book a free trial and try it first.`,
+  servicesHeading: () => "Classes and coaching",
+  servicesIntro: (b) => `Classes, coaching and membership at ${b.name} — clear pricing, no hidden extras. ${areaLine(b)}`.trim(),
+  whyHeading: (b) => `Why members choose ${b.name}`,
+  whyItems: () => [
+    "Coach-led classes for every level",
+    "Personal trainers who check your technique",
+    "Clear membership pricing — no hidden extras",
+    "Free trial before you join",
+  ],
+  aboutParagraphs: (b) => [
+    `${b.name} is a gym${inCity(b)} built around coaching: structured classes, trainers who know your name, and a plan that progresses week by week.`,
+    areaLine(b) || "Get in touch to book a free trial and see the gym for yourself.",
+    contactLine(b),
+  ],
+  homeTitle: (b) => `${b.name} | Gym${inCity(b)}`,
+  homeDescription: (b) => `${b.name} — gym${inCity(b)} with classes, personal trainers, membership pricing and a free trial.`,
+};
+
 const genericBusiness: IndustryPack = {
   id: "generic-business",
   label: "Generic local business",
@@ -305,6 +346,7 @@ export const PACKS: Record<string, IndustryPack> = {
   [trades.id]: trades,
   [restaurant.id]: restaurant,
   [salon.id]: salon,
+  [gym.id]: gym,
   [genericBusiness.id]: genericBusiness,
 };
 
