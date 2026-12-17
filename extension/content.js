@@ -930,6 +930,10 @@
   }
 
   async function handleInner(cmd) {
+    if (cmd.type === "stop-task") {
+      window.__kelikStop = true;
+      return { ok: true, stopped: true };
+    }
     switch (cmd.type) {
       case "read-page":
         showCursor("reading page");

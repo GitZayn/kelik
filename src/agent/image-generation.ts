@@ -49,6 +49,10 @@ const MAKE_VERB = /\b(make|generate|create|draw|design|banao|bana do|bana|banado
 export function parseImageRequest(text: string): { prompt: string; forWebsite: boolean } | null {
   const raw = String(text || "").trim();
   if (!raw || raw.length > 600) return null;
+  // Canva-named design work belongs to the Canva MCP tools,
+  // never local image generation (Zain PC 2026-12-17: a Canva
+  // poster request produced a random dragon image).
+  if (/\bcanva\b/i.test(raw)) return null;
   // Realtime cursor painting is its own canvas flow, never image generation.
   if (parsePaintCommand(raw)) return null;
   const t = raw.replace(/^(hey |hi |hello )?(kelik|kelic|ke lick)[, ]*/i, "").trim();

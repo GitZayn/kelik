@@ -21,7 +21,9 @@ export function settingsHtml(version = ""): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kelik Settings${version ? ` ${version}` : ""}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;padding:24px 16px 48px}
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#d8b98f #fff6ea} body{margin:0;font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff6ea;color:#17352b;padding:24px 16px 48px;color-scheme:light}
+  ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:#fff6ea}::-webkit-scrollbar-thumb{background:#d8b98f;border-radius:999px;border:2px solid #fff6ea}::-webkit-scrollbar-thumb:hover{background:#c9a876}
+  .versionBar{color:#8a7a63;font-size:12.5px;font-weight:700;letter-spacing:.04em;margin:2px 0 0}
   body.light{background:#f4f7fb;color:#12233a}
   main{max-width:680px;margin:0 auto}
   h1{font-size:28px;margin:8px 0 4px}
@@ -51,7 +53,7 @@ export function settingsHtml(version = ""): string {
 <body>
 <main>
 <a class="back" href="/">← Back to Kelik Voice</a>
-<div class="settings-head">${kelikMascotSvg('class="settings-mascot"')}<div><h1>Kelik Settings</h1>
+<div class="settings-head">${kelikMascotSvg('class="settings-mascot"')}<div><h1>Kelik Settings</h1><p class="versionBar" id="versionBar">${version ? `Kelik version ${version}` : ""}</p>
 <p class="sub">Settings are stored on this computer. Nothing is sent unless you turn on a sharing option below — each one is off by default and explains exactly what is sent.</p></div></div>
 <div id="saved" role="status"></div>
 
@@ -162,7 +164,7 @@ export function settingsHtml(version = ""): string {
     <button type="button" id="extensionDisconnectBtn">Disconnect Chrome</button>
   </div>
   <p class="hint" id="extensionPairCode" role="status"></p>
-  <p class="hint">First time: in Chrome open chrome://extensions, turn on Developer mode, press Load unpacked and choose the extension folder shown in the status line above. Then press Make pairing code here and type the 6 digits into the Kelik extension popup in Chrome. The code lasts 5 minutes and works once.</p>
+  <p class="hint">First time: in Chrome open chrome://extensions, turn on Developer mode, press Load unpacked and choose the kelik-extension folder shown in the status line above — the folder that contains manifest.json, not its parent resources folder (choosing resources gives "Manifest file is missing"). Then press Make pairing code here and type the 6 digits into the Kelik extension popup in Chrome. The code lasts 5 minutes and works once.</p>
 </section>
 
 <section><h2>MCP Servers</h2>
@@ -484,7 +486,7 @@ function loadExtension(){
     el("extensionStatus").textContent=!d||d.available===false?"Chrome extension bridge is not available in this Kelik build."
       :((d.statusLabel||(d.connected?"Chrome connected.":d.paired?"Chrome paired — open Chrome to reconnect.":"Chrome not paired yet."))
         +(d.extensionVersion?(" Extension v"+d.extensionVersion+"."):"")
-        +(d.extensionFolder?(" Extension folder: "+d.extensionFolder+" — in chrome://extensions press Load unpacked and choose this folder once; after Kelik updates, press Reload there."):""));
+        +(d.extensionFolder?(" Extension folder: "+d.extensionFolder+" — in chrome://extensions press Load unpacked and choose this exact kelik-extension folder once (it contains manifest.json; do not choose the parent resources folder); after Kelik updates, press Reload there."):""));
   }).catch(function(){el("extensionStatus").textContent="Could not check the Chrome extension. Is Kelik running on this computer?"});
 }
 el("extensionPairBtn").addEventListener("click",function(){

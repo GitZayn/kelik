@@ -121,6 +121,7 @@ export type VoiceIntentKind =
   | "read-page"
   | "register-account"
   | "paint"
+  | "canva-design"
   | "conversation"
   | "question"
   | "unknown";
@@ -403,8 +404,8 @@ export function parseCombinedSiteAction(
 ): { kind: VoiceIntentKind; target: string } | null {
   const t = String(text ?? "").trim();
   const openClause =
-    /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b[^.]*\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm)\b/i.test(t)
-    || /\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(t);
+    /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b[^.]*\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva|npm)\b/i.test(t)
+    || /\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva|npm)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(t);
   if (!openClause) return null;
   if (/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(t)) return null;
   // Find-and-open an item on the site (Zain PC 2026-12-17:
@@ -648,7 +649,16 @@ function targetOf(kind: VoiceIntentKind, text: string): string | undefined {
   // "Chrome kholo" from the google-verb match below).
   if (kind === "open-app" && /\b(google\s+)?chrome\s+(kholo|khol do|open karo)$/i.test(text.trim())) return "Chrome";
   const after = /\b(?:open|close|quit|shut(?: down)?|exit|stop|launch|start|kholo|install|publish|deploy|search(?: for)?|google|delete|remove|read|create|make|build)\s+(?:the\s+|a\s+|my\s+)?(.+)$/i.exec(text) || /\b(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel)\s+(?:kholo|band karo)\b/i.exec(text);
-  if (after) return after[1].trim().replace(/\s+(kholo|khol do|band karo|band kar do)$/i, "").slice(0, 80);
+  if (after) {
+    let target = after[1].trim().replace(/\s+(kholo|khol do|band karo|band kar do)$/i, "");
+    if (kind === "open-app" || kind === "close-app")
+      // "could you please open Chrome for me?" — the app is
+      // Chrome, never "Chrome for me" (executor app table miss).
+      target = target.replace(/[?.!]+$/, "")
+        .replace(/\s+(for me|please|yar|yaar|zara|now|abhi|jaldi)$/i, "")
+        .replace(/\s+(for me|please)$/i, "").trim();
+    return target.slice(0, 80);
+  }
   return undefined;
 }
 
@@ -670,7 +680,7 @@ export function isExplicitActionCommand(raw: string): boolean {
   if (!t || isNegatedCommand(t) || isHowToQuestion(t)) return false;
   if (/^(remember|yaad rakho|yaad kar lo|note kar lo|note karo)\b/.test(t)
       && !/\b(open|kholo|khol do|click|search|dhundo|play|chalao)\b/.test(t)) return false;
-  const site = "(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm|chrome|browser|website|site|page|project|repo|dashboard|deployments?)";
+  const site = "(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva|npm|chrome|browser|website|site|page|project|repo|dashboard|deployments?)";
   if (new RegExp(`\\b(open|kholo|khol do|khol kar|khol ke|launch|go to|visit)\\b[^.]*\\b${site}\\b`).test(t)) return true;
   if (new RegExp(`\\b${site}\\b[^.]*\\b(kholo|khol do|open karo|open kar do)\\b`).test(t)) return true;
   if (/\b(click|dabao)\b[^.]*\b(button|link|project|repo|card|deployments?|settings|sign in|login)\b/.test(t)) return true;
@@ -695,6 +705,7 @@ export function planFromMini(
   // Mini must never turn a negated or how-to sentence into
   // the action it mentions ("don't play…", "how to pay…").
   if (isNegatedCommand(request) || isHowToQuestion(request)) return null;
+  if (isConversationTalk(request) && !isExplicitActionCommand(request)) return { kind: "conversation", request, summary: conversationReply(request) };
   const mk = (kind: VoiceIntentKind, scope: PcScope, target?: string): VoiceActionPlan => {
     const plan = applyChromeDestination({
       kind, request, target, scope, risk: SCOPE_RISK[scope],
@@ -949,7 +960,7 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   // Decision routing wins for PC work the old rules sent to
   // chat/search: files/programs/system run via hidden terminal.
   if (route.surface === "pc-terminal"
-      && ["greeting", "question", "unknown", "search-web", "conversation", "open-app"].includes(plan.kind)) {
+      && ["greeting", "question", "unknown", "search-web", "conversation"].includes(plan.kind)) {
     plan = { ...plan, kind: "pc-terminal", target: plan.request,
       scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
       summary: isRomanUrdu(plan.request)
@@ -967,6 +978,7 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   const request = clean(raw);
   const text = request.toLowerCase();
   if (!request) return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+  if (isConversationTalk(request) && !isExplicitActionCommand(request)) return { kind: "conversation", request, summary: conversationReply(request) };
   // Live Mode first: "live mode chalao" must not fall into
   // learning/camera/conversation routes.
   const liveModeEarly = parseLiveModeCommand(request);
@@ -1035,7 +1047,34 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // for the words. Exa search itself routes search-web with a
   // clean query; the desktop host answers via approved Exa MCP
   // instead of Google unless Google was explicitly asked.
-  if (/\bcanva\b/i.test(text) && /\b(mcp|connect|discover|sign ?in|login|add|karo|lagao)\b/i.test(text)) {
+  // Canva design work (poster/design/banner…) is a Canva MCP
+  // create-design task, never local image generation and never
+  // connect guidance. The desktop host runs the approved MCP
+  // tools and returns the edit link; without that host the
+  // summary stays honest.
+  // Browser vs MCP: "Canva kholo / poster kholo" (open, no
+  // create verb) and explicit Chrome/browser asks open
+  // canva.com; only create asks go to Canva MCP.
+  const canvaCreate = /\b(banao|bana do|banado|create|make|generate|design karo|chahiye)\b/i.test(text);
+  const canvaOpenOnly = /\b(khol\w*|open|launch)\b/i.test(text) && !canvaCreate;
+  const canvaBrowser = /\b(chrome|browser)\b/i.test(text) && /\b(khol\w*|open|launch)\b/i.test(text);
+  if (/\bcanva\b/i.test(text) && (canvaOpenOnly || canvaBrowser)) {
+    return { kind: "open-website", request, target: "https://www.canva.com",
+      destination: /\bchrome\b/i.test(text) ? "chrome" : undefined, scope: "browser.use",
+      risk: SCOPE_RISK["browser.use"],
+      summary: isRomanUrdu(request) ? "Canva browser mein khol raha hun." : "Opening Canva in the browser.",
+      reason: "Canva open request: browser, not MCP design creation." };
+  }
+  if (/\bcanva\b/i.test(text)
+      && /\b(poster|design|banner|flyer|presentation|slides?|social post|instagram post|logo|thumbnail|cover)\b/i.test(text)
+      && /\b(banao|bana do|create|make|generate|mein|main|par|pe|design karo|chahiye)\b/i.test(text)) {
+    return { kind: "canva-design", request, target: request,
+      summary: isRomanUrdu(request)
+        ? "Canva mein design bana raha hun MCP se — edit link dunga, random tasveer nahi banaunga."
+        : "Creating that design in Canva via MCP — I'll give you the edit link, no random image substitute.",
+      reason: "Canva-named design request: approved Canva MCP create-design tool, poll async job, verify text/mascot, return edit link." };
+  }
+  if (/\bcanva\b/i.test(text) && /\b(mcp|connect|discover|sign ?in|login|add)\b/i.test(text)) {
     return { kind: "greeting", request, summary: isRomanUrdu(request)
       ? "Canva MCP Settings → MCP Servers mein add karo: naam canva, address https://mcp.canva.com/mcp — phir Discover tools dabao, Canva ki apni sign-in page tumhare browser mein khulegi, sign in karte hi tools aa jayenge. Password Kelik ko kabhi nahi milta."
       : "Add Canva in Settings → MCP Servers: name canva, address https://mcp.canva.com/mcp — then press Discover tools. Canva's own sign-in page opens in your browser; after sign-in the tools appear. Kelik never sees your password." };
@@ -1480,24 +1519,24 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // "open chrome and use chatgpt" (Zain PC): Chrome is the
   // destination, ChatGPT is the site — never an app named
   // "Chrome and use chatgpt" sent to the terminal.
-  const chromeSite = /^(?:open|launch|start)\s+(?:google\s+)?chrome\s+(?:and\s+)?(?:use|open|go to|kholo)?\s*(chatgpt|claude|vercel|github|gitlab|youtube|gmail|facebook|instagram|tiktok|netflix|spotify web|whatsapp web|google drive|google calendar|google)\b/i.exec(text)
-    || /^(?:google\s+)?chrome\s+(?:kholo|khol do|open karo)\s+(?:aur\s+)?(chatgpt|claude|vercel|github|youtube|gmail|facebook|instagram)\b/i.exec(text);
+  const chromeSite = /^(?:open|launch|start)\s+(?:google\s+)?chrome\s+(?:and\s+)?(?:use|open|go to|kholo)?\s*(chatgpt|claude|canva|vercel|github|gitlab|youtube|gmail|facebook|instagram|tiktok|netflix|spotify web|whatsapp web|google drive|google calendar|google)\b/i.exec(text)
+    || /^(?:google\s+)?chrome\s+(?:kholo|khol do|open karo)\s+(?:aur\s+)?(chatgpt|claude|canva|vercel|github|youtube|gmail|facebook|instagram)\b/i.exec(text);
   if (chromeSite) {
-    const siteUrls: Record<string,string> = { chatgpt:"https://chatgpt.com", claude:"https://claude.ai", vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", youtube:"https://www.youtube.com", gmail:"https://mail.google.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", tiktok:"https://www.tiktok.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", "whatsapp web":"https://web.whatsapp.com", "google drive":"https://drive.google.com", "google calendar":"https://calendar.google.com", google:"https://www.google.com" };
+    const siteUrls: Record<string,string> = { chatgpt:"https://chatgpt.com", claude:"https://claude.ai", canva:"https://www.canva.com", vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", youtube:"https://www.youtube.com", gmail:"https://mail.google.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", tiktok:"https://www.tiktok.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", "whatsapp web":"https://web.whatsapp.com", "google drive":"https://drive.google.com", "google calendar":"https://calendar.google.com", google:"https://www.google.com" };
     const site = (chromeSite[1] as string).toLowerCase();
     return { kind: "open-website", request, target: siteUrls[site], destination: "chrome" as const,
       scope: "browser.use", risk: SCOPE_RISK["browser.use"],
       summary: `Opening ${chromeSite[1]} in your Chrome.`,
       reason: "Open Chrome and use a named site: Chrome is destination, site is target." };
   }
-  const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|vercel|github|gitlab|npm|stack overflow|chatgpt|claude|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
+  const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|vercel|github|gitlab|npm|stack overflow|chatgpt|claude|canva|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
   // A second action after the service ("open youtube and
   // subscribe") is not done by opening alone — let the rules
   // below run that action instead of claiming open = done.
   const webRemainder = webService ? text.slice(webService[0].length) : "";
   const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|find|dhundo|dhund|open|kholo|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
   if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
-    const urls: Record<string,string> = { vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", npm:"https://www.npmjs.com", "stack overflow":"https://stackoverflow.com", chatgpt:"https://chatgpt.com", claude:"https://claude.ai", tiktok:"https://www.tiktok.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", "whatsapp web":"https://web.whatsapp.com", gmail:"https://mail.google.com", "google drive":"https://drive.google.com", "google calendar":"https://calendar.google.com", "geo news":"https://www.geo.tv", twitter:"https://x.com", x:"https://x.com", linkedin:"https://www.linkedin.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", "google images":"https://images.google.com", google:"https://www.google.com" };
+    const urls: Record<string,string> = { vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", npm:"https://www.npmjs.com", "stack overflow":"https://stackoverflow.com", chatgpt:"https://chatgpt.com", claude:"https://claude.ai", canva:"https://www.canva.com", tiktok:"https://www.tiktok.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", "whatsapp web":"https://web.whatsapp.com", gmail:"https://mail.google.com", "google drive":"https://drive.google.com", "google calendar":"https://calendar.google.com", "geo news":"https://www.geo.tv", twitter:"https://x.com", x:"https://x.com", linkedin:"https://www.linkedin.com", netflix:"https://www.netflix.com", "spotify web":"https://open.spotify.com", "google images":"https://images.google.com", google:"https://www.google.com" };
     const svcName = (webService[2] as string).toLowerCase();
     const googleService = ["gmail", "google drive", "google calendar"].includes(svcName);
     return { kind: "open-website", request, target: urls[svcName],
@@ -1550,9 +1589,9 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   // chrome mein", "search youtube in my chrome".
   // "search vercel and open vercel": the goal is opening the
   // named site itself, not reading Google results about it.
-  const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(text);
+  const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|canva|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(text);
   if (searchOpen) {
-    const urls2: Record<string,string> = { vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", chatgpt:"https://chatgpt.com", claude:"https://claude.ai", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com" };
+    const urls2: Record<string,string> = { vercel:"https://vercel.com", github:"https://github.com", gitlab:"https://gitlab.com", chatgpt:"https://chatgpt.com", claude:"https://claude.ai", canva:"https://www.canva.com", youtube:"https://www.youtube.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com" };
     const svc2 = (searchOpen[1] as string).toLowerCase();
     return { kind: "open-website", request, target: urls2[svc2],
       ...( /\bchrome\b/i.test(text) ? { destination: "chrome" as const } : {}),
@@ -1565,12 +1604,12 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
     .replace(/\bchrome\s+(pe|par|mein|main|me)\b/gi, " ")
     .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(google\s+)?chrome\b/gi, " ")
     .replace(/\s+/g, " ").trim();
-  const searchService = /^(?:search|searh|serach|google)\s+(youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
-    || /^(youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
+  const searchService = /^(?:search|searh|serach|google)\s+(youtube|vercel|github|canva|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
+    || /^(youtube|vercel|github|canva|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
     // "mere chrome mein youtube kholo" = open YouTube there.
-    || /^(google images|youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
+    || /^(google images|youtube|vercel|github|canva|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
   if (searchService) {
-    const urls: Record<string,string> = { youtube:"https://www.youtube.com", vercel:"https://vercel.com", github:"https://github.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", spotify:"https://open.spotify.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com", whatsapp:"https://web.whatsapp.com", "google images":"https://images.google.com", google:"https://www.google.com" };
+    const urls: Record<string,string> = { youtube:"https://www.youtube.com", vercel:"https://vercel.com", github:"https://github.com", canva:"https://www.canva.com", facebook:"https://www.facebook.com", instagram:"https://www.instagram.com", gmail:"https://mail.google.com", tiktok:"https://www.tiktok.com", spotify:"https://open.spotify.com", netflix:"https://www.netflix.com", linkedin:"https://www.linkedin.com", whatsapp:"https://web.whatsapp.com", "google images":"https://images.google.com", google:"https://www.google.com" };
     const svc = (searchService[1] as string).toLowerCase();
     return { kind: "open-website", request, target: urls[svc], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
       summary: `Opening ${searchService[1]} for you.`, reason: "Named service opens directly." };
@@ -1796,6 +1835,7 @@ export const NO_PERMISSION_KINDS: ReadonlySet<VoiceIntentKind> = new Set([
   "play-song", "play-game", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
   "create-website", "edit-website", "read-file", "write-file", "network-devices",
   "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page", "pc-terminal",
+  "canva-design",
 ]);
 
 export function handleVoiceUtterance(sessionIn: VoiceSession, raw: string, now: number = Date.now()): VoiceTurn {
@@ -2311,6 +2351,49 @@ export function voiceInterfaceHtml(version = ""): string {
   body.light .topbar{background:#fff6ea}
   @media(max-width:640px){body{padding-left:12px;padding-right:12px}}
 
+  /* Final audit 2026-12-17: fixed full-width header, mascot centred
+     in the pill, themed scrollbars, light-mode gaps, version bar */
+  :root{color-scheme:dark}
+  body.light{color-scheme:light}
+  body{padding-top:178px}
+  .topbar{position:fixed;top:0;left:0;right:var(--kelik-panel-w,0px);z-index:60;width:auto;max-width:none;margin:0;padding:12px 24px 10px;background:#000;border-bottom:1px solid #1d1d20}
+  body.light .topbar{background:#fff6ea;border-bottom:1px solid #f0ddc2}
+  #kelikPill{margin-top:44px;justify-self:center}
+  .pillVersion{color:#8e8e93;font-size:11.5px;font-weight:600;letter-spacing:.04em;margin-top:3px}
+  body.light .pillVersion{color:#8a7a63}
+  #log{margin-top:6px}
+  #brainLine{display:none!important}
+  #chatSidebar{box-shadow:none}
+  body.sidebar-open #chatSidebar{box-shadow:18px 0 50px rgba(0,0,0,.45)}
+  @media(min-width:900px){body.sidebar-open .topbar{left:330px}}
+  @media(max-width:640px){body{padding-top:168px}.topbar{padding:10px 12px 8px}}
+  *{scrollbar-width:thin;scrollbar-color:#3a3a3e #000}
+  body.light *{scrollbar-color:#d8b98f #fff6ea}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:#000}
+  ::-webkit-scrollbar-thumb{background:#3a3a3e;border-radius:999px;border:2px solid #000}
+  ::-webkit-scrollbar-thumb:hover{background:#55555c}
+  body.light ::-webkit-scrollbar-track{background:#fff6ea}
+  body.light ::-webkit-scrollbar-thumb{background:#d8b98f;border-color:#fff6ea}
+  body.light ::-webkit-scrollbar-thumb:hover{background:#c9a876}
+  body.light #stepLog{background:#fffdf8;border-color:#f0ddc2;color:#52665a}
+  body.light #brainLine{color:#52665a!important}
+  body.light .side-note,body.light .sideLabel{color:#6f7d72}
+  body.light #closeSidebar{background:#fffdf8;color:#17352b;border:1px solid #f0ddc2}
+  body.light #testMic,body.light #testMouse,body.light #openBrowser,body.light #testVoice{background:#fffdf8;color:#17352b;border:1px solid #f0ddc2}
+  body.light .paintCard{background:#fffdf8;border-color:#f0ddc2}body.light .paintTitle{color:#17352b}
+  body.light .paintBtn{background:#17352b;color:#fff}body.light .paintBtn.alt{background:#ffedd6;color:#17352b}
+  body.light #attachPreview .chip{background:#fffdf8;border-color:#f0ddc2}body.light #attachPreview .fname{color:#52665a}
+  body.light .bubble .md a{color:#c2410c}body.light .bubble.user .md a{color:#ffd9a8}
+  body.light .bubble .md code{background:rgba(23,53,43,.1)}body.light .bubble .md pre{background:#17352b;color:#fff6ea}
+  body.light .bubble .optBtn:active{background:#ffedd6}
+  body.light #heard{color:#6f7d72}
+  #secureOrigin{color:inherit!important}
+  body:not(.light) #secureInput{background:#26262a!important;border-color:#3a3a3e!important;color:#fff!important}
+  body.light #secureInput{background:#fff6ea!important;color:#17352b!important}
+  #kelikLibrary input[type=date]{color-scheme:dark}
+  body.light #kelikLibrary input[type=date]{color-scheme:light}
+
   /* Full game screen (Zain: khelni chat mein nahi hogi) */
   #gameScreen{display:none;position:fixed;inset:0;box-sizing:border-box;width:100%;z-index:90;background:#0b0b0c;color:#fff;overflow-y:auto;padding:0 16px 40px}
   #gameScreen.open{display:block}
@@ -2330,19 +2413,18 @@ export function voiceInterfaceHtml(version = ""): string {
 </style>
 </head>
 <body>
-<div class="topbar"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div id="kelikPill"><div class="pillName">Kelik</div><div class="pillState" id="pillState">Ready to help</div></div><div class="topActions"><button id="callTopBtn" type="button" aria-label="Call Kelik" title="Call Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button></div></div>
+<div class="topbar"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div id="kelikPill">${kelikMascotSvg('id="mascot" data-state="idle"')}<div class="pillName">Kelik</div><div class="pillState" id="pillState">Ready to help</div><div class="pillVersion" id="versionBar">${version ? `Kelik version ${version}` : ""}</div></div><div class="topActions"><button id="callTopBtn" type="button" aria-label="Call Kelik" title="Call Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button></div></div>
 <div id="giftPanel" role="dialog" aria-label="Share Kelik"><h2>Share Kelik</h2><p>Send Kelik to a friend. Copy the link and share it anywhere.</p><p id="giftMsg" style="min-height:20px"></p><div class="row"><button id="giftCopy" type="button">Copy link</button><button id="giftClose" type="button">Close</button></div></div>
 <div id="sidebarScrim"></div>
 <aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Kelik</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><div class="sideLabel">Tabs</div>
 <button class="sideTab active" id="tabMainChat" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Main chat</button>
-<a class="sideTab" id="tabStudio" href="/studio-create"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Studio</a>
+<button class="sideTab" id="tabBrowser" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Browser</button>
 <button class="sideTab" id="tabGames" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg>Games</button>
 <a class="sideTab" id="tabRobot" href="/robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg>Robot</a>
 <button class="sideTab" id="tabLibrary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>Library</button>
 <div class="sideLabel">More</div><button class="sideTab" id="themeBtn" type="button" aria-label="Switch to light view" title="Light view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span>Dark / light view</span></button><button class="sideTab" id="giftBtn" type="button" aria-label="Share Kelik" title="Share Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4"/><path d="M12 8v13M5 12v9h14v-9M12 8s-4.5.2-4.5-2.2C7.5 3.6 10 3 11 4c1.2 1.2 1 4 1 4zm0 0s4.5.2 4.5-2.2C16.5 3.6 14 3 13 4c-1.2 1.2-1 4-1 4z"/></svg><span>Share Kelik</span></button><button id="newChat" type="button">+ New chat</button><div class="sideLabel">Side chats</div><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a><a id="sidebarRobot" href="/robot">Robot Simulator</a><div class="sideFoot"><a class="footBtn" id="footSettings" href="/settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a><input id="chatSearch" placeholder="Search chats" aria-label="Search chats"><button class="footBtn" id="footNewChat" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></button></div></aside>
 <h1>Kelik Voice</h1>
 <p class="sub">Tap the coral call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
-${kelikMascotSvg('id="mascot" data-state="idle"')}
 <div id="brainLine" style="color:#52665a;font-weight:600;margin-top:6px">Ready</div>
 <div id="engineLine">Kelik${version ? ` ${version}` : ""} · Tap call to start listening</div>
 <div id="stateLine" style="color:#e85d3d;font-weight:700">● Ready</div>
@@ -2386,7 +2468,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 
 <nav id="bottomNav" aria-label="Kelik tabs">
 <button id="navChat" class="active" type="button" aria-label="Main chat" title="Main chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></button>
-<button id="navStudio" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+<button id="navBrowser" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
 <button id="navGames" type="button" aria-label="Games" title="Games"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg></button>
 <button id="navRobot" type="button" aria-label="Robot" title="Robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg></button>
 <button id="navLibrary" type="button" aria-label="Library" title="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></button>
@@ -2677,12 +2759,18 @@ function closeGameScreen(){if(gameTickTimer){clearInterval(gameTickTimer);gameTi
 var kelikScene=null;
 function showSceneScreen(scene){kelikScene=scene;var ss=document.getElementById("sceneScreen");ss.classList.add("open");document.body.style.overflow="hidden";
  document.getElementById("sceneTitle").textContent=scene.title||"3D scene";
- document.getElementById("sceneFrame").srcdoc=scene.html||""}
+ var fr=document.getElementById("sceneFrame");
+ fr.onload=function(){try{var w=fr.contentWindow;
+   if(w&&w.__kelikSceneReady&&w.__kelikSceneVerified){var objs=Object.keys(w.__kelikSceneObjects||{}).filter(function(k){return w.__kelikSceneObjects[k]>0});
+     document.getElementById("sceneTitle").textContent=(scene.title||"3D scene")+" — verified: "+objs.join(", ")}
+   else document.getElementById("sceneTitle").textContent=(scene.title||"3D scene")+" — objects verify nahi hue, dobara bolo";
+ }catch(e){}};
+ fr.srcdoc=scene.html||""}
 function closeSceneScreen(){document.getElementById("sceneScreen").classList.remove("open");document.getElementById("sceneFrame").srcdoc="";document.body.style.overflow=""}
 document.getElementById("sceneBack").addEventListener("click",closeSceneScreen);
 document.getElementById("sceneDownload").addEventListener("click",function(){if(!kelikScene)return;window.location.href="/api/scene3d/download?prompt="+encodeURIComponent(kelikScene.prompt||kelikScene.title)});
 function gameMove(move){fetch("/api/game-move",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({move:move})})
-  .then(function(r){return r.json()}).then(function(d){if(d&&(d.reply||d.boardHtml))showGameScreen(d.reply,d.boardHtml)}).catch(function(){})}
+  .then(function(r){return r.json()}).then(function(d){if(d&&d.boardHtml)showGameScreen(d.reply,d.boardHtml);else if(d&&d.reply){closeGameScreen();document.getElementById("gameStatus").textContent=d.reply}}).catch(function(){})}
 document.getElementById("gameBack").addEventListener("click",closeGameScreen);
 window.kelikOpenGames=function(){gameMove("start:menu")};
 function send(payload,heard,typed){
@@ -2719,7 +2807,8 @@ function send(payload,heard,typed){
       if(currentChatId!==sentChatId){statusEl.textContent="Reply doosri chat mein save ho gaya hai.";return Promise.resolve()}
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
       if(data.scene){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",data.reply,null,false,turnId?turnId+":agent":null);showSceneScreen(data.scene);heardEl.textContent="";statusEl.textContent="3D scene tayyar hai.";return typed?Promise.resolve():speak(data.reply)}
-      if(data.boardHtml||(data.plan&&data.plan.kind==="game")){bubble("user",heard,null,false,turnId?turnId+":user":null);showGameScreen(data.reply,data.boardHtml||"");heardEl.textContent="";statusEl.textContent="Game screen khul gayi hai — click karke khelo.";return typed?Promise.resolve():speak(data.reply)}
+      if(data.boardHtml){bubble("user",heard,null,false,turnId?turnId+":user":null);showGameScreen(data.reply,data.boardHtml);heardEl.textContent="";statusEl.textContent="Game screen khul gayi hai — click karke khelo.";return typed?Promise.resolve():speak(data.reply)}
+      if(data.plan&&data.plan.kind==="game")closeGameScreen();
       show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       var scr=data.secureCardRequest||(data.execution&&data.execution.secureCardRequest);if(scr&&scr.nonce&&scr.origin){window.secureCardRequest=scr;var so=document.getElementById("secureOrigin");if(so)so.textContent="For: "+(scr.service?scr.service+" — ":"")+scr.origin+" ("+(scr.destination==="chrome"?"your Chrome":"Kelik Browser")+")"+(scr.submit?" — login will be pressed":" — login will not be pressed");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
@@ -3273,7 +3362,7 @@ mic.addEventListener("click",function(){continuous?stopContinuous():startContinu
 var engineLine=document.getElementById("engineLine"),levelWrap=document.getElementById("levelWrap"),levelBar=document.getElementById("levelBar");
 var loopGen=0,whisperMode=false,testMode=false,micStream=null,audioCtx=null,analyser=null,processor=null;
 var speaking=false,speechChunks=[],silenceMs=0,speechMs=0,noiseFloor=0.01,transcribing=false,lastHeardText="";
-var utteranceDuringSpeech=false,utterancePeakRms=0,loudMs=0,pendingDuringSpeech=false,lastLoudChunk=0,partialAt=0,transcribeQueue=[];
+var utteranceDuringSpeech=false,utterancePeakRms=0,loudMs=0,pendingDuringSpeech=false,lastLoudChunk=0,partialAt=0,transcribeQueue=[],preChunks=[],partialBusy=false,engineKnownInstalled=false;
 function setEngineLine(text){if(engineLine)engineLine.textContent=text}
 function versionLabel(){var m=/Kelik Voice ([0-9.]+)/.exec(document.title);return m?("Kelik "+m[1]):"Kelik"}
 function encodeWav(chunks,sampleRate){
@@ -3290,17 +3379,17 @@ function encodeWav(chunks,sampleRate){
   var bytes=new Uint8Array(buf),bin="";for(i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
   return btoa(bin);
 }
-function drainTranscribeQueue(){var n=transcribeQueue.shift();if(n)setTimeout(function(){transcribeUtterance(n[0],n[1])},10)}
-function transcribeUtterance(chunks,sampleRate){
+function drainTranscribeQueue(){var n=transcribeQueue.shift();if(n)setTimeout(function(){transcribeUtterance(n[0],n[1],n[2])},10)}
+function transcribeUtterance(chunks,sampleRate,duringSpeechFlag){
   if(!chunks.length)return;
-  if(transcribing){transcribeQueue.push([chunks,sampleRate]);return}
+  if(transcribing){transcribeQueue.push([chunks,sampleRate,duringSpeechFlag]);return}
   transcribing=true;statusEl.textContent="Heard you — understanding…";
   fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(chunks,sampleRate)})},45000)
     .then(function(r){return r.json()})
     .then(function(d){
       transcribing=false;drainTranscribeQueue();
       if(d&&d.text){
-        var duringSpeech=pendingDuringSpeech;pendingDuringSpeech=false;
+        var duringSpeech=!!duringSpeechFlag;
         if(isOwnEcho(d.text)){
           // Kelik heard its own speaker voice. Never stop the
           // call or the reply for that — just keep listening.
@@ -3354,6 +3443,7 @@ function startCapture(){
           // Freeze the noise floor while Kelik speaks: its own
           // speaker voice must not raise the bar for the user.
           if(!inEchoWindow)noiseFloor=noiseFloor*0.95+rms*0.05;
+          preChunks.push(new Float32Array(input));if(preChunks.length>8)preChunks.shift();
           var startBar=inEchoWindow?Math.max(0.045,noiseFloor*5):Math.max(0.018,noiseFloor*3.2);
           if(rms>startBar){
             // Energy alone NEVER stops Kelik: native Windows
@@ -3361,7 +3451,7 @@ function startCapture(){
             // echoCancellation cannot remove it from the mic and
             // Kelik's own voice easily crosses any loudness bar.
             // Capture as a candidate; the transcript decides.
-            speaking=true;speechChunks=[new Float32Array(input)];speechMs=frameMs;silenceMs=0;
+            speaking=true;speechChunks=preChunks.slice();preChunks=[];speechMs=frameMs;silenceMs=0;
             utteranceDuringSpeech=inEchoWindow;utterancePeakRms=rms;loudMs=0;
             if(!kelikSpeaking){statusEl.textContent="● Hearing you…";setState("Listening")}
             if(liveTalk){var lf=captureFrame();if(lf)liveFrame=lf}
@@ -3373,26 +3463,26 @@ function startCapture(){
         // Interim transcript for long sentences: show words
         // while he is still speaking (display only, the final
         // transcript still decides). Skipped if Whisper busy.
-        if(speechMs>1000&&speechMs-partialAt>800&&!transcribing&&!kelikSpeaking){
-          partialAt=speechMs;
+        if(speechMs>1000&&speechMs-partialAt>1200&&!transcribing&&!partialBusy&&!kelikSpeaking){
+          partialAt=speechMs;partialBusy=true;
           var snap=speechChunks.slice(0,lastLoudChunk+1);
           fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(snap,rate),partial:true})},20000)
             .then(function(r){return r.json()})
-            .then(function(d){if(d&&d.text&&speaking)statusEl.textContent="● Hearing: "+d.text.slice(0,90)})
-            .catch(function(){});
+            .then(function(d){partialBusy=false;if(d&&d.text&&speaking)statusEl.textContent="● Hearing: "+d.text.slice(0,90)})
+            .catch(function(){partialBusy=false});
         }
         if(rms>utterancePeakRms)utterancePeakRms=rms;
         // No energy barge-in: Kelik's own speaker voice crosses
         // any loudness bar (Zain: "apni voice na sunny"). Only a
         // transcript that is NOT Kelik's own words interrupts.
         if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
-        if((silenceMs>240&&speechMs>200)||speechMs>12000){
+        if((silenceMs>240&&speechMs>200)||speechMs>20000){
           // Trim trailing silence chunks: Whisper gets only the
           // spoken part, so it answers sooner.
           var chunks=speechChunks.slice(0,lastLoudChunk+2);
           speaking=false;speechChunks=[];silenceMs=0;speechMs=0;lastLoudChunk=0;partialAt=0;
-          pendingDuringSpeech=utteranceDuringSpeech;utteranceDuringSpeech=false;
-          transcribeUtterance(chunks,rate);
+          pendingDuringSpeech=utteranceDuringSpeech;var during=pendingDuringSpeech;utteranceDuringSpeech=false;
+          transcribeUtterance(chunks,rate,during);
         }
       };
       return true;
@@ -3431,8 +3521,9 @@ function pollEngineInstall(){
   }).catch(function(){setTimeout(pollEngineInstall,3000)});
 }
 function bootEngine(){
+  if(engineKnownInstalled){if(continuous)startWhisper();return}
   fetch("/api/engine").then(function(r){return r.json()}).then(function(d){
-    if(d&&d.installed){if(continuous)startWhisper();return}
+    if(d&&d.installed){engineKnownInstalled=true;if(continuous)startWhisper();return}
     if(d&&d.available){
       setEngineLine(versionLabel()+" · Downloading hearing engine (about "+(d.downloadMb||69)+" MB, once)… Windows fallback listening meanwhile");
       fetch("/api/engine/install",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){});
@@ -3502,8 +3593,7 @@ var tr=document.getElementById("testRow"),sb=document.getElementById("chatSideba
   function library(){var side=$("chatSidebar");if(!document.body.classList.contains("sidebar-open")){var b=$("chatsBtn");if(b)b.click()}var list=$("chatList");if(list)list.scrollIntoView({block:"start"});var q=$("chatSearch");if(q)q.focus()}
   function mainChat(){closeSide();var box=$("typeBox");if(box)box.focus();window.scrollTo(0,document.body.scrollHeight)}
   var map={tabMainChat:mainChat,navChat:mainChat,tabGames:games,navGames:games,tabLibrary:library,navLibrary:library,
-    navStudio:function(){closeSide();ask("open browser")},navRobot:function(){location.href="/robot"}};
-  Object.keys(map).forEach(function(id){var el=$(id);if(el)el.onclick=map[id]});
+    tabBrowser:function(){closeSide();ask("open browser")},navBrowser:function(){closeSide();ask("open browser")},navRobot:function(){location.href="/robot"}};
   var footNew=$("footNewChat");if(footNew)footNew.onclick=function(){var n=$("newChat");if(n)n.click()};
   var search=$("chatSearch");if(search)search.oninput=function(){var q=search.value.toLowerCase();document.querySelectorAll(".chat-row").forEach(function(r){r.style.display=r.textContent.toLowerCase().indexOf(q)>=0?"":"none"})};
   // Option buttons inside agent bubbles send that choice (dashed buttons in design)
@@ -3511,7 +3601,7 @@ var tr=document.getElementById("testRow"),sb=document.getElementById("chatSideba
 })();
 
   // Dark/light toggle, persisted (Zain)
-  (function(){function apply(t){document.body.classList.toggle("light",t==="light");var b=document.getElementById("themeBtn");if(b){b.setAttribute("aria-label",t==="light"?"Switch to dark view":"Switch to light view");b.title=t==="light"?"Dark view":"Light view"}}
+  (function(){function apply(t){document.body.classList.toggle("light",t==="light");document.documentElement.style.colorScheme=t==="light"?"light":"dark";try{if(window.kelikDesktop&&window.kelikDesktop.setTheme)window.kelikDesktop.setTheme(t)}catch(e){}var b=document.getElementById("themeBtn");if(b){b.setAttribute("aria-label",t==="light"?"Switch to dark view":"Switch to light view");b.title=t==="light"?"Dark view":"Light view"}}
     var saved="dark";try{saved=localStorage.getItem("kelik-theme")||"dark"}catch(e){}
     apply(saved);
     var btn=document.getElementById("themeBtn");if(btn)btn.onclick=function(){var next=document.body.classList.contains("light")?"dark":"light";try{localStorage.setItem("kelik-theme",next)}catch(e){}apply(next)};
@@ -3568,7 +3658,7 @@ body.light #kelikLibrary{background:#f7f3ea;color:#17352b}
 <script>
 (function(){
 if(window.__kelikLibrary)return;window.__kelikLibrary=true;
-var items={},order=[],filter="all",current=null,db=null;
+var items={},order=[],filter="all",current=null,db=null,lastHarvestAt=0;
 function deleted(){try{return JSON.parse(localStorage.getItem("kelik-library-deleted")||"{}")}catch(e){return{}}}
 function hash(s){var h=0,i;var sample=s.length+":"+s.slice(0,200)+":"+s.slice(-200);for(i=0;i<sample.length;i++){h=((h<<5)-h+sample.charCodeAt(i))|0}return "img"+(h>>>0).toString(36)+s.length.toString(36)}
 function openDb(cb){if(db)return cb(db);if(!window.indexedDB)return cb(null);
@@ -3587,7 +3677,7 @@ function add(src,dir,name,caption,at){
   if(deleted()[id]||items[id])return;
   var it={id:id,src:src,dir:dir==="sent"?"sent":"received",name:String(name||"kelik-image.jpg").slice(0,120),
     caption:String(caption||"").slice(0,300),at:at||Date.now()};
-  items[id]=it;order.push(id);persist(it);
+  items[id]=it;order.push(id);if(src.indexOf("blob:")!==0)persist(it);
   if(document.getElementById("kelikLibrary").classList.contains("open"))render();
 }
 window.kelikLibraryAdd=add;
@@ -3644,6 +3734,7 @@ function harvestDom(root){
 }
 function harvestDesktopChats(){
   if(location.protocol==="file:")return;
+  if(Date.now()-lastHarvestAt<60000)return;lastHarvestAt=Date.now();
   fetch("/api/chats").then(function(r){return r.ok?r.json():null}).then(function(d){
     if(!d||!Array.isArray(d.chats))return;
     d.chats.slice(0,50).forEach(function(c){

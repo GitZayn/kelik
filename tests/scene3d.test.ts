@@ -95,3 +95,34 @@ describe("car/road + requested objects (Zain screenshot 2026-12-17)", () => {
     }
   });
 });
+
+describe("exact objects audit fixes (2026-12-17 final)", () => {
+  it("car + road + school all requested and verified together", () => {
+    for (const p of ["3d car in road near school banao", "3d school bus banao",
+                     "ek 3d scene banao school ka, sarak par laal gari"]) {
+      const c = S.parseScene(p);
+      expect(c.template, p).toBe("school");
+      const kinds = c.requested.map((r: any) => r.kind);
+      expect(kinds, p).toContain("school");
+      expect(kinds.some((k: string) => ["car", "bus"].includes(k)), p).toBe(true);
+      expect(S.verifyScene(c, S.buildSceneHtml(p)).ok, p).toBe(true);
+    }
+    const c = S.parseScene("3d car in road near school banao");
+    expect(c.requested.map((r: any) => r.kind)).toEqual(
+      expect.arrayContaining(["car", "road", "school"]));
+  });
+  it("van and bike are requested objects with builders", () => {
+    for (const [p, kind] of [["3d van on road banao", "van"],
+                             ["3d motorcycle on road banao", "bike"]] as const) {
+      const c = S.parseScene(p);
+      expect(c.requested.map((r: any) => r.kind), p).toContain(kind);
+      expect(S.verifyScene(c, S.buildSceneHtml(p)).ok, p).toBe(true);
+    }
+  });
+  it("verifyScene rejects html missing the embedded request/builder", () => {
+    const c = S.parseScene("3d car in road near school banao");
+    expect(S.verifyScene(c, "<html>no scene</html>").ok).toBe(false);
+    const html = S.buildSceneHtml("3d car in road near school banao");
+    expect(S.verifyScene(c, html.replace('"kind":"school"', '"kind":"x"')).ok).toBe(false);
+  });
+});

@@ -65,13 +65,43 @@ const GUARDED_KINDS = {
 const GUARDED_LABEL_RE = /\b(pay|payment|checkout|buy now|place order|confirm order|delete|remove|erase|send|post|publish|submit|transfer|upload|download|install|bhejo|delete karo|khareedo)\b/i;
 const CAPTCHA_RE = /\b(not a robot|verify you are human|captcha)\b/i;
 
+/* Everyday run-command forms are ordinary work, not guarded
+ * shell: an app launch dressed as a command ("start chrome",
+ * "chrome.exe" — the executor reroutes it to open-app, no
+ * dialog, no CLIXML) and read-only inspection commands
+ * (ipconfig/dir/echo/…). Anything with shell plumbing
+ * (| & ; > < ` $( ) or a destructive/install verb stays
+ * guarded and needs the user's one-time approval. */
+const READ_ONLY_COMMANDS = new Set([
+  "ipconfig", "ifconfig", "dir", "ls", "echo", "whoami", "hostname",
+  "systeminfo", "tasklist", "ver", "date", "time", "pwd", "get-date",
+  "get-childitem", "get-psdrive", "get-computerinfo", "nslookup",
+]);
+function isOrdinaryCommand(raw) {
+  const cmd = String(raw || "").trim()
+    .replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "")
+    .replace(/;+$/, "").trim();
+  if (!cmd || /[|&<>`\n]|\$\(/.test(cmd)) return false;
+  if (/\b(delete|remove|erase|del|rm|rmdir|format|install|uninstall|shutdown|restart|kill|taskkill|stop-process|set-executionpolicy|reg\s+(add|delete)|net\s+user)\b/i.test(cmd))
+    return false;
+  // App launch: start / Start-Process / open / launch <one app|url>
+  if (/^(?:start|start-process)\s+(?:-filepath\s+)?(?:""\s+|''\s+)?[a-z0-9][a-z0-9._-]*$/i.test(cmd)) return true;
+  if (/^(?:open|launch)\s+[a-z0-9][a-z0-9 ._-]*$/i.test(cmd)) return true;
+  // Bare known app name / .exe typed as a command.
+  if (/^(chrome|msedge|edge|notepad|calculator|calc|mspaint|paint|explorer|winword|excel|powerpnt)(\.exe)?$/i.test(cmd)) return true;
+  const first = cmd.split(/\s+/)[0].toLowerCase().replace(/\.exe$/, "");
+  return READ_ONLY_COMMANDS.has(first);
+}
+
 function classifyAction(action = {}) {
   const kind = String(action.kind || action.type || "").toLowerCase();
   const label = String(action.label || action.targetLabel || "");
   // Typing into a sensitive field: hard block, no approval path.
   if ((kind === "type" || kind === "keyboard" || kind === "open-and-type" || kind === "fill-form")
       && ((action.field && isSensitiveField(action.field))
-        || isSensitiveField({ label: `${label} ${action.target || ""}` })))
+        // fill-form target is a details JSON the executor strips
+        // to non-sensitive keys; its keys are not a field label.
+        || (kind !== "fill-form" && isSensitiveField({ label: `${label} ${action.target || ""}` }))))
     return { level: "user-step", category: "sensitive-field",
       reason: "Password, OTP aur card field mein Kelik likh hi nahi sakta — I will never type passwords, OTPs or card details. Ye step tumhara hai." };
   if (kind === "click" && CAPTCHA_RE.test(label))
@@ -83,6 +113,15 @@ function classifyAction(action = {}) {
     return { level: "block", category: "payment",
       reason: "Kelik never makes payments or checks out for you. Your money stays under your control." };
   let category = GUARDED_KINDS[kind] || null;
+  if (kind === "run-command" && isOrdinaryCommand(action.target || label))
+    category = null;
+  // Terminal route must not launder a guarded action: a
+  // pc-terminal plan whose request deletes/installs is guarded
+  // exactly like delete-file/install-software. A model-supplied
+  // approved:true on the plan is worth nothing here either.
+  if (!category && kind === "pc-terminal"
+      && /\b(delete|remove|erase|hatao|mita|install|uninstall)\b/i.test(`${label} ${action.target || ""} ${action.request || ""}`))
+    category = /\b(install|uninstall)\b/i.test(`${label} ${action.request || ""}`) ? "install" : "delete";
   if (!category && (kind === "mouse" || kind === "click") && GUARDED_LABEL_RE.test(`${label} ${action.target || ""}`))
     category = "guarded-click";
   if (!category && kind === "fill-form" && action.submit === true) category = "submit";
@@ -101,7 +140,11 @@ function classifyAction(action = {}) {
 function actionFingerprint(action = {}) {
   const parts = [action.kind || action.type || "", action.target || "",
     action.label || action.target || "", action.amount || "", action.recipient || "",
-    hostOf(action.url || ""), action.file || ""]
+    hostOf(action.url || ""), action.file || "",
+    // Body/subject/value are part of the exact action: approval
+    // for one draft must not authorise a changed draft.
+    action.body || "", action.message || "", action.text || "",
+    action.subject || "", action.value || ""]
     .map((p) => String(p).trim().toLowerCase());
   return crypto.createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
 }
@@ -122,6 +165,8 @@ function approvalSummary(action = {}, category = "") {
  * cannot mint one: `approved: true` in a plan is ignored. */
 const approvals = new Map();
 function issueApproval(action, opts = {}) {
+  const nowMs = opts.now ?? Date.now();
+  for (const [k, v] of approvals) if (v.expiresAt < nowMs) approvals.delete(k);
   const id = crypto.randomBytes(16).toString("hex");
   const token = { id, fingerprint: actionFingerprint(action),
     category: classifyAction(action).category,
@@ -266,9 +311,17 @@ function checkDataTransfer({ fromUrl = "", toUrl = "", dataKind = "personal", ap
   return { allowed: false, askUser: true,
     message: `${from} ka data ${to} par tumhari ijazat ke baghair nahi bhejun ga. Kuch nahi bheja.` };
 }
+const SECOND_LEVEL_SUFFIXES = new Set(["co.uk", "org.uk", "me.uk", "ac.uk", "gov.uk",
+  "com.au", "net.au", "org.au", "co.nz", "com.br", "com.pk", "org.pk", "co.in",
+  "com.cn", "co.jp", "co.kr", "com.tr", "co.za", "com.mx", "com.ar", "com.sg"]);
 function registrable(host) {
-  const parts = String(host || "").split(".").filter(Boolean);
-  return parts.length <= 2 ? parts.join(".") : parts.slice(-2).join(".");
+  const parts = String(host || "").toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) return parts.join(".");
+  // evil.co.uk is NOT bank.co.uk: co.uk is a public suffix, so
+  // the registrable domain is three labels, not two.
+  if (SECOND_LEVEL_SUFFIXES.has(parts.slice(-2).join(".")))
+    return parts.slice(-3).join(".");
+  return parts.slice(-2).join(".");
 }
 function checkDomain({ url = "", expectedHost = "", purpose = "login" } = {}) {
   let u;
@@ -336,9 +389,9 @@ function createCheckpoint(saved = {}) {
 }
 
 module.exports = {
-  redactText, hostOf, isSensitiveField, classifyAction,
+  redactText, hostOf, isSensitiveField, classifyAction, isOrdinaryCommand,
   actionFingerprint, approvalSummary, issueApproval,
   consumeApproval, guardAction, createBudget, createStop,
   raceStop, createActionLog, inspectPageText, INJECTION_RE,
-  checkDataTransfer, checkDomain, resolveChoice, createCheckpoint,
+  checkDataTransfer, checkDomain, resolveChoice, createCheckpoint, registrable,
 };

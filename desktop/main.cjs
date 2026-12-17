@@ -20,7 +20,7 @@
  * - Nothing is sent to any Kelik server. Your voice session,
  *   permissions and data stay on your computer.
  */
-const { app, BrowserWindow, screen, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, net, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, screen, WebContentsView, ipcMain, Menu, Notification, Tray, desktopCapturer, dialog, globalShortcut, nativeImage, nativeTheme, net, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, copyFileSync, statSync } = require("node:fs");
 const { createHash } = require("node:crypto");
@@ -118,11 +118,15 @@ let extensionBridge = null;
  * extension was not in the installer at all — Chrome kept an
  * old folder forever and the cursor never arrived. */
 function syncExtensionFolder() {
+  const dest = path.join(app.getPath("userData"), "kelik-extension");
   try {
+    // Installer layout: extraResources ships ../extension as
+    // resources/kelik-extension (manifest.json inside it). The
+    // Load-unpacked folder is that kelik-extension folder — never
+    // the parent resources folder, which has no manifest.
     const src = [path.join(process.resourcesPath || "", "kelik-extension"),
       path.join(__dirname, "..", "extension")].find((d) => existsSync(path.join(d, "manifest.json")));
-    if (!src) return "";
-    const dest = path.join(app.getPath("userData"), "kelik-extension");
+    if (!src) return existsSync(path.join(dest, "manifest.json")) ? dest : "";
     const copy = (from, to) => {
       mkdirSync(to, { recursive: true });
       for (const name of readdirSync(from)) {
@@ -132,7 +136,7 @@ function syncExtensionFolder() {
     };
     copy(src, dest);
     return dest;
-  } catch { return ""; }
+  } catch { return existsSync(path.join(dest, "manifest.json")) ? dest : ""; }
 }
 let extensionFolder = "";
 function getExtensionBridge() {
@@ -502,7 +506,7 @@ function openStudioPanel(brief) {
   if (!mainWindow) return false;
   const [w] = mainWindow.getSize();
   if (w < 1320) mainWindow.setSize(1500, Math.max(780, mainWindow.getSize()[1]));
-  const url = localUrl + "studio-create?brief=" + encodeURIComponent(String(brief || "").slice(0, 1500));
+  const url = localUrl + "studio-create?panel=1&brief=" + encodeURIComponent(String(brief || "").slice(0, 1500));
   if (!browserPanel) {
     browserPanel = new WebContentsView({
       webPreferences: { preload: path.join(__dirname, "preload.cjs"),
@@ -517,9 +521,22 @@ function openStudioPanel(brief) {
   mainWindow.focus();
   return true;
 }
+// Window border/frame follows the in-app dark/light view, and
+// the title bar always carries the version (Zain final audit).
+ipcMain.on("kelik:theme", (_event, theme) => {
+  const light = theme === "light";
+  try { nativeTheme.themeSource = light ? "light" : "dark"; } catch {}
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.setBackgroundColor(light ? "#fff6ea" : "#000000"); } catch {}
+    try { mainWindow.setTitle(`Kelik ${kelikVersion()}`); } catch {}
+  }
+});
 ipcMain.on("kelik:browser-panel", (_event, msg) => {
   if (!msg) return;
   if (msg.action === "close") closeKelikBrowserPanel();
+  // Sidebar Studio opens as a closable side panel over chat,
+  // never replacing the chat window (Zain: band nahi hota tha).
+  if (msg.action === "open-studio") openStudioPanel(msg.brief || "");
   if (msg.action === "take-control") setBrowserOwner("user").catch(() => {});
   if (msg.action === "give-control") setBrowserOwner("kelik").catch(() => {});
   if (msg.action === "control-state") pushBrowserControlState();
@@ -1647,15 +1664,19 @@ async function runApprovedPlan(plan) {
 }
 
 function createWindow() {
+  try { nativeTheme.themeSource = "dark"; } catch {}
   mainWindow = new BrowserWindow({
     width: 980,
     height: 780,
     minWidth: 420,
     minHeight: 560,
-    title: APP_NAME,
+    title: `Kelik ${kelikVersion()}`,
     icon: iconPath(),
-    backgroundColor: "#fff6ea",
-    autoHideMenuBar: false,
+    // Dark is the default view: frame/background match it from
+    // first paint (no cream border flash); light toggle re-syncs
+    // via the kelik:theme IPC above.
+    backgroundColor: "#000000",
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

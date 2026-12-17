@@ -126,7 +126,8 @@ describe("parallel tasks, separate tabs (Zain loop fix)", () => {
     // Mirror selection must not overwrite the working tab
     expect(bg).not.toContain("mirrorTabId = tab.id; kelikTabId = tab.id");
     const html = voiceInterfaceHtml("3.20.61");
-    expect(html).toContain('id="stopTaskBtn"');
+    expect(html).toContain('id="stopTaskStack"');
+    expect(html).toContain('className="stopTaskBtn"');
     expect(html).toContain("/api/task/stop");
   });
 });

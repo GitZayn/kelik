@@ -79,6 +79,7 @@ function combinedPlayQuery(request) {
 const NAMED_SITES = [
   [/\bchatgpt\b/i, "https://chatgpt.com/"],
   [/\bclaude\b/i, "https://claude.ai/"],
+  [/\bcanva\b/i, "https://www.canva.com/"],
   [/\bvercel\b/i, "https://vercel.com/"],
   [/\bgithub\b/i, "https://github.com/"],
   [/\bgitlab\b/i, "https://gitlab.com/"],
@@ -97,7 +98,7 @@ const NAMED_SITES = [
   [/\bwhatsapp\b/i, "https://web.whatsapp.com/"],
 ];
 function namedSiteFromRequest(request) {
-  const t = String(request || "");
+  const t = String(request || "").replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ");
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
   for (const [re, url] of NAMED_SITES) if (re.test(t)) return url;
   return null;
@@ -295,7 +296,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.5");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.6");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -429,9 +430,11 @@ function createExtensionBridge(options = {}) {
     // queued ones never reach Chrome; waiting ones stop being
     // awaited so the step loop ends now, not at its timeout.
     let dropped = 0;
+    let wasWaiting = false;
     for (const entry of [...queue, ...waiting.values()]) {
       if (entry.taskId === taskId) {
         dropped += 1;
+        if (waiting.has(entry.id)) wasWaiting = true;
         if (typeof entry.settle === "function")
           entry.settle({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
         else {
@@ -441,6 +444,14 @@ function createExtensionBridge(options = {}) {
         }
       }
     }
+    // Notify the extension too: a command already executing in
+    // Chrome must stop/release, not only queued ones. Fire and
+    // forget; its result is not awaited by the stopped task.
+    // Only notify when a command was already sent/executing.
+    // A merely queued command was dropped above; queueing a
+    // cancel notice would jump ahead of the next task's work.
+    if (wasWaiting && (tokenHash || typeof options.sendCommand === "function"))
+      command({ type: "cancel-task", taskId }, 10000).catch(() => {});
     return dropped;
   }
   const snapshot = async (cmd) => {
@@ -448,6 +459,7 @@ function createExtensionBridge(options = {}) {
     const r = await command({ type: "read-page",
       taskId: cmd && typeof cmd.taskId === "number" ? cmd.taskId : undefined,
       useCurrentTab: Boolean(cmd && cmd.useCurrentTab),
+      useOpenedTab: Boolean(cmd && cmd.useOpenedTab),
       __signal: cmd ? cmd.__signal : undefined }, 10000);
     return r && r.ok ? r.page : null;
   };
@@ -680,8 +692,11 @@ function createExtensionBridge(options = {}) {
     }
     // Zain rule: Kelik works in its OWN tab (Kelik group);
     // user tabs untouched unless explicitly "current/this tab".
-    const explicitCurrentTab = Boolean(plan.resumeState) || plan.__tabChoice === "same"
+    const explicitCurrentTab = Boolean(plan.resumeState)
       || /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
+    // Tab-choice "same" means the already-OPENED Kelik tab,
+    // never whatever user tab happens to be active now.
+    const useOpenedTab = plan.__tabChoice === "same";
     // One task at a time: this plan's task signal cancels every
     // step when a newer command arrives. First site-open of a
     // task uses a FRESH Kelik tab — never the previous task's
@@ -690,11 +705,11 @@ function createExtensionBridge(options = {}) {
     const signal = task ? task.signal : null;
     if (signal && signal.aborted)
       return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
-    let freshTabPending = !explicitCurrentTab;
+    let freshTabPending = !explicitCurrentTab && !useOpenedTab;
     const actOwn = (cmd) => {
       const freshTab = Boolean(freshTabPending && cmd.type === "open-url");
       if (freshTab) freshTabPending = false;
-      return act({ ...cmd, useCurrentTab: explicitCurrentTab, freshTab,
+      return act({ ...cmd, useCurrentTab: explicitCurrentTab, useOpenedTab, freshTab,
         taskId: task ? task.id : undefined, __signal: signal });
     };
     const target = String(plan.target || "").trim();
@@ -710,7 +725,7 @@ function createExtensionBridge(options = {}) {
         return { ok: Boolean(r.ok), error: r.message };
       },
       snapshot: async (hint) => {
-        const r = await command({ useCurrentTab: explicitCurrentTab, type: "read-page", taskId: task ? task.id : undefined, __signal: signal, snapshotOpts: { taskHint: hint || "" } }, 15000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, useOpenedTab, useOpenedTab, type: "read-page", taskId: task ? task.id : undefined, __signal: signal, snapshotOpts: { taskHint: hint || "" } }, 15000);
         return r && r.ok ? r.page : null;
       },
       clickElement: async (id, label, el) => {
@@ -733,7 +748,7 @@ function createExtensionBridge(options = {}) {
       reload: async () => actOwn({ type: "reload" }),
       back: async () => actOwn({ type: "back" }),
       tryCaptchaCheckbox: async () => {
-        const r = await command({ useCurrentTab: explicitCurrentTab, type: "captcha-checkbox", taskId: task ? task.id : undefined, __signal: signal }, 20000);
+        const r = await command({ useCurrentTab: explicitCurrentTab, useOpenedTab, useOpenedTab, type: "captcha-checkbox", taskId: task ? task.id : undefined, __signal: signal }, 20000);
         return r && typeof r === "object" ? r : { attempted: false, solved: false };
       },
       fillForm: async (details) => {
@@ -830,7 +845,7 @@ function createExtensionBridge(options = {}) {
       }));
     }
     if (plan.kind === "search-web") {
-      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(request);
+      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|canva|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(request);
       if (searchOpen) {
         const siteUrl2 = namedSiteFromRequest(`open ${searchOpen[1]}`);
         if (siteUrl2) {
@@ -905,7 +920,7 @@ function createExtensionBridge(options = {}) {
         await actOwn({ type: "word-game-cookie-reject" }).catch(() => null);
         let state = null;
         for (let i = 0; i < 4; i++) {
-          const shot = await command({ useCurrentTab: explicitCurrentTab,
+          const shot = await command({ useCurrentTab: explicitCurrentTab, useOpenedTab,
             type: "word-game-screenshot", taskId: task ? task.id : undefined,
             __signal: signal }, 30000).catch(() => null);
           if (!shot || !shot.ok || !shot.dataUrl || typeof reader !== "function")
@@ -930,7 +945,7 @@ function createExtensionBridge(options = {}) {
       const result = await gameWords.playWordsStepByStep({
         readState,
         drag: async (points) => {
-          const r = await command({ useCurrentTab: explicitCurrentTab,
+          const r = await command({ useCurrentTab: explicitCurrentTab, useOpenedTab,
             type: "word-game-drag",
             points: wordAdapter.interpolatePath(points, 24),
             taskId: task ? task.id : undefined, __signal: signal }, 60000);
@@ -968,7 +983,7 @@ function createExtensionBridge(options = {}) {
         // "click sign in in my chrome" -> "sign in";
         // "chrome mein sign in click karo" -> "sign in".
         const label = m[1].toLowerCase()
-          .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(and|aur|phir|then)\s+/, "")
+          .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva)\s+(and|aur|phir|then)\s+/, "")
           .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
           .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
           .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")

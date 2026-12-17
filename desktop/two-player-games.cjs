@@ -286,9 +286,12 @@ function boardHtml(g) {
   }
   if (g.type === "chess") {
     let cells = "";
+    const targets = g.pendingFrom
+      ? new Set(chLegal(g, true).filter((mv) => sqName(mv.from) === g.pendingFrom).map((mv) => mv.to)) : new Set();
     for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
       const i = sq(f, r), p = g.board[i], light = (f + r) % 2 === 0;
-      cells += `<button data-move="${sqName(i)}" aria-label="${sqName(i)}${p !== "." ? " " + CH_NAMES[p.toLowerCase()] : ""}" style="aspect-ratio:1;font-size:26px;border:none;outline:${g.pendingFrom === sqName(i) ? "3px solid #f59e0b" : "none"};outline-offset:-3px;background:${light ? "#e8e0cc" : "#7a9a6d"};color:${isWhite(p) ? "#fff" : "#111"};text-shadow:0 0 2px #000;cursor:pointer;padding:0">${p === "." ? "" : CH_GLYPH[p]}</button>`;
+      const mark = targets.has(i) ? `<span style="display:block;width:34%;height:34%;margin:auto;border-radius:50%;background:rgba(20,120,60,.55);pointer-events:none"></span>` : "";
+      cells += `<button data-move="${sqName(i)}" aria-label="${sqName(i)}${p !== "." ? " " + CH_NAMES[p.toLowerCase()] : ""}${targets.has(i) ? " legal move" : ""}" style="aspect-ratio:1;font-size:26px;border:none;outline:${g.pendingFrom === sqName(i) ? "3px solid #f59e0b" : targets.has(i) && p !== "." ? "3px solid #14803c" : "none"};outline-offset:-3px;background:${light ? "#e8e0cc" : "#7a9a6d"};color:${isWhite(p) ? "#fff" : "#111"};text-shadow:0 0 2px #000;cursor:pointer;padding:0">${p === "." ? mark : CH_GLYPH[p]}</button>`;
     }
     const lvl = CHESS_LEVELS[g.level] ? g.level : "medium";
     const lvlBtns = Object.keys(CHESS_LEVELS).map((k) =>
@@ -436,7 +439,9 @@ function endGame(state, type, result, ur, detail) {
     : result === "kelik" ? (ur ? "Main jeet gaya! Agli dafa pakka." : "I win this one. Good game!")
     : (ur ? "Barabar ho gaya." : "It is a draw.");
   const reply = `${detail ? detail + " " : ""}${line} Score — You ${s.user} · Kelik ${s.kelik}${["ttt","chess","connect4","quiz","rps"].includes(type) ? ` · Draws ${s.draws}` : ""}. ${ur ? "Dobara khelne ke liye Rematch par click karo." : "Tap Rematch to play again."}`;
-  const html = boardHtml(state.game);
+  // Finished board: no autotick (snake/car timer must stop),
+  // Rematch / Games menu stay clickable.
+  const html = boardHtml(state.game).replace(/\sdata-autotick="[^"]*"/g, "");
   state.lastType = type; state.game = null;
   return { reply, state, boardHtml: html, kind: "game" };
 }
@@ -461,7 +466,7 @@ function handleCommand(text, state) {
     : /\b(rock paper scissors|pathar kagaz qainchi)\b/.test(low) ? "rps"
     : /\b(dice|paasa|pasa)\b/.test(low) && /\b(play|khelo|khel|start|shuru|game|race|mere sath|with me)\b/.test(low) ? "dice"
     : /\b(number guessing|guessing game|number socho|andaza lagao|guess the number)\b/.test(low) ? "guess"
-    : /\b(two.?player|mere sath game|game khelo mere sath|play (a )?game with me|game khelte hain)\b/.test(low) ? "menu"
+    : /\b(two.?player|mere sath game|game khelo mere sath|play (a )?game with me|game khelte hain|games? khelo|games? kholo|open games?|play games?|koi game|game start karo|games? menu)\b/.test(low) ? "menu"
     : null;
   const levelMatch = /^level:(easy|medium|hard|expert)$/.exec(low)
     || (/(chess|shatranj|level)/.test(low) ? /\b(easy|medium|hard|expert|asaan|mushkil)\b/.exec(low) : null);
@@ -469,9 +474,15 @@ function handleCommand(text, state) {
     const map = { asaan: "easy", mushkil: "hard" };
     const lvl = map[levelMatch[1]] || levelMatch[1];
     state.chessLevel = lvl;
-    if (g && g.type === "chess") g.level = lvl;
-    return { reply: ur ? `Chess level ${CHESS_LEVELS[lvl].label} kar diya, yaad rahega.` : `Chess level set to ${CHESS_LEVELS[lvl].label}. I will remember it.`,
-      state, boardHtml: g && g.type === "chess" ? boardHtml(g) : "", kind: "game" };
+    if (g && g.type === "chess") { g.level = lvl;
+      return { reply: ur ? `Chess level ${CHESS_LEVELS[lvl].label} kar diya, yaad rahega.` : `Chess level set to ${CHESS_LEVELS[lvl].label}. I will remember it.`,
+        state, boardHtml: boardHtml(g), kind: "game" }; }
+    // No chess on screen: "chess level hard karo" opens chess at
+    // that level on the game screen (never a blank screen). A
+    // bare level word during another game only remembers it.
+    if (!g || /\b(chess|shatranj)\b/.test(low)) return startGame("chess", state, ur);
+    return { reply: ur ? `Chess level ${CHESS_LEVELS[lvl].label} yaad kar liya.` : `Chess level ${CHESS_LEVELS[lvl].label} remembered.`,
+      state, boardHtml: boardHtml(g), kind: "game" };
   }
   const clickStart = /^start:(ttt|chess|dice|guess|ludo|connect4|word|memory|snake|car|quiz|rps|menu)$/.exec(low);
   if (clickStart && clickStart[1] !== "menu") return startGame(clickStart[1], state, ur);
@@ -523,20 +534,32 @@ function handleCommand(text, state) {
   }
 
   if (g.type === "chess") {
-    // tap-two-squares support: single square selects, next completes
+    // Click-only tap-two-squares: tap your own (white) piece to
+    // select/reselect, tap a highlighted square to move, tap the
+    // selected piece again to deselect. Empty/black square first
+    // never becomes a selection; illegal destination keeps the
+    // selection and answers with click guidance, never typing.
     const squares = low.match(/[a-h][1-8]/g) || [];
     let moveText = t;
     if (squares.length === 1 && !/\b(pawn|knight|bishop|rook|queen|king)\b/.test(low)) {
-      if (g.pendingFrom && g.pendingFrom !== squares[0]) { moveText = `${g.pendingFrom} to ${squares[0]}`; g.pendingFrom = null; }
-      else { g.pendingFrom = squares[0];
-        return { reply: ur ? `${squares[0]} chuna. Ab jahan chalana hai wahan click karo.` : `${squares[0]} selected. Now click where it goes.`, state, boardHtml: boardHtml(g), kind: "game" }; }
+      const clicked = squares[0], piece = g.board[parseSq(clicked)];
+      if (piece !== "." && isWhite(piece)) {
+        if (g.pendingFrom === clicked) { g.pendingFrom = null;
+          return { reply: ur ? "Selection khatam. Apne mohre par click karo." : "Deselected. Tap one of your pieces.", state, boardHtml: boardHtml(g), kind: "game" }; }
+        g.pendingFrom = clicked;
+        return { reply: ur ? `${clicked} chuna. Ab chamakte khane par click karo.` : `${clicked} selected. Now tap a highlighted square.`, state, boardHtml: boardHtml(g), kind: "game" };
+      }
+      if (!g.pendingFrom)
+        return { reply: ur ? "Pehle apne safed mohre par click karo, phir jahan chalana hai wahan." : "Tap one of your white pieces first, then tap where it goes.", state, boardHtml: boardHtml(g), kind: "game" };
+      moveText = `${g.pendingFrom} to ${clicked}`;
     }
     const m = chParseUserMove(g, moveText);
     if (!m) {
       if (/\b[a-h][1-8]\b/.test(low) || /\b(castle|pawn|knight|bishop|rook|queen|king)\b/.test(low))
-        return { reply: ur ? "Ye chaal nahi chal sakti. Sahi chaal bolo, jaise 'e2 to e4'." : "That move is not legal. Try a move like 'e2 to e4'.", state, boardHtml: boardHtml(g), kind: "game" };
+        return { reply: ur ? "Ye chaal nahi chal sakti. Chamakta khana click karo, ya dusra mohra chuno." : "That move is not legal. Tap a highlighted square, or tap another piece.", state, boardHtml: boardHtml(g), kind: "game" };
       return null;
     }
+    g.pendingFrom = null;
     if (m.ambiguous) return { reply: (ur ? "Konsa wala? " : "Which one? ") + m.ambiguous.map((x) => sqName(x.from)).join(" ya "),
       state, boardHtml: boardHtml(g), kind: "game" };
     const afterUser = chApply(g, m);

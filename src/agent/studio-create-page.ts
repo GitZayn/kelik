@@ -117,7 +117,17 @@ $("build").addEventListener("click",function(){
       :("Could not save: "+((d&&d.error)||"unknown error"));
   }).catch(function(e){$("status").textContent="Could not save: "+e.message;});
 });
-$("close").addEventListener("click",function(){
-  if(window.kelikDesktop&&window.kelikDesktop.browserPanel)window.kelikDesktop.browserPanel({action:"close"});});
+// Close must ALWAYS work (Zain 2026-12-17: Studio khula to
+// band nahi hota tha). In the desktop side panel the bridge
+// closes the panel; opened full-window from the sidebar there
+// is no panel, so go back to chat instead of doing nothing.
+function closeStudio(){
+  var inPanel=/[?&]panel=1\\b/.test(location.search);
+  if(inPanel&&window.kelikDesktop&&window.kelikDesktop.browserPanel){
+    window.kelikDesktop.browserPanel({action:"close"});return;}
+  location.href="/";
+}
+$("close").addEventListener("click",closeStudio);
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeStudio()});
 </script></body></html>`;
 }

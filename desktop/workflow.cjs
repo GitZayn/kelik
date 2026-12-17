@@ -18,7 +18,8 @@
  */
 const MAX_TRIES_PER_STEP = 3;
 
-const APPROVAL_RE = /\b(send|email|message|post|publish|pay|payment|buy|purchase|order|delete|remove|submit|transfer|bhejo|bhej|post karo|khareedo|delete karo|mita)\b/i;
+// Verbs only: "open gmail / read email" is not a send.
+const APPROVAL_RE = /\b(send|post|publish|pay|payment|buy|purchase|order|delete|remove|submit|transfer|upload|download|install|bhejo|bhej|post karo|khareedo|delete karo|mita)\b/i;
 const USER_STEP_RE = /\b(password|otp|one[- ]time code|verification code|card number|cvv|captcha|passkey|two-factor|2fa)\b/i;
 const SECRET_RE = /\b(password|otp|card|cvv|token|secret)\b/i;
 
@@ -77,8 +78,27 @@ function verifyCondition(condition, before, after) {
   }
   const text = String((after && (after.text || after.title || after.url || after.message)) || "").toLowerCase();
   const target = String(condition.target || "").toLowerCase();
-  if (condition.id === "page-open" && target)
-    return { verified: text.includes(target.split(/\s+/)[0]), evidence: `screen shows: ${text.slice(0, 120)}` };
+  const explicit = Boolean(after && after.verification && after.verification.verified === true);
+  if (condition.id === "page-open" && target) {
+    // Host or full target, never just its first word ("open
+    // google drive" is not verified by the word google alone
+    // on some other page).
+    let host = "";
+    try { host = new URL(target).hostname.replace(/^www\./, ""); } catch {}
+    const hit = host ? text.includes(host) : text.includes(target);
+    return { verified: hit, evidence: `screen shows: ${text.slice(0, 120)}` };
+  }
+  if (condition.id === "message-sent")
+    return { verified: explicit || /\b(message sent|sent|email sent|bhej diya|ho gaya)\b/.test(text),
+      evidence: explicit ? after.verification.evidence : `screen shows: ${text.slice(0, 120)}` };
+  if (condition.id === "post-visible")
+    return { verified: explicit || Boolean(target && text.includes(target)),
+      evidence: explicit ? after.verification.evidence : `screen shows: ${text.slice(0, 120)}` };
+  if (["created-verified", "deleted-verified", "download-complete"].includes(condition.id))
+    // ok:true alone is not proof for these; the executor must
+    // carry explicit verification evidence.
+    return { verified: explicit,
+      evidence: explicit ? after.verification.evidence : `no explicit proof for ${condition.id}` };
   return { verified: !!(after && after.ok && !(after.verification && after.verification.verified === false)),
     evidence: (after && after.verification && after.verification.evidence) || condition.proof };
 }
@@ -92,6 +112,8 @@ async function runStep(step, tries, opts = {}) {
     const t = tries[i];
     if (t.blind) { attempts.push({ name: t.name, skipped: "blind click nahi" }); continue; }
     const r = await t.run();
+    if (opts.isStopped && opts.isStopped())
+      return { ok: false, stopped: true, attempts, message: "Stop kaha gaya, foran band." };
     attempts.push({ name: t.name, ok: !!r.ok });
     if (r.ok) return { ok: true, attempts, result: r };
     if (r.userStep) return { ok: false, userStep: true, attempts, result: r };

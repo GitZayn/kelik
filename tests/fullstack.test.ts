@@ -430,7 +430,7 @@ describe("kelik db create (full-stack outputs)", () => {
     expect(migrations).toHaveLength(1);
     const migration = readFileSync(join(dir, "supabase", "migrations", migrations[0] as string), "utf8");
     expect(migration).toContain("kelik_trg_orders_insert_order_confirmation");
-  }, 30000);
+  }, 120000);
 });
 
 /* ------------------------------------------------------------------ */

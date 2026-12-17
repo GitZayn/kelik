@@ -45,7 +45,7 @@ export function normalizeLongMemory(input: unknown): LongMemoryState {
     items: Array.isArray(s.items)
       ? s.items
           .filter((i: any) => i && typeof i.text === "string" && i.text.trim())
-          .slice(0, 500)
+          .slice(-500)
           .map((i: any) => ({
             id: typeof i.id === "string" ? i.id.slice(0, 64) : `mem-${Math.abs(hash(i.text))}`,
             kind: KINDS.includes(i.kind) ? i.kind : "fact",
@@ -97,6 +97,7 @@ export function editLongMemoryItem(
   if (!existing) return { state, edited: false, reason: "That memory no longer exists." };
   const text = patch.text === undefined ? existing.text : patch.text.trim().slice(0, 500);
   if (!text) return { state, edited: false, reason: "A memory cannot be empty — delete it instead." };
+  if (isSecretLike(text)) return { state, edited: false, reason: "Passwords, codes and card/ID numbers are never saved to memory." };
   const kind = patch.kind === undefined ? existing.kind : patch.kind;
   if (!KINDS.includes(kind)) return { state, edited: false, reason: "That memory kind is not valid." };
   if (state.items.some((i) => i.id !== id && i.text.toLowerCase() === text.toLowerCase())) {
@@ -173,8 +174,10 @@ export function longMemoryContext(state: LongMemoryState, now: number = Date.now
   const retentionDays = normalizeRetentionDays(state.retentionDays);
   return state.items
     .filter((i) => !isExpiredLongMemoryItem(i, now, retentionDays))
+    .slice(-40)
     .map((i) => `- (${i.kind}) ${i.text}`)
-    .join("\n");
+    .join("\n")
+    .slice(0, 4000);
 }
 
 /** Four memory categories, kept separate from the knowledge base:
@@ -210,15 +213,15 @@ export function extractDurableFacts(raw: string): DurableFact[] {
     ?? /\bmy name is\s+([a-z][a-z .'-]{0,40}?)(?:,| and |\.|$)/i.exec(t)
     ?? /\bcall me\s+([a-z][a-z .'-]{0,40}?)(?:,|\.|$)/i.exec(t)
     ?? /\bmujhe\s+([a-z][a-z .'-]{0,40}?)\s+bulao\b/i.exec(t);
-  if (name) { const v = cleanValue(name[1]); if (v && !/^(kya|what)$/i.test(v)) facts.push({ key: "name", kind: "fact", value: v, text: `User's name is ${v}` }); }
+  if (name) { const v = cleanValue(name[1]); if (v && !/^(kya|what|when|if|later|back|tomorrow)\b/i.test(v) && v.split(/\s+/).length <= 4) facts.push({ key: "name", kind: "fact", value: v, text: `User's name is ${v}` }); }
   const biz = /\b(?:mera business|meri company|mera kaam)\s+(.+?)\s+hai\b/i.exec(t)
     ?? /\bmy (?:business|company) is\s+(.+?)(?:,|\.|$)/i.exec(t)
     ?? /\bi run\s+(.+?)(?:,|\.|$)/i.exec(t);
-  if (biz) { const v = cleanValue(biz[1]); if (v) facts.push({ key: "business", kind: "project", value: v, text: `User's business is ${v}` }); }
+  if (biz) { const v = cleanValue(biz[1]); if (v && !/^(a |an |the )?(fever|temperature|late|out of|low on)\b/i.test(v)) facts.push({ key: "business", kind: "project", value: v, text: `User's business is ${v}` }); }
   const pref = /\bmujhe\s+(.+?)\s+pasand hai\b/i.exec(t)
     ?? /\bi (?:prefer|like)\s+(.+?)(?:,|\.|$)/i.exec(t)
     ?? /\bhamesha\s+(.+?)\s+(?:jawab|reply|answer)\b/i.exec(t);
-  if (pref) { const v = cleanValue(pref[1]); if (v) facts.push({ key: `preference:${slug(v)}`, kind: "preference", value: v, text: `User prefers ${v}` }); }
+  if (pref) { const v = cleanValue(pref[1].replace(/\s+(?:and|aur|phir|then)\s+(?:open|kholo|play|chalao|search|make|create|banao|send|bhej).*/i, "")); if (v) facts.push({ key: `preference:${slug(v)}`, kind: "preference", value: v, text: `User prefers ${v}` }); }
   const dec = /\b(?:maine|hum ne|we|i) (?:decide kiya|decided)(?: hai)?(?: ke| that)?\s+(.+?)(?:\.|$)/i.exec(t)
     ?? /\bfinal decision\s*:\s*(.+?)(?:\.|$)/i.exec(t);
   if (dec) { const v = cleanValue(dec[1]); if (v) facts.push({ key: `decision:${slug(v)}`, kind: "fact", value: v, text: `Decision: ${v}` }); }
@@ -257,7 +260,9 @@ export function recallDurableMemory(state: LongMemoryState, raw: string): { repl
   const clean = normalizeLongMemory(state);
   const urdu = urduLike(t);
   const forget = /\b(?:bhool jao|forget)(?:\s+ke|\s+that)?\s+(.+)$/i.exec(t) ?? /\b(.+?)\s+bhool jao$/i.exec(t);
-  if (forget) {
+  // "forget it, open YouTube" is a dismissal + action, not a
+  // memory delete — never swallow the action clause.
+  if (forget && !/^(it|that|this)\b/i.test(forget[1].trim())) {
     const what = forget[1].toLowerCase();
     const key = /naam|name/.test(what) ? "name" : /business|company/.test(what) ? "business" : null;
     const items = clean.items.filter((i) => key ? i.key !== key : !i.text.toLowerCase().includes(what.replace(/^(mera|meri|my)\s+/, "").trim()));

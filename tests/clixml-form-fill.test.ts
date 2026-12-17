@@ -16,6 +16,8 @@ import { naturalReply, stripCommandLog } from "../src/agent/reply-style.js";
 const require = createRequire(import.meta.url);
 const { executePlan, cleanCommandOutput, appLaunchFromCommand } =
   require("../desktop/execute.cjs");
+const { isOrdinaryCommand, classifyAction: guardClassify } =
+  require("../desktop/guardrails.cjs");
 const { buildFillFormScript } = require("../desktop/form-filler.cjs");
 const { createExtensionBridge } = require("../desktop/extension-bridge.cjs");
 
@@ -62,6 +64,17 @@ describe("CLIXML never reaches the user", () => {
     expect(appLaunchFromCommand("ipconfig", "win32")).toBeNull();
     expect(appLaunchFromCommand("echo hello", "win32")).toBeNull();
     expect(appLaunchFromCommand("dir C:\\", "win32")).toBeNull();
+  });
+
+  it("guardrails: app-launch/read-only commands ordinary, destructive guarded", () => {
+    for (const c of ["start chrome", "chrome.exe", "ipconfig", "echo hello", "dir C:\\"])
+      expect(isOrdinaryCommand(c), c).toBe(true);
+    for (const c of ["del file.txt", "ipconfig | del x", "npm install x", "format C:"])
+      expect(isOrdinaryCommand(c), c).toBe(false);
+    expect(guardClassify({ kind: "run-command", target: "start chrome" }).level).toBe("allow");
+    expect(guardClassify({ kind: "run-command", target: "del file.txt" }).level).toBe("approval");
+    // Voice open-app target never carries politeness filler.
+    expect(parseVoiceIntent("Kelik, could you please open Chrome for me?").target).toBe("Chrome");
   });
 
   it("'start chrome' as run-command: no dialog, no raw output, natural reply", async () => {

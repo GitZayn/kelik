@@ -1020,6 +1020,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             try {
               const sr = scene3d.handleCommand(data.text.trim(), { threeUrl: "/vendor/three.min.js", lastScenePrompt });
               if (sr && sr.scene) lastScenePrompt = sr.scene.prompt;
+              // Verification failure is answered honestly here,
+              // never falls through to a substitute image/scene.
+              if (sr && !sr.scene) {
+                json(res, 200, { reply: sr.reply, scene: null, chatId: recordChat(sr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "scene3d-error", request: data.text.trim(), summary: sr.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
               if (sr && sr.scene) {
                 json(res, 200, { reply: sr.reply, scene: sr.scene, chatId: recordChat(sr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "scene3d", request: data.text.trim(), summary: sr.reply }, card: null });
                 if (task) tasks.finish(task); return;
@@ -1159,6 +1165,59 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
             } catch { /* reply stays the honest not-saved line */ }
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
+            if (task) tasks.finish(task); return;
+          }
+          // Canva design work BEFORE image generation/agent:
+          // "Canva mein poster banao" must use the approved
+          // Canva MCP create-design tool and return the edit
+          // link — never a random local image (Zain PC
+          // 2026-12-17). Not connected / tool not approved is
+          // said plainly, with no substitute image.
+          // Open-only ("Canva poster kholo") and explicit
+          // Chrome/browser asks are browser work, not MCP.
+          const canvaCreate = typeof data.text === "string"
+            && /\b(banao|bana do|banado|create|make|generate|design karo|chahiye)\b/i.test(data.text);
+          const canvaBrowserAsk = typeof data.text === "string"
+            && /\b(khol\w*|open|launch)\b/i.test(data.text)
+            && (!canvaCreate || /\b(chrome|browser)\b/i.test(data.text));
+          if (typeof data.text === "string" && /\bcanva\b/i.test(data.text) && !canvaBrowserAsk
+              && /\b(poster|design|banner|flyer|presentation|slides?|social post|instagram post|logo|thumbnail|cover)\b/i.test(data.text)
+              && /\b(banao|bana do|create|make|generate|mein|main|par|pe|design karo|chahiye)\b/i.test(data.text)) {
+            let reply;
+            let canvaOk = false;
+            try {
+              if (!options.mcpStorePath || !options.mcpClient
+                  || typeof options.mcpClient.canvaDesignAnswer !== "function") {
+                reply = "Canva MCP is app mein available nahi hai, is liye poster nahi bana — random tasveer bhi nahi banai.";
+              } else {
+                const fsx = require("node:fs");
+                let servers = [];
+                try { servers = JSON.parse(fsx.readFileSync(options.mcpStorePath, "utf8")); } catch {}
+                if (!Array.isArray(servers)) servers = [];
+                const made = await withTimeout(options.mcpClient.canvaDesignAnswer(
+                  servers, data.text.trim(), {
+                    openUrl: options.openExternalUrl,
+                    onOAuthTokens: (tokens) => {
+                      try {
+                        const list = JSON.parse(fsx.readFileSync(options.mcpStorePath, "utf8"));
+                        const cfg = Array.isArray(list) && list.find((c) => c && /\bcanva\b/i.test(c.name || ""));
+                        if (cfg) { cfg.oauth = tokens;
+                          fsx.writeFileSync(options.mcpStorePath, JSON.stringify(list), { mode: 0o600 }); }
+                      } catch {}
+                    },
+                  }), 240000, "Canva design");
+                reply = made.reply;
+                canvaOk = Boolean(made.ok);
+              }
+            } catch (e) {
+              reply = "Canva poster nahi bana: " + cleanUserMessage(String((e && e.message) || e)) +
+                " Random tasveer nahi banai.";
+            }
+            if (task.cancelled()) reply = "Rok diya — Canva poster nahi banaya.";
+            json(res, 200, { reply, chatId: recordChat(reply, "canva-design", canvaOk ? "done" : "failed"),
+              execution: { ok: canvaOk, message: reply }, needsPermission: false,
+              readyToRun: canvaOk, cancelled: Boolean(task.cancelled()),
+              plan: { kind: "canva-design", request: data.text.trim(), summary: reply }, card: null });
             if (task) tasks.finish(task); return;
           }
           // Image generation: "tasveer banao ..." -> user's own
@@ -1406,6 +1465,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
                   && !errorRecovery.isHardStop(execution, executedPlan)) {
                 const recovery = await errorRecovery.recover({
+                  // Workflow max-3 TOTAL: initial (+alternate)
+                  // attempts already spent count against the cap.
+                  maxAttempts: Math.max(1, 3 - (retryInfo && retryInfo.retried ? 2 : 1)),
                   request: originalText, plan: executedPlan, firstResult: execution,
                   learnedFile: path.join(os.homedir(), ".kelik", "learned-solutions.json"),
                   log: (m) => logError("recovery", new Error(m), "/api/voice"),

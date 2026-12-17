@@ -23,6 +23,7 @@
  * can suggest a route, it can never grant permission.
  */
 const fs = require("fs");
+const workflow = require("./workflow.cjs");
 const path = require("path");
 
 const HARD_STOP = /\b(permission|allow once|secure card|password|otp|two-factor|passkey|captcha|payment|pay now|card details|approve|ijazat)\b/i;
@@ -144,7 +145,7 @@ function verifiedOk(result) {
  */
 async function recover(opts) {
   const { request, plan, firstResult, attempt, search, learnedFile, onProgress, log } = opts;
-  const maxAttempts = Math.min(3, opts.maxAttempts || 3); // Zain workflow: max 3 koshish/step
+  const maxAttempts = Math.min(workflow.MAX_TRIES_PER_STEP, opts.maxAttempts || workflow.MAX_TRIES_PER_STEP);
   const urdu = /\b(karo|kholo|nahi|mera|meri|hai|chalao)\b/i.test(request || "");
   const progress = [];
   const say = (step) => {
@@ -155,6 +156,13 @@ async function recover(opts) {
   const rawLog = (msg) => { if (typeof log === "function") { try { log(msg); } catch {} } };
 
   if (verifiedOk(firstResult)) return { result: firstResult, recovered: false, progress };
+  // Workflow gate (completion condition + approval/user-step
+  // defined upfront): recovery never retries/searches its way
+  // around an approval or a password/OTP/captcha user step.
+  const wf = workflow.planWorkflow(request, plan);
+  if (wf.gate.gate !== "none" && !(plan && plan.__approvalToken))
+    return { result: firstResult, recovered: false, hardStop: true,
+      workflow: wf, progress };
   if (isHardStop(firstResult, plan))
     return { result: firstResult, recovered: false, hardStop: true, progress };
 
@@ -211,7 +219,7 @@ async function recover(opts) {
         saveLearned(learnedFile, learned);
       }
       say("learned");
-      return { result: last, recovered: true, strategy: strategy.name, progress };
+      return { result: last, recovered: true, strategy: strategy.name, workflow: wf, progress };
     }
     if (isHardStop(last, plan))
       return { result: last, recovered: false, hardStop: true, progress };

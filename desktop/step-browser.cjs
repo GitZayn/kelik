@@ -595,7 +595,7 @@ function elementStateSignature(snap) {
 }
 function urlHash(u) { try { return new URL(String(u || "")).hash; } catch { return ""; } }
 function screenChanged(a, b) {
-  if (!a || !b) return Boolean(b);
+  if (!a || !b) return false; // no baseline = no verified change
   return String(a.url || "") !== String(b.url || "")
     || urlHash(a.url) !== urlHash(b.url)
     || String(a.fingerprint || "") !== String(b.fingerprint || "")
@@ -623,7 +623,8 @@ function cancelledStepResult(run, decisions, ctx) {
     message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
 }
 async function runDecisionLoop(run, adapter, decide, opts = {}) {
-  const maxSteps = Math.max(opts.maxSteps || 18, 60); const deadline = Date.now() + (opts.maxMs || 5*60*1000);
+  const maxSteps = Math.min(60, Math.max(1, opts.maxSteps || 18)); // caller cap honoured
+  const deadline = Date.now() + (opts.maxMs || 5*60*1000);
   const decisions = [];
   // Checkpoint (Zain): completed steps survive a failed
   // attempt — retry resumes at the FAILED step only, never
@@ -670,7 +671,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       // re-read every attempt, progress narrated.
       const blocked = decision.askUser || /captcha|password|secure card|payment|permission|log ?in|sign ?in/i.test(`${decision.reason||""} ${decision.message||""}`);
       ctx.retries = (ctx.retries || 0) + 1;
-      if (blocked || ctx.retries > 8 || Date.now() > deadline)
+      if (blocked || ctx.retries > 3 || Date.now() > deadline)
         return { ok: false, snap, decisions, ctx,
           resumeState: decision.resumeState || undefined,
           message: (decision.message || "I stopped instead of guessing.")
@@ -683,8 +684,8 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       // the player. Flows that pass noScroll (skip ad) recover
       // by wait/reload only — never scroll, never Back.
       const strategies = opts.noScroll
-        ? ["wait", "wait", "reload", "wait", "wait", "reload", "wait", "wait"]
-        : ["wait", "scroll", "back", "scroll-up", "reload", "back", "wait", "reload"];
+        ? ["wait", "reload", "wait"]
+        : ["wait", "scroll", "back"];
       const strategy = strategies[(ctx.retries - 1) % strategies.length];
       await run.narrate(`Abhi pura nahi hua, ruk nahi raha — doosra tareeqa try kar raha hun (${ctx.retries}). Screen phir parh raha hun.`);
       if (strategy === "scroll" && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
@@ -706,7 +707,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
     seen.set(key, repeats);
     if (repeats > 3 && decision.type !== "wait") {
       ctx.retries = (ctx.retries || 0) + 1;
-      if (ctx.retries > 8 || Date.now() > deadline)
+      if (ctx.retries > 3 || Date.now() > deadline)
         return { ok: false, snap, decisions, ctx,
           message: `I tried "${decision.label}" and other ways ${ctx.retries} times, reading the screen each time, and it is genuinely blocked — the screen did not change.` };
       await run.narrate(`Ye tareeqa kaam nahi kiya, ruk nahi raha — screen parh kar doosra tareeqa try kar raha hun (${ctx.retries}).`);
@@ -983,7 +984,7 @@ async function playSongOnce(adapter, song) {
         return { type: "done", reason: `Screen par "${title}" chal raha hai, time ${ctx.playTimeAt}s se ${t}s tak aage barha — playing confirm.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
       }
-      if (titleMatches && pause)
+      if (titleMatches && pause && !(snap.video && snap.video.paused === true))
         return { type: "done", reason: `Screen par "${title}" chal raha hai, Pause button dikh raha hai — gaana confirm ho gaya.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
       if (titleMatches && play)
@@ -1981,6 +1982,7 @@ async function skipAdStepByStep(adapter) {
       return { type: "fail", reason: "Reload ke baad bhi video error hai.",
         message: "The video player still shows an error after reloading, so I couldn't recover it. Try pressing Play yourself, or ask me to play it again." };
     }
+    if (youtubeAdState(snap).showing) ctx.sawAd = true;
     const unexpected = unexpectedScreenDecision(snap, ctx);
     if (unexpected && unexpected.type !== "wait") return unexpected;
     if (unexpected && unexpected.type === "wait" && unexpected.ad) return unexpected;
@@ -1989,9 +1991,10 @@ async function skipAdStepByStep(adapter) {
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
     // Ad itself also "plays" with a Pause button — done only
     // once the ad is verifiably gone from the screen.
-    if (!youtubeAdState(snap).showing && (playing || pause))
+    if (!youtubeAdState(snap).showing && (playing || (pause && !(snap.video && snap.video.paused === true))))
       return { type: "done", reason: "Ad nahi hai, video chal raha hai — screen se confirm.",
-        message: "Ad skipped — your video is playing now." };
+        message: ctx.sawAd ? "Ad skipped — your video is playing now."
+          : "No ad was showing — your video is playing now." };
     if (play)
       return { type: "click", element: play, label: "Play",
         reason: "Video ruka hua hai, Play click kar raha hun." };
@@ -2000,7 +2003,7 @@ async function skipAdStepByStep(adapter) {
       message: "I looked at the page but couldn't see an ad to skip or a playing video. Open the video first, then say skip ad." };
   };
   const out = await runDecisionLoop(run, adapter, decide,
-    { hint: "skip ad", narration: "Looking at the video.", maxSteps: 40, noScroll: true });
+    { hint: "skip ad", narration: "Looking at the video.", maxSteps: 60, noScroll: true });
   return { ok: out.ok, cancelled: Boolean(out.cancelled), steps: run.steps, decisions: out.decisions, message: out.message,
     verification: { verified: out.ok, evidence: out.ok ? "skip/recovery verified on screen: video playing" : "skip not verified on screen" } };
 }
@@ -2031,7 +2034,7 @@ async function playOnSiteOnce(adapter, song, site) {
     const pause = findElement(snap, [/^pause( video| track)?$/], { clickable: true });
     const play = findElement(snap, [/^play( video| track)?$/], { clickable: true });
     if (ctx.clickedResult || ctx.playClicked) {
-      if ((pause && matches) || (snap.video && snap.video.paused === false && matches))
+      if ((pause && matches && !(snap.video && snap.video.paused === true)) || (snap.video && snap.video.paused === false && matches))
         return { type: "done", reason: `Screen par ${site.name} mein "${resultTitle || song}" chal raha hai, Pause/playing confirm.`,
           message: `Playing ${resultTitle || song} on ${site.name} now.` };
       if (play && !ctx.playClicked)
@@ -2108,11 +2111,11 @@ async function playOnSiteOnce(adapter, song, site) {
  * strategies between attempts: wait+re-read, scroll, reload,
  * reopen home. Only genuine user steps stop it: captcha
  * puzzle, login/secure card, permission, payment approval,
- * user stop. Safety bound: 4 attempts / ~5 minutes. */
+ * user stop. Safety bound: 3 attempts total (workflow max-3) / ~5 minutes. */
 async function persistentRetry(adapter, label, attemptFn) {
   const started = Date.now();
   let last = null;
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
     if (taskCancelled(adapter))
       return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
     last = await attemptFn(attempt);
@@ -2122,18 +2125,20 @@ async function persistentRetry(adapter, label, attemptFn) {
     if (last && (last.cancelled || last.timedOut || last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
     if (taskCancelled(adapter))
       return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
-    if (attempt === 4 || Date.now() - started > 5 * 60 * 1000) break;
+    if (attempt === 3 || Date.now() - started > 5 * 60 * 1000) break;
     if (typeof adapter.narrate === "function")
-      adapter.narrate(`Abhi confirm nahi hua — main khud doosre tareeqe se phir try kar raha hun (${attempt + 1}/4). Tumhe dobara kehne ki zaroorat nahi.`);
+      adapter.narrate(`Abhi confirm nahi hua — main khud doosre tareeqe se phir try kar raha hun (${attempt + 1}/3). Tumhe dobara kehne ki zaroorat nahi.`);
     try {
       if (attempt === 1) await sleep(adapter.settleMs ?? 900);
-      else if (attempt === 2 && typeof adapter.scroll === "function") await adapter.scroll("down");
-      else if (attempt === 3 && typeof adapter.reload === "function") await adapter.reload();
+      else if (attempt === 2) {
+        if (typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
+        if (typeof adapter.reload === "function") await adapter.reload().catch(() => null);
+      }
     } catch { /* strategy best-effort; next attempt re-reads screen */ }
     await sleep(adapter.settleMs ?? 700);
   }
   if (last && !last.ok) last = { ...last,
-    message: `${String(last.message || "I kept trying but couldn't confirm it.").replace(/\s*(Say it once more[^.]*\.|tell me which[^.]*\.|ask me again[^.]*\.)/gi, "")} I tried 4 different ways myself and read the screen each time — I won't claim it worked. The page is on screen; tell me what you see and I will continue from there.` };
+    message: `${String(last.message || "I kept trying but couldn't confirm it.").replace(/\s*(Say it once more[^.]*\.|tell me which[^.]*\.|ask me again[^.]*\.)/gi, "")} I tried 3 different ways myself and read the screen each time — I won't claim it worked. The page is on screen; tell me what you see and I will continue from there.` };
   return last;
 }
 async function playSongStepByStep(adapter, song, opts = {}) {

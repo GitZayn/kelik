@@ -11,4 +11,5 @@ contextBridge.exposeInMainWorld("kelikDesktop", {
   platform: process.platform,
   desktop: true,
   browserPanel: (msg) => ipcRenderer.send("kelik:browser-panel", msg),
+  setTheme: (theme) => ipcRenderer.send("kelik:theme", theme === "light" ? "light" : "dark"),
 });

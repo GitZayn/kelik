@@ -254,6 +254,44 @@ describe("packaged desktop files are complete", () => {
     expect([...new Set(missing)]).toEqual([]);
   });
 
+  it("installer ships the Chrome extension folder with its manifest (extraResources)", () => {
+    // Zain PC 2026-12-17: chrome://extensions "Failed to load
+    // extension …\Programs\kelik-desktop\resources — Manifest
+    // file is missing". The load-unpacked folder must be
+    // resources/kelik-extension (manifest.json inside it), never
+    // the parent resources folder. Nothing tested extraResources
+    // before, so a packaging change could drop it silently.
+    const extra: any[] = pkg.build.extraResources ?? [];
+    const entry = extra.find((e) => e && e.to === "kelik-extension");
+    expect(entry, "extraResources kelik-extension entry").toBeTruthy();
+    const from = resolve(desktop, entry.from);
+    expect(posix(relative(root, from))).toBe("extension");
+    // Every file the extension folder contains ships, manifest
+    // first of all, and every file the manifest references
+    // (background, content script, popup, icons) is among them.
+    const shipped = walk(from).map((f) => posix(relative(from, f)));
+    expect(shipped).toContain("manifest.json");
+    const manifest = JSON.parse(readFileSync(join(from, "manifest.json"), "utf8"));
+    const referenced = [
+      manifest.background?.service_worker,
+      ...(manifest.content_scripts ?? []).flatMap((c: any) => c.js ?? []),
+      manifest.action?.default_popup,
+      ...Object.values(manifest.icons ?? {}),
+      ...Object.values(manifest.action?.default_icon ?? {}),
+    ].filter(Boolean) as string[];
+    expect(referenced.length).toBeGreaterThan(0);
+    for (const ref of referenced) {
+      expect(shipped, `manifest references ${ref}`).toContain(ref);
+    }
+    // main.cjs must look in resources/kelik-extension, and the
+    // Settings instructions must name that folder (not resources).
+    const main = readFileSync(join(desktop, "main.cjs"), "utf8");
+    expect(main).toContain('path.join(process.resourcesPath || "", "kelik-extension")');
+    const settings = readFileSync(join(root, "src/agent/settings-page.ts"), "utf8");
+    expect(settings).toContain("kelik-extension folder");
+    expect(settings).toContain("not its parent resources folder");
+  });
+
   it("main.cjs startup modules are all packaged", () => {
     const main = readFileSync(join(desktop, "main.cjs"), "utf8");
     const loaded = [...main.matchAll(/loadAgentModule\("([^"]+)"\)/g)].map((m) => m[1]);

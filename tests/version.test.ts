@@ -72,6 +72,40 @@ describe("version consistency", () => {
     expect(agents).toContain(`Kelik ${SPEC_VERSION} —`);
   });
 
+  it("every release surface states the current version (3.20.71 audit)", () => {
+    // Desktop + VS Code extension packages and their lockfiles.
+    for (const path of [
+      "../desktop/package.json", "../desktop/package-lock.json",
+      "../editors/vscode/package.json", "../editors/vscode/package-lock.json",
+    ]) {
+      const json = JSON.parse(read(path)) as {
+        version?: string;
+        packages?: Record<string, { version?: string }>;
+      };
+      expect(json.version, path).toBe(pkg.version);
+      if (json.packages?.[""]) expect(json.packages[""].version, path).toBe(pkg.version);
+    }
+    // Docs / agent file / engine manifest / release status.
+    expect(read("../docs/VSCODE.md")).toContain(`Kelik ${pkg.version} (spec ${SPEC_VERSION})`);
+    expect(read("../docs/VSCODE.md")).toContain(`kelik-${pkg.version}.vsix`);
+    expect(read("../.github/agents/kelik.agent.md")).toContain(`Kelik ${pkg.version}, spec ${SPEC_VERSION}`);
+    expect(read("../.github/agents/kelik.agent.md")).toContain(`kelik-${pkg.version}.vsix`);
+    expect(JSON.parse(read("../docs/engine-tools.json")).version).toBe(pkg.version);
+    expect(read("../RELEASE.md")).toContain(`this repo is **${pkg.version}**`);
+    expect(read("../README.md")).toContain(`New in ${pkg.version}:`);
+    expect(read("../llms.txt")).toContain(`New in ${pkg.version}:`);
+    // Hosted/local Studio compiler copies + Windows installer script.
+    for (const path of ["../studio/lib/grammar.js", "../studio/dist/lib/grammar.js"])
+      expect(read(path), path).toContain(`COMPILER_VERSION = "${pkg.version}"`);
+    const patch = pkg.version.split(".").pop();
+    const installer = read(`../desktop/installer-${patch}.nsi`);
+    expect(installer).toContain(`Kelik-Setup-${pkg.version}.exe`);
+    expect(installer).toContain(`stage${patch}/win-unpacked`);
+    expect(installer).not.toContain("3.20.70");
+    // Unreleased work must not sit above the shipped version.
+    expect(read("../CHANGELOG.md").startsWith(`## [${pkg.version}]`)).toBe(true);
+  });
+
   it("bundled examples declare the current spec", () => {
     for (const name of [
       "plain",

@@ -20,6 +20,6 @@ describe("3.20.71 bundle guards (was 3.20.65, bumped 2026-12-17)", () => {
   it("versions bundled together", () => {
     expect(read("../package.json")).toContain('"version": "3.20.71"');
     expect(read("../desktop/package.json")).toContain('"version": "3.20.71"');
-    expect(read("../extension/manifest.json")).toContain('"version": "1.6.5"');
+    expect(read("../extension/manifest.json")).toContain('"version": "1.6.6"');
   });
 });

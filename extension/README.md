@@ -12,7 +12,13 @@ codes or card numbers; those are always your own step.
 1. Open the Kelik app and keep it running.
 2. In Chrome, open `chrome://extensions`.
 3. Turn on **Developer mode** (top right).
-4. Press **Load unpacked** and choose this `extension` folder.
+4. Press **Load unpacked** and choose the folder that contains
+   `manifest.json`. In the installed Kelik app that is the
+   `kelik-extension` folder inside `resources`
+   (`…\Programs\kelik-desktop\resources\kelik-extension` on
+   Windows), or the folder shown in Kelik Settings → Chrome
+   extension. Do **not** choose the parent `resources` folder —
+   Chrome then says "Manifest file is missing or unreadable".
 5. Pin **Kelik for Chrome** to the toolbar (puzzle-piece icon → pin).
 6. In the Kelik app: **Settings → Chrome extension → Make pairing code**.
 7. Click the Kelik extension icon in Chrome, type the 6-digit code,

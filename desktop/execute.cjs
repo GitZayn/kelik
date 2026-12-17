@@ -171,11 +171,16 @@ function combinedPlayQuery(request) {
 const NAMED_SITES = [
   [/\bchatgpt\b/i, "https://chatgpt.com/"],
   [/\bclaude\b/i, "https://claude.ai/"],
+  [/\bcanva\b/i, "https://www.canva.com/"],
   [/\bvercel\b/i, "https://vercel.com/"],
   [/\bgithub\b/i, "https://github.com/"],
+  [/\bgitlab\b/i, "https://gitlab.com/"],
+  [/\bnpm\b/i, "https://www.npmjs.com/"],
   [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
   [/\bfacebook\b/i, "https://www.facebook.com/"],
   [/\bgmail\b/i, "https://mail.google.com/"],
+  [/\bgoogle drive\b/i, "https://drive.google.com/"],
+  [/\bgoogle calendar\b/i, "https://calendar.google.com/"],
   [/\bgoogle\b/i, "https://www.google.com/"],
   [/\binstagram\b/i, "https://www.instagram.com/"],
   [/\btiktok\b/i, "https://www.tiktok.com/"],
@@ -203,7 +208,7 @@ function sameSiteHost(a, b) {
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
   const ha = host(a); const hb = host(b);
   if (!ha || !hb) return false;
-  const reg = (h) => h.split(".").slice(-2).join(".");
+  const reg = (h) => guardrails.registrable(h); // co.uk-safe
   return ha === hb || reg(ha) === reg(hb);
 }
 async function waitForSiteHost(deps, url) {
@@ -960,7 +965,7 @@ async function executePlanInner(plan, deps = {}) {
       return opened.ok ? done(`Opening ${url} in ${plan.destination === "chrome" ? "Kelik Browser" : "your browser"}.${chromeFallbackNote(plan)}`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
-      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(String(plan.request || ""));
+      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|canva|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(String(plan.request || ""));
       if (searchOpen) {
         const siteUrl = namedSiteFromRequest(`open ${searchOpen[1]}`);
         if (siteUrl) {
@@ -1057,7 +1062,7 @@ async function executePlanInner(plan, deps = {}) {
       // PC apps launch via the hidden terminal (Zain 2026-12-17).
       if (name !== "chrome" && name !== "google chrome") {
         const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
-          { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(plan.approved || deps.approved) });
+          { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
         return r.ok ? { ok: true, message: r.message, verification: r.verification }
           : fail(r.message);
       }
@@ -1194,11 +1199,13 @@ async function executePlanInner(plan, deps = {}) {
     }
     case "pc-terminal": {
       const r = await pcTerminal.runPcTask(plan.request || target,
-        { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(plan.approved || deps.approved) });
+        { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
       if (r.handoff === "delete-file")
         return executePlanInner({ ...plan, kind: "delete-file" }, deps);
       if (r.handoff === "install")
         return executePlanInner({ ...plan, kind: "install-software" }, deps);
+      if (r.handoff === "open-website" && r.url)
+        return executePlanInner({ ...plan, kind: "open-website", target: r.url, destination: "chrome" }, deps);
       return r.ok ? { ok: true, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) }
         : { ok: false, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) };
     }
@@ -1726,8 +1733,8 @@ async function executePlanInner(plan, deps = {}) {
       // part of the label); "click in kelik browser" has no
       // target at all (location only) -> ask, click nothing.
       const cleanLabel = (raw) => String(raw || "").toLowerCase()
-        .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(and|aur|phir|then)\s+/, "")
-        .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
+        .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva)\s+(and|aur|phir|then)\s+/, "")
+        .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|canva)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
         .replace(/[\\/|]+$/g, " ").replace(/\s+/g, " ").trim()
         .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
         .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
@@ -2049,12 +2056,20 @@ async function executePlan(plan, deps = {}) {
   }
   const draftGated = ["gmail-compose", "facebook-post"].includes(plan.kind)
     && String(plan.source || "user").toLowerCase() === "user";
-  if (!draftGated) {
+  // "start chrome" dressed as a command is just opening a known
+  // app (executor reroutes it, no shell output) — not a guarded
+  // arbitrary command. Unknown/real commands still need approval.
+  const appLaunchGated = plan.kind === "run-command"
+    && String(plan.source || "user").toLowerCase() === "user"
+    && /^(?:start|start-process|open|launch)\s+(?:""\s+|''\s+)?(?:google\s+)?(chrome|notepad|calculator|paint|mspaint|word|winword|excel|powerpoint|powerpnt|edge|msedge|firefox|spotify|whatsapp|settings)(?:\.exe)?$/i
+      .test(String(plan.target || "").trim().replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, ""));
+  if (!draftGated && !appLaunchGated) {
     const gate = await guardrails.guardAction(
       { kind: plan.kind, target: plan.target, label: plan.label || plan.target,
         request: plan.request, source: plan.source, field: plan.field,
         submit: plan.submit, url: plan.url, amount: plan.amount,
-        recipient: plan.recipient },
+        recipient: plan.recipient, file: plan.file, body: plan.body,
+        message: plan.message, text: plan.text, subject: plan.subject },
       { approvalToken: deps.approvalToken || plan.__approvalToken,
         askApproval: deps.askApproval });
     if (!gate.allowed) {

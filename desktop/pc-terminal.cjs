@@ -13,6 +13,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile, spawn } = require("child_process");
+const { AsyncLocalStorage } = require("node:async_hooks");
 
 const LOG = [];
 const EVENTS = [];
@@ -36,9 +37,14 @@ function emit(ev) {
 function terminalEvents(since = 0) { return EVENTS.filter((e) => e.seq > since); }
 function onTerminalEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
-let currentRun = null; // {id,label} for streaming output events
-let execFileImpl = execFile; // injectable for Windows-command tests
+// Per-run context (parallel tasks): a module-global currentRun/
+// execFileImpl let one task's terminal events and injected
+// execFile bleed into another task running at the same time.
+const runContext = new AsyncLocalStorage();
 function run(file, args, timeout = 20000) {
+  const ctx = runContext.getStore() || {};
+  const currentRun = ctx.currentRun || null;
+  const execFileImpl = ctx.execFileImpl || execFile;
   return new Promise((resolve) => {
     const cmdLine = [file, ...args].join(" ");
     if (currentRun) emit({ id: currentRun.id, type: "output", label: currentRun.label, command: cmdLine, line: `$ ${cmdLine}` });
@@ -87,6 +93,15 @@ function classifyPcTask(request) {
     return { op: "find-files", label: "Find files on this PC" };
   if (/\b(list|dikhao|show|kitni|kitne|konsi|kaun si|which)\b/.test(t) && /\b(file|files|folder|tasveer|tasveeren|photo|photos|document|downloads)\b/.test(t))
     return { op: "list-files", label: "List files" };
+  const site = /\b(canva|vercel|chatgpt|claude|github|gitlab|youtube|gmail|facebook|instagram)\b/.exec(t);
+  if (site && /\b(chrome|browser)\b/.test(t)) {
+    const urls = { canva: "https://www.canva.com/", vercel: "https://vercel.com/",
+      chatgpt: "https://chatgpt.com/", claude: "https://claude.ai/",
+      github: "https://github.com/", gitlab: "https://gitlab.com/",
+      youtube: "https://www.youtube.com/", gmail: "https://mail.google.com/",
+      facebook: "https://www.facebook.com/", instagram: "https://www.instagram.com/" };
+    return { op: "open-website", label: `Open ${site[1]} in Chrome`, url: urls[site[1]] };
+  }
   if (/\b(kholo|open|launch|start|chalao)\b/.test(t)) return { op: "open-app", label: "Open a PC program" };
   if (/\b(settings)\b/.test(t)) return { op: "open-app", label: "Open Settings" };
   return { op: "unknown", label: "PC task" };
@@ -196,18 +211,16 @@ async function runPcTask(request, deps = {}) {
   const label = task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
-  currentRun = { id, label };
-  try {
-    const r = await runPcTaskInner(request, deps);
-    emit({ id, type: r.ok ? "done" : "failed", label,
-      line: r.ok ? "Done" : (r.needsPermission ? "Waiting for your permission" : "Failed") });
-    return { ...r, terminalId: id, terminalLabel: label };
-  } finally { currentRun = null; execFileImpl = execFile; }
+  const ctx = { currentRun: { id, label },
+    execFileImpl: typeof deps.execFile === "function" ? deps.execFile : execFile };
+  const r = await runContext.run(ctx, () => runPcTaskInner(request, deps));
+  emit({ id, type: r.ok ? "done" : "failed", label,
+    line: r.ok ? "Done" : (r.needsPermission ? "Waiting for your permission" : "Failed") });
+  return { ...r, terminalId: id, terminalLabel: label };
 }
 async function runPcTaskInner(request, deps = {}) {
   const platform = deps.platform || process.platform;
   const home = deps.home || os.homedir();
-  if (typeof deps.execFile === "function") execFileImpl = deps.execFile;
   const task = classifyPcTask(request);
   const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|mera|meri|hai)\b/i.test(request);
   const say = (en, ur) => (urdu ? ur : en);
@@ -293,6 +306,11 @@ async function runPcTaskInner(request, deps = {}) {
               verification: { verified: true, evidence: `scanned ${dirs.length} folders, none matched` } };
         break;
       }
+      case "open-website":
+        result = { ok: false, handoff: "open-website", url: task.url,
+          message: say("That is a website — opening it in Chrome, not the terminal.", "Ye website hai — Chrome mein khol raha hun, terminal mein nahi."),
+          verification: { verified: false, evidence: "named site handed to Chrome route" } };
+        break;
       case "open-app": {
         const name = appNameFrom(request);
         const table = APPS[platform] || APPS.linux;
@@ -309,19 +327,33 @@ async function runPcTaskInner(request, deps = {}) {
             verification: { verified: r.ok, evidence: "settings URI launch result" } };
           break;
         }
-        const cmd = platform === "darwin" ? "open" : target;
-        const args = platform === "darwin" ? ["-a", target] : [];
+        // Win11 Notepad/Paint/Calculator are Store apps: bare
+        // .exe spawn ENOENTs; cmd start resolves like Start menu.
+        const winStore = platform === "win32" && ["notepad", "calculator", "paint"].includes(name);
+        const cmd = platform === "darwin" ? "open" : winStore ? "cmd.exe" : target;
+        const args = platform === "darwin" ? ["-a", target]
+          : winStore ? ["/c", "start", "", name === "calculator" ? "calculator:" : name] : [];
         const child = (deps.spawn || spawn)(cmd, args, { detached: true, stdio: "ignore", windowsHide: false });
         let spawnError = "";
         child.on("error", (e) => { spawnError = String(e.message || e); });
         child.unref();
         await new Promise((r) => setTimeout(r, 900));
-        const running = spawnError ? false : await processRunning(path.basename(target), platform).catch(() => false);
+        // Win11 Store apps run under different image names.
+        const variants = { calculator: ["CalculatorApp.exe", "calc.exe"],
+          paint: ["mspaint.exe", "PaintStudio.View.exe"], notepad: ["notepad.exe"] }[name]
+          || [path.basename(target)];
+        let running = false;
+        if (!spawnError) for (const v of variants) {
+          if (await processRunning(v, platform).catch(() => false)) { running = true; break; }
+        }
         result = spawnError
           ? { ok: false, message: say(`I could not open ${name} (${spawnError}). It may not be installed.`, `${name} nahi khul saka, shayad installed nahi hai.`),
               verification: { verified: false, evidence: spawnError } }
-          : { ok: true, message: say(`Opened ${name}.`, `${name} khul gaya.`),
-              verification: { verified: running, evidence: running ? "process is running after launch" : "launch spawned; process check inconclusive" } };
+          : running
+            ? { ok: true, message: say(`Opened ${name}.`, `${name} khul gaya.`),
+                verification: { verified: true, evidence: "process is running after launch" } }
+            : { ok: false, message: say(`I tried to open ${name} but couldn't confirm it opened. Check the screen — I won't claim it's open.`, `${name} kholne ki try ki lekin confirm nahi hua ke khula hai. Screen check karo.`),
+                verification: { verified: false, evidence: "launch spawned; process not seen running" } };
         break;
       }
       case "close-app": {

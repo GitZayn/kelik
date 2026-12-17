@@ -116,10 +116,12 @@ async function releasePress(tabId) {
       { type: "mouseReleased", x: held.x, y: held.y, button: "left", clickCount: 1 });
   } catch { /* tab/debugger already gone: nothing held */ }
 }
-function notePress(tabId, x, y) {
+function notePress(tabId, x, y, holdMs = 10000) {
   const old = pressedTabs.get(tabId);
   if (old && old.timer) clearTimeout(old.timer);
-  const timer = setTimeout(() => { releasePress(tabId).catch(() => {}); }, 1500);
+  // Safety release only: long enough for a real drag/hold
+  // (1.5s cut word-game drags mid-path), still never forever.
+  const timer = setTimeout(() => { releasePress(tabId).catch(() => {}); }, holdMs);
   pressedTabs.set(tabId, { x, y, timer });
 }
 async function groupKelikTab(tab) {
@@ -158,9 +160,22 @@ async function freshTaskTab(command, url) {
   postMirrorTabs().catch(() => {});
   return tab;
 }
+const cancelledTasks = new Set();
 async function workTab(command, createUrl) {
   await restoreTaskTabs();
   if (command && command.useCurrentTab) return activeTab();
+  if (command && command.useOpenedTab) {
+    // Tab-choice "same": the already-opened Kelik tab (mirror
+    // selected / bound), never the user's active tab.
+    const existing = (mirrorTabId != null
+        ? await chrome.tabs.get(mirrorTabId).catch(() => null) : null)
+      || await kelikTab(null).catch(() => null);
+    if (existing) {
+      if (typeof command.taskId === "number") bindTaskTab(command.taskId, existing.id);
+      return existing;
+    }
+    return createUrl ? freshTaskTab(command, createUrl) : null;
+  }
   if (command && typeof command.taskId === "number") {
     const boundId = taskTabs.get(command.taskId);
     if (boundId != null) {
@@ -435,6 +450,24 @@ chrome.tabs.onUpdated.addListener(() => { if (mirrorOn) postMirrorTabs().catch((
 // touch that task's own tab (taskTabs). Older tasks remain
 // valid while newer ones run — no interference.
 async function runInTab(command) {
+  if (command.type === "cancel-task") {
+    // Per-task Stop reaches Chrome: mark it, release any held
+    // press on its tab, tell the page to stop. Other tasks
+    // (other tabs) are untouched.
+    if (typeof command.taskId === "number") {
+      cancelledTasks.add(command.taskId);
+      if (cancelledTasks.size > 200) cancelledTasks.delete(cancelledTasks.values().next().value);
+      const bound = taskTabs.get(command.taskId);
+      if (bound != null) {
+        await releasePress(bound).catch(() => {});
+        try { await chrome.tabs.sendMessage(bound, { kelikCommand: true,
+          command: { type: "stop-task" } }); } catch {}
+      }
+    }
+    return { ok: true, cancelled: true };
+  }
+  if (typeof command.taskId === "number" && cancelledTasks.has(command.taskId))
+    return { ok: false, cancelled: true, error: "Task cancelled — rok diya hai." };
   if (command.type === "mirror-start") return startMirror(command.tabId);
   if (command.type === "mirror-stop") return stopMirror();
   if (command.type === "mirror-select") return startMirror(command.tabId);
@@ -507,7 +540,7 @@ async function runInTab(command) {
       await send("mouseMoved", points[0], "none");
       await new Promise((r) => setTimeout(r, 500));
       await send("mousePressed", points[0], "left");
-      pressed = true; notePress(tab.id, Math.round(points[0].x), Math.round(points[0].y));
+      pressed = true; notePress(tab.id, Math.round(points[0].x), Math.round(points[0].y), 60000);
       for (const p of points.slice(1)) { lastPoint = p;
         await send("mouseMoved", p, "left");
         await new Promise((r) => setTimeout(r, p.ch ? 240 : 40));
@@ -567,7 +600,9 @@ async function runInTab(command) {
     // exactly as it was, never navigated/redone.
     let tab;
     const boundId = typeof command.taskId === "number" ? taskTabs.get(command.taskId) : null;
-    if (!command.useCurrentTab && (command.freshTab || (typeof command.taskId === "number" && boundId == null))) {
+    if (command.useOpenedTab) {
+      tab = await workTab(command, command.url);
+    } else if (!command.useCurrentTab && (command.freshTab || (typeof command.taskId === "number" && boundId == null))) {
       // New task always opens its own fresh tab in the Kelik
       // group and switches to it; old tab untouched, not closed.
       tab = await freshTaskTab(command, command.url);
@@ -579,7 +614,7 @@ async function runInTab(command) {
     if (tab && tab.id != null) {
       if (tab.url !== command.url)
         await chrome.tabs.update(tab.id, { url: command.url, active: true });
-      if (!command.useCurrentTab) await groupKelikTab(tab);
+      if (!command.useCurrentTab && !command.useOpenedTab) await groupKelikTab(tab);
       // Chrome FRONT (Zain: Kelik upar rehta hai, tab dab jata
       // hai): focus Chrome window on every open.
       if (tab.windowId != null)
@@ -590,7 +625,8 @@ async function runInTab(command) {
     // Wait for load, make sure the content script is in the
     // tab (tabs opened before install/reload have none), then
     // SHOW the mouse — Zain: cursor Chrome mein nahi aata tha.
-    const opened = command.useCurrentTab ? await activeTab()
+    const opened = command.useOpenedTab ? tab
+      : command.useCurrentTab ? await activeTab()
       : (typeof command.taskId === "number" && taskTabs.get(command.taskId) != null
         ? await chrome.tabs.get(taskTabs.get(command.taskId)).catch(() => null)
         : await kelikTab(null));
@@ -684,6 +720,7 @@ async function runInTab(command) {
 // heartbeat ping (so a long task never looks disconnected),
 // and exponential backoff with jitter when the app is down.
 let heartbeatTimer = null;
+const taskChains = new Map(); // taskId -> promise (same-task order)
 function startHeartbeat() {
   if (heartbeatTimer) return;
   heartbeatTimer = setInterval(async () => {
@@ -707,10 +744,29 @@ async function pollLoop() {
       if (next && next.mirrorWanted && !mirrorOn) startMirror(null).catch(() => {});
       if (next && !next.mirrorWanted && mirrorOn) stopMirror().catch(() => {});
       if (next && next.id && next.command) {
-        const result = paused
-          ? { ok: false, paused: true, error: "You pressed Stop in the Kelik extension, so Kelik is paused in Chrome. Press Resume in the extension popup, then ask again." }
-          : await runInTab(next.command);
-        await bridgeFetch("/result", { method: "POST", body: JSON.stringify({ id: next.id, result }) });
+        // Parallel tasks really run parallel: dispatch without
+        // blocking the poll loop (a busy task used to serialise
+        // every other task and delay its Stop). Commands of
+        // the SAME task stay ordered via a per-task chain;
+        // cancel-task bypasses the chain so Stop lands now.
+        const cmd = next.command;
+        const id = next.id;
+        const run = async () => {
+          const result = paused && cmd.type !== "cancel-task"
+            ? { ok: false, paused: true, error: "You pressed Stop in the Kelik extension, so Kelik is paused in Chrome. Press Resume in the extension popup, then ask again." }
+            : await runInTab(cmd).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+          await bridgeFetch("/result", { method: "POST", body: JSON.stringify({ id, result }) }).catch(() => {});
+        };
+        if (cmd.type === "cancel-task" || typeof cmd.taskId !== "number") {
+          run();
+        } else {
+          const prev = taskChains.get(cmd.taskId) || Promise.resolve();
+          const chained = prev.then(run, run);
+          taskChains.set(cmd.taskId, chained);
+          chained.finally(() => {
+            if (taskChains.get(cmd.taskId) === chained) taskChains.delete(cmd.taskId);
+          });
+        }
       }
     } catch {
       // Kelik app not running: back off 1s -> 30s cap + jitter,

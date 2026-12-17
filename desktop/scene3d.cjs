@@ -28,8 +28,11 @@ const CAR_COLORS = { red:0xe63946, laal:0xe63946, blue:0x2878ff, neela:0x2878ff,
    har requested object ki maujoodgi check karta hai. */
 const OBJECT_WORDS = [
   ["traffic-light", /\b(traffic light|signal)\b/],
+  ["school", /\b(schools?|madrasa|college|university)\b/],
+  ["classroom", /\b(class ?room|classroom|jammat)\b/],
   ["car", /\b(cars?|gari|gaari|gariyan|gaariyan|vehicle|vehicles)\b/],
   ["bus", /\b(bus|buses)\b/], ["truck", /\b(trucks?|lorry|lorries)\b/],
+  ["van", /\b(vans?)\b/], ["bike", /\b(motorcycles?|motorbikes?|bikes?)\b/],
   ["road", /\b(roads?|sarak|sadak|highway|motorway)\b/],
   ["house", /\b(houses?|home|ghar|cottage|building|buildings)\b/],
   ["tree", /\b(trees?|darakht|darakhton)\b/],
@@ -74,12 +77,12 @@ function parseRequested(raw) {
     }
     let place = "center";
     const ctx = before + " " + after;
-    if (/\b(on the road|road par|road pe|sarak par)\b/.test(ctx) && (kind === "car" || kind === "bus" || kind === "truck")) place = "road";
+    if (/\b(on the road|road par|road pe|sarak par)\b/.test(ctx) && (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike")) place = "road";
     else if (/\b(left|bayen|baayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-left" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-left" : "left";
     else if (/\b(right|dayen|daayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-right" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-right" : "right";
     else if (/\b(front|samne|aage)\b/.test(ctx)) place = "front";
     else if (/\b(back|peeche|pichhe|behind)\b/.test(ctx)) place = "back";
-    else if (kind === "car" || kind === "bus" || kind === "truck") place = "road";
+    else if (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike") place = "road";
     out.push({ kind, count, color, place });
   }
   return out;
@@ -88,13 +91,25 @@ function parseRequested(raw) {
    hai ya nahi. Missing ho to caller generic top-up ke sath rebuild
    karta hai; phir bhi na ho to scene nahi dikhta, sach batata hai. */
 function verifyScene(cfg, html) {
+  // Static gate before showing: the exact requested list (kind +
+  // count) must be embedded for the runtime top-up, a real
+  // builder branch must exist for every kind, and the runtime
+  // registry check must be present. Runtime truth is
+  // window.__kelikSceneVerified / __kelikSceneObjects, which the
+  // preview screen reads back after load (see voice UI).
   const missing = [];
+  if (!html.includes("__kelikSceneVerified") || !html.includes("__kelikSceneObjects"))
+    missing.push("runtime-registry");
   for (const r of cfg.requested || []) {
-    const marker = r.kind === "car" || r.kind === "bus" || r.kind === "truck" ? "function car("
+    const marker = r.kind === "car" || r.kind === "bus" || r.kind === "truck" || r.kind === "van" ? "function car("
       : r.kind === "road" ? "function roadStrip("
       : r.kind === "traffic-light" ? "function trafficLight("
-      : "genericObject";
-    if (!html.includes(marker) || !html.includes(JSON.stringify(r.kind))) missing.push(r.kind);
+      : r.kind === "tree" ? "function tree("
+      : r.kind === "house" ? "function house("
+      : r.kind === "lamp" ? "function lamp("
+      : `kind==="${r.kind}"`;
+    const embedded = html.includes(`"kind":"${r.kind}"`) && html.includes(`"count":${r.count || 1}`);
+    if (!html.includes(marker) || !embedded) missing.push(r.kind);
   }
   return { ok: missing.length === 0, missing };
 }
@@ -104,9 +119,12 @@ const urdu = (t) => /\b(bana|banao|karo|chahiye|meri|mera|chhoti|choti|ghar|duka
 function parseScene(prompt) {
   const t = String(prompt || "").toLowerCase();
   let template = "nature";
+  // School/classroom outrank road: "car in road near school" and
+  // "school bus" must keep the school; car+road then arrive via
+  // the requested-object top-up, so all three are really there.
   if (/\b(class ?room|classroom|jammat|darja)\b/.test(t)) template = "classroom";
-  else if (/\b(car|cars|gari|gaari|vehicle|vehicles|road|roads|sarak|sadak|highway|motorway|traffic|bus|truck|lorry|van|motorcycle|bike|driving|drive)\b/.test(t)) template = "road";
   else if (/\b(school|madrasa|college|university|playground)\b/.test(t)) template = "school";
+  else if (/\b(car|cars|gari|gaari|vehicle|vehicles|road|roads|sarak|sadak|highway|motorway|traffic|bus|truck|lorry|van|motorcycle|bike|driving|drive)\b/.test(t)) template = "road";
   else if (/\b(night|raat|stars?|sitare|moon|chand|observatory|galaxy|space)\b/.test(t)) template = "night";
   else if (/\b(interior|room|kamra|living|bedroom|kitchen|study|fireplace|sofa|library|andar)\b/.test(t)) template = "interior";
   else if (/\b(market|bazaar|shop|dukan|bakery|stall|cafe|chai|tea stall|store)\b/.test(t)) template = "market";
@@ -131,7 +149,7 @@ function parseScene(prompt) {
   };
   const colorWord = Object.keys(CAR_COLORS).find((w) => new RegExp("\\b" + w + "\\b").test(t));
   const requested = parseRequested(t);
-  const carReq = requested.find((r) => r.kind === "car" || r.kind === "bus" || r.kind === "truck");
+  const carReq = requested.find((r) => r.kind === "car" || r.kind === "bus" || r.kind === "truck" || r.kind === "van");
   const carColor = (carReq && carReq.color) || (colorWord ? CAR_COLORS[colorWord] : 0xe63946);
   let title = String(prompt || "My 3D scene")
     .replace(/^(please\s+)?(make|create|build|banao|bana do|bana)\s+(me\s+)?(a\s+|ek\s+)?/i, "")
@@ -177,7 +195,13 @@ function tree(x,z,s,pine){reg("tree");var g=new THREE.Group();g.position.set(x,.
  if(pine){cone(1.05*s,2.3*s,0x2e7d4f,0,2*s,0,g);cone(.75*s,1.7*s,0x35965f,0,2.9*s,0,g)}
  else{sph(1.05*s,0x3fae5a,0,1.9*s,0,g);sph(.7*s,0x57c46e,.65*s,1.45*s,.25*s,g);sph(.62*s,0x2f9e4f,-.62*s,1.5*s,-.2*s,g)}
  anim.push({o:g,k:"sway",p:Math.random()*6});return g}
-function house(x,z,ry,wall,roof,big){reg("house");var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
+var houseColorUsed=false;
+function house(x,z,ry,wall,roof,big){reg("house");
+ /* Requested house colour ("blue house") lands on the first
+    house roof even when the template builds the house. */
+ if(!houseColorUsed){var rh=(CFG.requested||[]).filter(function(r){return r.kind==="house"&&r.color})[0];
+  if(rh){roof=rh.color;houseColorUsed=true}}
+ var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
  var w=big?3.2:2.3,h=big?2.3:1.8,d=big?2.7:2.1;
  box(w,h,d,wall,0,h/2,0,g);
  var r=cone(Math.max(w,d)*.78,1.25,roof,0,h+.6,0,g,4);r.rotation.y=Math.PI/4;r.scale.z=d/w;
@@ -205,7 +229,7 @@ function stall(x,z,ry,c){reg("stall");var g=new THREE.Group();g.position.set(x,.
  var top=box(2.2,.1,1.35,c,0,1.78,0,g);top.rotation.x=.12;
  for(var i=0;i<5;i++)sph(.16,[0xff5964,0xffd166,0x6ee7a0,0xff9f68,0xc39bff][i],-.65+i*.33,1.02,.18,g);
  return g}
-function car(x,z,ry,color,kind){reg(kind==="bus"?"bus":kind==="truck"?"truck":"car");reg("vehicle");
+function car(x,z,ry,color,kind){reg(kind==="bus"?"bus":kind==="truck"?"truck":kind==="van"?"van":"car");reg("vehicle");
  var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
  var L=kind==="bus"?3.4:kind==="truck"?3.1:2.5,W=1.15;
  if(kind==="truck"){box(1.05,.95,W,color,L/2-.55,.78,0,g);box(1.7,1.25,W,0xf8f9fa,-.55,.95,0,g);
@@ -239,10 +263,21 @@ function genericObject(kind,x,z,color){var c=color||0xef476f;
  if(kind==="tree")return tree(x,z,.9);
  if(kind==="house")return house(x,z,0,CFG.palette.wall,color||CFG.palette.roof);
  if(kind==="lamp")return lamp(x,z);
- if(kind==="cat"||kind==="dog"||kind==="rabbit"){reg(kind);return critter(x,z)}
- if(kind==="car"||kind==="bus"||kind==="truck")return car(x,z,0,color||CFG.carColor,kind);
+ if(kind==="cat")return critter(x,z);
+ if(kind==="dog"||kind==="rabbit"){var cr=critter(x,z);REG.cat--;reg(kind);return cr}
+ if(kind==="car"||kind==="bus"||kind==="truck"||kind==="van")return car(x,z,0,color||CFG.carColor,kind);
  if(kind==="road")return roadStrip(z);
  if(kind==="traffic-light")return trafficLight(x,z);
+ if(kind==="school"){reg("school");var sg=house(x,z,0,CFG.palette.wall,color||0x4361ee,true);
+  cyl(.05,.07,3.4,0x9ca3af,x+1.8,1.9,z+2.6);box(1.05,.62,.05,0x2a9d8f,x+2.38,3.25,z+2.6);return sg}
+ if(kind==="classroom"){reg("classroom");var cg=new THREE.Group();cg.position.set(x,.24,z);world.add(cg);
+  box(3.4,1.9,.14,0x14532d,0,1.9,-1.6,cg);box(3.6,.14,.18,0x8a5a3b,0,.92,-1.58,cg);
+  for(var di=0;di<3;di++){box(1.1,.12,.7,0xd9b380,-1.3+di*1.3,.75,.4,cg);
+   box(.5,.1,.5,[0xef476f,0xffb703,0x06d6a0][di],-1.3+di*1.3,.5,1.15,cg)}return cg}
+ if(kind==="bike"){reg("bike");var bg=new THREE.Group();bg.position.set(x,.24,z);world.add(bg);
+  [-.62,.62].forEach(function(wx){var wh=cyl(.34,.34,.1,0x1f2430,wx,.34,0,bg,20);wh.rotation.x=Math.PI/2});
+  box(1.15,.16,.24,c,0,.72,0,bg);box(.55,.34,.3,c,-.1,.92,0,bg);
+  cyl(.04,.04,.55,0x374151,.58,.85,0,bg);box(.08,.08,.62,0x374151,.62,1.12,0,bg);return bg}
  reg(kind);var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
  if(kind==="flower"){cyl(.035,.035,.55,0x2e7d4f,0,.28,0,g);sph(.17,c,0,.66,0,g);sph(.09,0xffd166,0,.78,0,g)}
  else if(kind==="pond"||kind==="lake"){var p=cyl(1.25,1.25,.09,0x4cc9f0,0,.06,0,g,36);p.material.roughness=.15}
@@ -277,7 +312,7 @@ function genericObject(kind,x,z,color){var c=color||0xef476f;
  else if(kind==="book"){box(.85,1.1,.18,c,0,.65,0,g);box(.75,1,.05,0xffffff,.04,.65,.1,g)}
  else if(kind==="snowman"){sph(.62,0xffffff,0,.55,0,g);sph(.42,0xffffff,0,1.45,0,g);
   cone(.1,.42,0xff8500,0,1.42,.48,g).rotation.x=Math.PI/2;sph(.05,0x222222,-.14,1.58,.38,g);sph(.05,0x222222,.14,1.58,.38,g)}
- else if(kind==="stall")return stall(x,z,0,c);
+ else if(kind==="stall"){REG.stall--;return stall(x,z,0,c)}
  else{sph(.5,c,0,.7,0,g)}
  anim.push({o:g,k:"bob",p:Math.random()*6});return g}
 if(CFG.template==="road"){
@@ -290,6 +325,7 @@ if(CFG.template==="road"){
  if(CFG.objects.traffic){var car2=car(-1.2,1.45,Math.PI,0x2878ff,"car");
   anim.push({o:car2,k:"drive",p:2.4,baseX:-1.2,lane:1.45,dir:-1})}
 }else if(CFG.template==="classroom"){
+ reg("classroom");
  box(10,.3,7.6,0xc9a06c,0,.1,0);box(10,4.8,.3,CFG.palette.wall,0,2.5,-3.8);box(.3,4.8,7.6,0xead9bd,-5,2.5,0);
  /* blackboard + whiteboard */
  box(4.6,2.1,.12,0x14532d,-1.4,2.9,-3.6);box(4.8,.14,.16,0x8a5a3b,-1.4,1.82,-3.58);
@@ -317,6 +353,7 @@ if(CFG.template==="road"){
  for(var s3=0;s3<3;s3++)for(var b3=0;b3<5;b3++)box(.22,.55,.26,[0xef476f,0xffd166,0x06d6a0,0x4cc9f0,0xc39bff][(s3+b3)%5],4.36,.95+s3*.85,-2.25+b3*.34);
  critter(3.6,2.6);
 }else if(CFG.template==="school"){
+ reg("school");
  house(-.6,-2.2,0,CFG.palette.wall,CFG.palette.roof,true);
  house(-3.6,-1.4,.35,0xdbeafe,0xef476f);house(2.6,-1.6,-.3,0xffe5ec,0xffb703);
  /* flag pole */
@@ -409,10 +446,13 @@ if(CFG.template==="road"){
    var base=spots[req.place]||[0,3.4];
    var off=(have+i)*1.35;
    var x=base[0]+((have+i)%3-1)*1.35, z=base[1]+Math.floor((have+i)/3)*1.2;
-   if(req.kind==="car"||req.kind==="bus"||req.kind==="truck"){
+   if(req.kind==="car"||req.kind==="bus"||req.kind==="truck"||req.kind==="van"){
      if(!(REG.road>0))roadStrip(.7);
      var cc=car(x==0&&have===0?0:Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,(have+i)%2?Math.PI:0,req.color||CFG.carColor,req.kind);
      anim.push({o:cc,k:"drive",p:(have+i)*1.7,baseX:cc.position.x,lane:cc.position.z,dir:(have+i)%2?-1:1});
+   }else if(req.kind==="bike"){
+     if(!(REG.road>0))roadStrip(.7);
+     genericObject("bike",Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,req.color);
    }else genericObject(req.kind,x,z,req.color);
   }
  });
@@ -492,12 +532,8 @@ function handleCommand(text, opts = {}) {
   const prompt = resolveScenePrompt(text, opts.lastScenePrompt || (opts.context && opts.context.lastScenePrompt));
   if (!prompt) return null;
   const cfg = parseScene(prompt);
-  let html = buildSceneHtml(prompt, opts);
-  let check = verifyScene(cfg, html);
-  if (!check.ok) { /* missing object: generic top-up ke sath rebuild */
-    html = buildSceneHtml(prompt, opts);
-    check = verifyScene(cfg, html);
-  }
+  const html = buildSceneHtml(prompt, opts);
+  const check = verifyScene(cfg, html);
   if (!check.ok) {
     return { reply: urdu(text)
       ? "Yar ye scene sahi nahi ban rahi thi (" + check.missing.join(", ") + " missing tha), is liye ghalat scene nahi dikha raha. Dobara bolo, main theek karke banaunga."

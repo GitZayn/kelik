@@ -169,3 +169,54 @@ describe("more games (Zain: ye games bhi add karo)", () => {
     expect(s.score.rps.user + s.score.rps.kelik).toBe(1);
   });
 });
+
+describe("click-only audit fixes (2026-12-17 final)", () => {
+  it("chess clicks: reselect own piece, empty first, illegal keeps selection, legal dots", () => {
+    let s = G.freshState();
+    let r = G.handleCommand("play chess with me", s); s = r.state;
+    r = G.handleCommand("e5", s); s = r.state;
+    expect(s.game.pendingFrom).toBeNull();
+    expect(r.reply).toContain("white pieces first");
+    r = G.handleCommand("e2", s); s = r.state;
+    expect(s.game.pendingFrom).toBe("e2");
+    expect(r.boardHtml).toContain("legal move"); // e3/e4 highlighted
+    r = G.handleCommand("d2", s); s = r.state; // reselect, not illegal
+    expect(s.game.pendingFrom).toBe("d2");
+    r = G.handleCommand("d5", s); s = r.state; // illegal destination
+    expect(s.game.pendingFrom).toBe("d2");
+    expect(r.reply).not.toContain("e2 to e4");
+    r = G.handleCommand("d2", s); s = r.state; // deselect
+    expect(s.game.pendingFrom).toBeNull();
+    r = G.handleCommand("e2", s); s = r.state;
+    r = G.handleCommand("e4", s); s = r.state; // click-click move + Kelik reply
+    expect(s.game.board.filter((p: string) => p !== ".")).toHaveLength(32);
+    expect(s.game.pendingFrom).toBeNull();
+  });
+  it("menu triggers and level-without-game opens chess (no blank screen)", () => {
+    for (const t of ["game khelo", "games kholo", "open games", "koi game khelo"]) {
+      const r = G.handleCommand(t, G.freshState());
+      expect(r, t).not.toBeNull();
+      expect(r.boardHtml, t).toContain("start:chess");
+    }
+    const r = G.handleCommand("chess level hard karo", G.freshState());
+    expect(r.state.game.type).toBe("chess");
+    expect(r.state.game.level).toBe("hard");
+    expect(r.boardHtml).toContain("level:expert");
+  });
+  it("snake/car finished board has no autotick; rematch stays", () => {
+    let s = G.freshState();
+    let r = G.handleCommand("snake game khelo", s); s = r.state;
+    s.game.snake[0] = [14, 7]; s.game.dir = [1, 0];
+    r = G.handleCommand("snake:tick", s);
+    expect(r.boardHtml).not.toContain("data-autotick");
+    expect(r.boardHtml).toContain('data-move="rematch"');
+  });
+  it("every game board is click-only (data-move controls, no text input)", () => {
+    for (const t of ["ttt","chess","dice","guess","ludo","connect4","word","memory","snake","car","quiz","rps"]) {
+      const r = G.handleCommand("start:" + t, G.freshState());
+      expect(r.boardHtml, t).toContain("data-move=");
+      expect(r.boardHtml, t).not.toContain("<input");
+      expect(r.boardHtml, t).toContain('data-move="start:menu"');
+    }
+  });
+});

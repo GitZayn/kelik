@@ -406,6 +406,227 @@ export function publicMcpServer(cfg: McpServerConfig) {
     signedIn: Boolean(oauth?.accessToken) };
 }
 
+/* ---------------- Canva design routing ----------------
+ * Zain PC 2026-12-17: "Canva mein ek poster banao, Kelik
+ * 3.20.71 live, dark design, mascot ke sath" made a random
+ * local image instead of a Canva design. A Canva-named design
+ * request must use the approved Canva MCP create-design tool
+ * (async job -> poll -> edit link) and verify the design
+ * content; it must NEVER fall back to image generation.
+ * Approval stays per server+tool: unapproved tools are named
+ * honestly, nothing auto-approves. */
+
+export interface CanvaDesignResult {
+  ok: boolean;
+  reply: string;
+  editUrl?: string;
+  viewUrl?: string;
+  designId?: string;
+  tool?: string;
+  verifiedText: boolean;
+  verifiedMascot: boolean;
+}
+
+export function isCanvaDesignRequest(text: string): boolean {
+  const t = String(text ?? "");
+  if (!/\bcanva\b/i.test(t)) return false;
+  if (/\b(connect|discover tools|sign ?in|login|add (canva|it)|mcp (connect|add|lagao))\b/i.test(t)
+    && !/\b(poster|design|banner|flyer|presentation|slides?|social post|instagram post|logo|thumbnail|cover)\b/i.test(t))
+    return false;
+  // Browser vs MCP: opening Canva/an existing poster ("Canva
+  // poster kholo", "open my canva design") and explicit
+  // Chrome/browser asks are browser work, never MCP creation.
+  const create = /\b(banao|bana do|banado|create|make|generate|design karo|chahiye)\b/i.test(t);
+  if (/\b(khol\w*|open|launch)\b/i.test(t)
+    && (!create || /\b(chrome|browser)\b/i.test(t))) return false;
+  return /\b(poster|design|banner|flyer|presentation|slides?|social post|instagram post|logo|thumbnail|cover|banao|bana do|create|make|generate|design karo|chahiye)\b/i.test(t);
+}
+
+function isCanvaServer(cfg: McpServerConfig): boolean {
+  if (cfg.enabled === false) return false;
+  let host = "";
+  try { host = cfg.url ? new URL(cfg.url).hostname.toLowerCase() : ""; } catch { /* name check below */ }
+  return host === "mcp.canva.com" || host.endsWith(".canva.com")
+    || /\bcanva\b/i.test(cfg.name || "");
+}
+
+export function findCanvaServer(servers: McpServerConfig[]): McpServerConfig | null {
+  return (servers ?? []).find(isCanvaServer) ?? null;
+}
+
+/** Flatten an MCP result (structuredContent + text JSON) to one object. */
+function mcpResultObject(result: any): any {
+  if (result?.structuredContent && typeof result.structuredContent === "object")
+    return result.structuredContent;
+  for (const c of result?.content ?? []) {
+    if (c?.type === "text" && typeof c.text === "string") {
+      try { return JSON.parse(c.text); } catch { /* plain text below */ }
+    }
+  }
+  return result ?? {};
+}
+
+function deepFind(obj: any, keys: string[], depth = 0): string | undefined {
+  if (!obj || typeof obj !== "object" || depth > 6) return undefined;
+  for (const k of keys)
+    if (typeof obj[k] === "string" && obj[k]) return obj[k];
+  for (const v of Object.values(obj)) {
+    const hit = deepFind(v, keys, depth + 1);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function resultText(result: any): string {
+  const parts: string[] = [];
+  for (const c of result?.content ?? [])
+    if (c?.type === "text" && typeof c.text === "string") parts.push(c.text);
+  try { parts.push(JSON.stringify(result?.structuredContent ?? "")); } catch { /* ignore */ }
+  return parts.join("\n");
+}
+
+function schemaProps(tool: McpTool | undefined): Record<string, any> {
+  const s: any = tool?.inputSchema;
+  return (s && typeof s === "object" && s.properties) || {};
+}
+
+/** Fill create-design args from its discovered schema, never guessed names. */
+function canvaCreateArgs(tool: McpTool | undefined, brief: string, format: string) {
+  const props = schemaProps(tool);
+  const args: Record<string, unknown> = {};
+  const briefKey = ["brief", "query", "prompt", "description", "text"]
+    .find((k) => k in props) ?? "brief";
+  args[briefKey] = brief;
+  for (const k of ["format", "design_type", "designType", "type"]) {
+    if (!(k in props)) continue;
+    const en: unknown[] = props[k]?.enum ?? [];
+    const match = en.find((v) => String(v).toLowerCase().includes(format.toLowerCase()));
+    args[k] = match ?? (en.length ? undefined : format);
+    if (args[k] === undefined) delete args[k];
+    break;
+  }
+  return args;
+}
+
+export async function canvaDesignAnswer(
+  servers: McpServerConfig[], request: string,
+  opts: McpClientOptions & { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<CanvaDesignResult> {
+  const urdu = /\b(mein|banao|bana do|ke sath|karo|chahiye)\b/i.test(request);
+  const fail = (reply: string): CanvaDesignResult =>
+    ({ ok: false, reply, verifiedText: false, verifiedMascot: false });
+  const cfg = findCanvaServer(servers);
+  if (!cfg) return fail(urdu
+    ? "Canva connected nahi hai, is liye poster Canva mein nahi bana — aur maine random tasveer bhi nahi banai. Settings → MCP Servers mein canva add karo (https://mcp.canva.com/mcp), Discover tools dabao, sign in karo, phir create-design tool approve karke dobara bolo."
+    : "Canva is not connected, so no Canva poster was made — and I did not substitute a random image. Add canva in Settings → MCP Servers (https://mcp.canva.com/mcp), press Discover tools, sign in, approve the create-design tool, then ask again.");
+  const approved = new Set(cfg.approvedTools ?? []);
+  if (!approved.has("create-design")) return fail(urdu
+    ? `Canva mila hai lekin create-design tool approved nahi hai, is liye design nahi bana. Settings → MCP Servers → canva mein create-design, get-create-design-async-job aur get-design-content approve karo, phir dobara bolo. Random tasveer nahi banai.`
+    : `Canva is connected but the create-design tool is not approved, so no design was made. Approve create-design, get-create-design-async-job and get-design-content in Settings → MCP Servers → canva, then ask again. No random image was substituted.`);
+
+  // Discover first: proves sign-in (OAuth opens if needed) and
+  // gives the real input schema instead of guessed arg names.
+  const tools = await discoverMcpTools(cfg, opts);
+  const createTool = tools.find((t) => t.name === "create-design");
+  if (!createTool) return fail(urdu
+    ? "Canva connected hai lekin is server par create-design tool nahi mila, is liye poster nahi bana."
+    : "Canva is connected but this server does not offer the create-design tool, so no poster was made.");
+
+  const version = request.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+  const wantsMascot = /\bmascot\b/i.test(request);
+  const exactText = [/\bkelik\b/i.test(request) ? "Kelik" : null, version,
+    /\blive\b/i.test(request) ? "live" : null].filter(Boolean).join(" ");
+  const format = /\bposter\b/i.test(request) ? "Poster"
+    : /\bbanner\b/i.test(request) ? "Banner"
+    : /\bflyer\b/i.test(request) ? "Flyer"
+    : /\bpresentation|slides?\b/i.test(request) ? "Presentation"
+    : /\binstagram\b/i.test(request) ? "Instagram Post" : "Poster";
+  const brief = [
+    `Create an editable Canva ${format.toLowerCase()} design.`,
+    `User request (verbatim): ${request}`,
+    exactText ? `Exact visible headline text must include: "${exactText}". Do not change the version number.` : "",
+    /\bdark\b/i.test(request) ? "Dark design: near-black background, light readable text." : "",
+    wantsMascot ? "Include the Kelik mascot character (cute robot face with headphones) prominently as the hero visual. Do not use a random animal, dragon or unrelated logo." : "",
+    "Keep all text legible and spelled exactly as requested.",
+  ].filter(Boolean).join("\n");
+
+  let result: any = await callMcpTool(cfg, "create-design",
+    canvaCreateArgs(createTool, brief, format), opts);
+  if (result?.isError) throw new Error("Canva create-design failed: " +
+    String(result?.content?.[0]?.text || "the Canva MCP server returned an error."));
+  let obj = mcpResultObject(result);
+
+  // Async job: poll with job_id + continuation_token.
+  const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const editUrl = deepFind(obj, ["edit_url", "editUrl"]);
+    if (editUrl) break;
+    const jobId = deepFind(obj, ["job_id", "jobId"]) || obj?.job?.id;
+    const token = deepFind(obj, ["continuation_token", "continuationToken"]);
+    const status = String(obj?.status || obj?.job?.status || "").toLowerCase();
+    if (status === "failed" || obj?.job?.error)
+      throw new Error("Canva design job failed: " +
+        String(obj?.job?.error?.message || obj?.error?.message || "unknown Canva error."));
+    if (!jobId || !approved.has("get-create-design-async-job")) break;
+    const waitSec = Math.min(30, Math.max(1,
+      Number(obj?.polling_policy?.wait_seconds) || 15));
+    await sleep(waitSec * 1000);
+    const pollTool = tools.find((t) => t.name === "get-create-design-async-job");
+    const props = schemaProps(pollTool);
+    const args: Record<string, unknown> = {};
+    args[["job_id", "jobId", "id"].find((k) => k in props) ?? "job_id"] = jobId;
+    if (token) args[["continuation_token", "continuationToken", "token"]
+      .find((k) => k in props) ?? "continuation_token"] = token;
+    result = await callMcpTool(cfg, "get-create-design-async-job", args, opts);
+    if (result?.isError) throw new Error("Canva design job check failed: " +
+      String(result?.content?.[0]?.text || "the Canva MCP server returned an error."));
+    obj = mcpResultObject(result);
+  }
+
+  const editUrl = deepFind(obj, ["edit_url", "editUrl"])
+    || resultText(result).match(/https:\/\/(?:www\.)?canva\.com\/design\/[^\s"')]+/)?.[0];
+  const viewUrl = deepFind(obj, ["view_url", "viewUrl"]);
+  const designId = deepFind(obj, ["design_id", "designId"])
+    || obj?.design?.id || obj?.job?.result?.design?.id || obj?.design_summary?.id;
+  if (!editUrl && !viewUrl) return fail(urdu
+    ? "Canva ne design job shuru kiya lekin edit link wapas nahi diya, is liye main poster bana hua nahi kahunga. Canva khol kar recent designs check karo, ya dobara bolo."
+    : "Canva started the design job but returned no edit link, so I will not claim the poster is done. Check recent designs in Canva, or ask again.");
+
+  // Verify text/mascot from the design itself when the read
+  // tool is approved; otherwise say plainly it is unverified.
+  let verifiedText = false;
+  let verifiedMascot = false;
+  let verifyNote = "";
+  const readToolName = ["get-design-content", "get-design"]
+    .find((n) => approved.has(n) && tools.some((t) => t.name === n));
+  if (readToolName && designId) {
+    try {
+      const readTool = tools.find((t) => t.name === readToolName);
+      const props = schemaProps(readTool);
+      const key = ["design_id", "designId", "id"].find((k) => k in props) ?? "id";
+      const content: any = await callMcpTool(cfg, readToolName, { [key]: designId }, opts);
+      const hay = resultText(content).toLowerCase();
+      verifiedText = (!version || hay.includes(version.toLowerCase()))
+        && (!/\bkelik\b/i.test(request) || hay.includes("kelik"));
+      verifiedMascot = !wantsMascot || hay.includes("mascot");
+    } catch { verifyNote = "content-check-failed"; }
+  } else verifyNote = "content-check-not-approved";
+
+  const link = editUrl || viewUrl as string;
+  const checks = urdu
+    ? `Text check: ${verifiedText ? "sahi mila" : "confirm nahi hua"}; mascot check: ${!wantsMascot ? "manga hi nahi tha" : verifiedMascot ? "sahi mila" : "confirm nahi hua — link khol kar dekho, galat ho to bolo, badal dunga"}.`
+    : `Text check: ${verifiedText ? "verified in the design" : "not confirmed"}; mascot check: ${!wantsMascot ? "not requested" : verifiedMascot ? "verified in the design" : "not confirmed — open the link and tell me if it is wrong, I will fix it"}.`;
+  return {
+    ok: true, tool: "create-design", editUrl, viewUrl,
+    designId: designId ? String(designId) : undefined,
+    verifiedText, verifiedMascot,
+    reply: (urdu
+      ? `Canva poster ban gaya. Edit link: ${link}\n${checks}`
+      : `Your Canva poster is ready. Edit link: ${link}\n${checks}`) +
+      (verifyNote ? ` (${verifyNote})` : ""),
+  };
+}
+
 /* ---------------- Exa search routing ----------------
  * Zain 2026-12-16: web search goes through the approved Exa
  * MCP tool, not Google. Only an explicitly approved

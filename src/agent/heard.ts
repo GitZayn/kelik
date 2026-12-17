@@ -128,7 +128,7 @@ const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","sp
   // Kelik language keywords are never mis-hearings of commands:
   // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
   // questions are knowledge questions, not PC commands.
-  "page","head","body","form","image","source","alt","title","block","style","button","link","input","video","section","header","footer","kelik","compiler","studio","builder","error","missing","diagnostic"]);
+  "love","miss","pyar","pyaar","mohabbat","udaas","sad","happy","khush","tired","thak","bore","bored","lonely","akela","tension","pareshan","page","head","body","form","image","source","alt","title","block","style","button","link","input","video","section","header","footer","kelik","compiler","studio","builder","error","missing","diagnostic"]);
 
 /**
  * Phonetic/fuzzy correction (3.20.42): a near-miss command word
