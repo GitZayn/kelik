@@ -856,6 +856,7 @@ export const DESIGN_PALETTES: Record<string, DesignPlan["palette"]> = {
   "cobalt and white": { brand: "#1D4ED8", accent: "#0E7490", paper: "#FFFFFF", ink: "#172554" },
   "olive and mustard": { brand: "#4D5B2F", accent: "#CA8A04", paper: "#F8F7EC", ink: "#2B2F1E" },
   "slate and sky": { brand: "#334155", accent: "#0284C7", paper: "#F8FAFC", ink: "#1E293B" },
+  "red and gold": { brand: "#B91C1C", accent: "#C98A2D", paper: "#FFF9F0", ink: "#2B1D16" },
 };
 
 
@@ -922,7 +923,10 @@ export function parseDesignDirection(brief: Brief): DesignDirection {
       ? "black and white with red" : undefined)
     ?? (/\bnavy\b[^.;]*\bamber\b/.test(text) ? "navy and amber" : undefined)
     ?? (/\bcharcoal\b[^.;]*\blime\b/.test(text) ? "charcoal and lime" : undefined)
-    ?? (/\bteal\b[^.;]*\bcoral\b/.test(text) ? "teal and coral" : undefined);
+    ?? (/\bteal\b[^.;]*\bcoral\b/.test(text) ? "teal and coral" : undefined)
+    ?? (/\b(laal|lal|red)\b[^.;]*\b(sunahra|sunahri|golden|gold)\b/.test(text)
+      || /\b(sunahra|sunahri|golden|gold)\b[^.;]*\b(laal|lal|red)\b/.test(text) ? "red and gold" : undefined)
+    ?? (/\b(neela|neeli|blue)\b[^.;]*\b(narangi|orange)\b/.test(text) ? "navy and amber" : undefined);
   // Page focus is a singular design lead ("home page, bold
   // style"). A page LIST ("Home, Classes, Trainers, Pricing
   // aur Contact pages hon") is not a focus — plural "pages"

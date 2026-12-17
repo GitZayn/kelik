@@ -1,0 +1,44 @@
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import { chromium } from "playwright-core";
+const require = createRequire(import.meta.url);
+process.env.KELIK_HOME = "/tmp/kelik-skills-record-home";
+fs.rmSync(process.env.KELIK_HOME, { recursive: true, force: true });
+const voice = require("/home/hatch/workspace/kelik/dist/agent/voice-interface.js");
+const { createKelikDesktopServer, listenLocal } = require("/home/hatch/workspace/kelik/desktop/server.cjs");
+const { executePlan } = require("/home/hatch/workspace/kelik/desktop/execute.cjs");
+const outDir = process.env.HOME + "/workspace/your_files/kelik-skills-proof";
+fs.mkdirSync(outDir, { recursive: true });
+let settingsData = { longMemory: { consent: true, items: [] } };
+const server = createKelikDesktopServer(voice, "3.20.72", (plan) => executePlan(plan, {}),
+  { settings: { load: () => settingsData, save: (v) => { settingsData = v; } } });
+const url = await listenLocal(server);
+const exe = process.env.HOME + "/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome";
+const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox"] });
+const ctx = await browser.newContext({ viewport: { width: 1100, height: 850 }, recordVideo: { dir: outDir, size: { width: 1100, height: 850 } } });
+const page = await ctx.newPage();
+let errors = 0; page.on("pageerror", e => { errors++; console.log("PAGEERROR", String(e).slice(0, 200)); });
+await page.goto(url, { waitUntil: "domcontentloaded" }); await page.waitForTimeout(1500);
+await page.screenshot({ path: outDir + "/01-kelik-home.png" });
+const input = page.locator("#typeBox").first();
+async function say(text, waitText) {
+  await input.click(); await input.fill(text); await page.keyboard.press("Enter");
+  await page.waitForFunction((t) => document.body.innerText.includes(t), waitText, { timeout: 60000 });
+  await page.waitForTimeout(1200);
+}
+await say("Meri disk mein kitni jagah khali hai batao", "skill");
+await page.screenshot({ path: outDir + "/02-task-skill-saved.png" });
+await say("meri skills dikhao", "Skills");
+await page.waitForTimeout(1500);
+const tabOpen = await page.evaluate(() => document.getElementById("kelikSkills").classList.contains("open"));
+const listText = await page.locator("#skillsList").innerText();
+console.log("skills tab open:", tabOpen, "| list:", listText.slice(0, 300));
+await page.screenshot({ path: outDir + "/03-skills-tab.png" });
+await page.locator("#skillsBack").click(); await page.waitForTimeout(800);
+await say("skill chalao Meri disk mein kitni jagah khali", "chal gayi");
+await page.screenshot({ path: outDir + "/04-skill-ran.png" });
+console.log("errors:", errors);
+await ctx.close(); await browser.close(); server.close();
+const vids = fs.readdirSync(outDir).filter(f => f.endsWith(".webm"));
+console.log("videos:", vids);
+if (vids.length) fs.renameSync(outDir + "/" + vids[vids.length - 1], outDir + "/kelik-skills-real.webm");

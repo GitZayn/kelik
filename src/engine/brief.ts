@@ -349,7 +349,9 @@ export function validateBrief(input: unknown, knownTypes: readonly string[]): Br
     } else {
       brief.contact = {
         phone: phoneStr(input.contact.phone, "contact.phone", "Phone"),
-        phoneDisplay: typeof input.contact.phone === "string" && input.contact.phone.trim() !== "" ? input.contact.phone.trim() : undefined,
+        phoneDisplay: typeof input.contact.phoneDisplay === "string" && input.contact.phoneDisplay.trim() !== ""
+          ? input.contact.phoneDisplay.trim()
+          : typeof input.contact.phone === "string" && input.contact.phone.trim() !== "" ? input.contact.phone.trim() : undefined,
         whatsapp: phoneStr(input.contact.whatsapp, "contact.whatsapp", "WhatsApp"),
         email: str(input.contact.email, "contact.email"),
         address: str(input.contact.address, "contact.address"),

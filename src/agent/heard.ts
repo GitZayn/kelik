@@ -128,7 +128,10 @@ const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","sp
   // Kelik language keywords are never mis-hearings of commands:
   // HEAD must not fuzzy-correct to "read", PAGE/FORM/IMAGE/SOURCE
   // questions are knowledge questions, not PC commands.
-  "love","miss","pyar","pyaar","mohabbat","udaas","sad","happy","khush","tired","thak","bore","bored","lonely","akela","tension","pareshan","page","head","body","form","image","source","alt","title","block","style","button","link","input","video","section","header","footer","kelik","compiler","studio","builder","error","missing","diagnostic"]);
+  "love","miss","pyar","pyaar","mohabbat","udaas","sad","happy","khush","tired","thak","bore","bored","lonely","akela","tension","pareshan","page","head","body","form","image","source","alt","title","block","style","button","link","input","video","section","header","footer","kelik","compiler","studio","builder","error","missing","diagnostic",
+  // Business-name words are facts, not mis-hearings: "Karachi
+  // Biryani House" fuzzy-corrected House -> Mouse (Zain PC).
+  "house","biryani","karachi","london","dhaba","chai","gym","salon","bakery","cafe","restaurant","school","academy","clinic","shop","store"]);
 
 /**
  * Phonetic/fuzzy correction (3.20.42): a near-miss command word
@@ -140,6 +143,13 @@ const PROTECTED = new Set(["pasoori","youtube","chrome","notepad","whatsapp","sp
  */
 export function correctHeardCommand(raw: string): string {
   const normalized = normalizeHeardText(raw);
+  // A long typed/dictated website brief carries business facts
+  // (name, phone, prices) in its first words — fuzzy command
+  // correction must never rewrite them ("Biryani House" ->
+  // "Biryani Mouse"). Mis-hearing map above still applies.
+  if (normalized.length > 80
+      && /\b(website|web site|landing page)\b/i.test(normalized)
+      && /\b(banao|bana do|banado|create|build|make|design|chahiye)\b/i.test(normalized)) return normalized;
   const words = normalized.split(" ");
   return words.map((word, i) => {
     if (i > 5) return word;
