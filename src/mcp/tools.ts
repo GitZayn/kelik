@@ -20,6 +20,7 @@ import { hasErrors, type Diagnostic } from "../diagnostics.js";
 import { expandA11yChecks } from "../proof.js";
 import { isLiveUrlAllowed, isSecretShapedKey } from "../live/model.js";
 import { buildLanguageCard } from "./language-card.js";
+import { reviewProject, fixProject, proofProject } from "../review.js";
 import { acceptAttachments, imagesReport, zipAttachment, type ZipEntry } from "./attachments.js";
 import {
   contextPack, createPolicy, generateDocs, guardAction, indexProject,
@@ -949,6 +950,58 @@ function voiceHandler(args: Record<string, unknown>): McpToolResult {
   return invalid(`unknown voice action: ${action}`);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* kelik_review / kelik_fix / kelik_proof — other stacks               */
+/* ------------------------------------------------------------------ */
+
+const reviewFilesSchema = {
+  type: "object",
+  properties: {
+    files: { type: "object", description: "Project file map: relative path → content. Any stack: React/Next JSX/TSX, Vue, Angular, Svelte, HTML/CSS/JS, PHP/WordPress, Django/Flask templates, Rails ERB, static.", additionalProperties: { type: "string" } },
+  },
+  required: ["files"],
+  additionalProperties: false,
+};
+
+const reviewTool: McpToolDefinition = {
+  name: "kelik_review",
+  description:
+    "Review a website YOU built in any stack (React/Next, Vue, Angular, Svelte, HTML/CSS/JS, PHP/WordPress, Python templates, Rails ERB, static) and get Kelik's structured findings: mobile overflow/viewport, tap targets <44px, contrast <4.5:1, form labels/action/delivery, SEO title/meta/JSON-LD, image alt/size/lazy, broken/dead links, performance smells, raw-HTML XSS sinks, and honesty flags on prices/reviews (verify real — Kelik never edits them). Each finding: code, severity, file, line, message, exact fix, fixable flag. Call this before shipping any agent-built site, then kelik_fix, then kelik_proof.",
+  inputSchema: reviewFilesSchema,
+};
+
+const fixTool: McpToolDefinition = {
+  name: "kelik_fix",
+  description:
+    "Apply Kelik's SAFE mechanical fixes to a site in any stack and return the fixed file map plus a diff: viewport/lang/meta from the page's own text, alt text, lazy loading, 44px tap targets, contrast colour, fluid max-width instead of fixed px overflow, form aria-labels, email input type, rel=noopener, JSX class→className/for→htmlFor, Django csrf_token. Never invents content, prices or reviews; anything needing a human decision stays in the after-report.",
+  inputSchema: reviewFilesSchema,
+};
+
+const proofTool: McpToolDefinition = {
+  name: "kelik_proof",
+  description:
+    "Proof for a site in any stack: score before/after Kelik's safe fixes, per-category pass/warn/fail (mobile, accessibility, SEO, forms, links, performance, security, honesty), remaining findings, and an honest verdict (PASS / READY WITH WARNINGS / NOT READY). Show this to the user instead of claiming the site is perfect.",
+  inputSchema: reviewFilesSchema,
+};
+
+function reviewHandler(args: Record<string, unknown>): McpToolResult {
+  const files = asFiles(args);
+  if (!files) return invalid("files (object mapping paths to string contents) is required");
+  return { data: { ok: true, ...(reviewProject(files) as unknown as Record<string, unknown>) } };
+}
+function fixHandler(args: Record<string, unknown>): McpToolResult {
+  const files = asFiles(args);
+  if (!files) return invalid("files (object mapping paths to string contents) is required");
+  const r = fixProject(files);
+  return { data: { ok: true, files: r.files, applied: r.applied, diff: r.diff, before: r.before.summary, after: r.after } as unknown as Record<string, unknown> };
+}
+function proofHandler(args: Record<string, unknown>): McpToolResult {
+  const files = asFiles(args);
+  if (!files) return invalid("files (object mapping paths to string contents) is required");
+  return { data: { ok: true, ...(proofProject(files) as unknown as Record<string, unknown>) } };
+}
+
 /* ------------------------------------------------------------------ */
 /* Registry                                                            */
 /* ------------------------------------------------------------------ */
@@ -965,6 +1018,9 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   agentTool,
   permissionTool,
   voiceTool,
+  reviewTool,
+  fixTool,
+  proofTool,
 ];
 
 const HANDLERS: Record<string, Handler> = {
@@ -979,6 +1035,9 @@ const HANDLERS: Record<string, Handler> = {
   kelik_agent: agentHandler,
   kelik_permission: permissionHandler,
   kelik_voice: voiceHandler,
+  kelik_review: reviewHandler,
+  kelik_fix: fixHandler,
+  kelik_proof: proofHandler,
 };
 
 /**

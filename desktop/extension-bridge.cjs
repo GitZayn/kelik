@@ -22,6 +22,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const stepBrowser = require("./step-browser.cjs");
 const googleRouting = require("./google-routing.cjs");
+const gameWords = require("./game-words.cjs");
+const wordAdapter = require("./game-words-adapter.cjs");
 
 const EXTENSION_PORT = 47653;
 const PAIR_TTL_MS = 5 * 60 * 1000;
@@ -277,7 +279,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.3");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.4");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -461,7 +463,8 @@ function createExtensionBridge(options = {}) {
       // Step-by-step rule: direct navigation only opens the
       // named website's home page, never search/results/watch/
       // compose/signup URLs.
-      const root = stepBrowser.namedSiteUrl(cmd.url);
+      const root = cmd.allowPath && /^https:\/\/[\w.-]+(\/\S*)?$/.test(String(cmd.url || ""))
+        ? String(cmd.url) : stepBrowser.namedSiteUrl(cmd.url);
       if (!root) return { ok: false, verified: false, layer: "none",
         message: `Kelik only opens a named website directly, not ${cmd.url}. Search, videos and compose are done step by step on the page.` };
       cmd = { ...cmd, url: root };
@@ -843,6 +846,66 @@ function createExtensionBridge(options = {}) {
           ? googleRouting.isSignInRequest(request) : undefined,
         verification: { verified: Boolean(r.verified),
           evidence: r.ok ? `extension form fill in user Chrome: ${(r.filled || []).join(", ")}` : "extension form fill not verified" } };
+    }
+    if (plan.kind === "play-game") {
+      // Words of Wonders in the user's Chrome with Kelik's
+      // cursor (Zain 2026-12-17). Other games return null and
+      // run in Kelik Browser. Screenshot -> Kelik vision reads
+      // the canvas wheel -> solver -> extension CDP drag with
+      // visible cursor -> re-screenshot verifies accepted.
+      let info = {};
+      try { info = JSON.parse(target || "{}"); } catch {}
+      if (info.game !== "words-of-wonders") return null;
+      if (!info.currentPage) {
+        const url = info.url || "https://www.crazygames.com/game/words-of-wonders";
+        const opened = await actOwn({ type: "open-url", url, allowPath: true });
+        if (!opened.ok) return { ok: false, message: `Word game Chrome mein nahi khula (${opened.message || "error"}).` };
+        await new Promise((r) => setTimeout(r, options2.stepSettleMs ?? 3500));
+      }
+      const reader = options.wordGameVisionReader;
+      const readState = async () => {
+        await actOwn({ type: "word-game-cookie-reject" }).catch(() => null);
+        let state = null;
+        for (let i = 0; i < 4; i++) {
+          const shot = await command({ useCurrentTab: explicitCurrentTab,
+            type: "word-game-screenshot", taskId: task ? task.id : undefined,
+            __signal: signal }, 30000).catch(() => null);
+          if (!shot || !shot.ok || !shot.dataUrl || typeof reader !== "function")
+            return { letters: [], confidence: 0, source: "chrome-screenshot-failed" };
+          const png = Buffer.from(String(shot.dataUrl).split(",")[1] || "", "base64");
+          // Viewport size from the snapshot route (CSS pixels).
+          const snap = await stepAdapter.snapshot("word game").catch(() => null);
+          const w = (snap && snap.viewport && snap.viewport.width) || 1280;
+          const h = (snap && snap.viewport && snap.viewport.height) || 800;
+          const text = await reader(png, w, h).catch(() => null);
+          state = text ? wordAdapter.parseVisionState(text, w, h)
+            : { letters: [], confidence: 0, source: "vision-unavailable" };
+          if (state.letters.length >= 3) return state;
+          const target2 = state.cookieReject || state.playButton;
+          if (!target2) return state;
+          await actOwn({ type: "word-game-click-point", ...target2,
+            label: state.cookieReject ? "reject cookies" : "play" }).catch(() => null);
+          await new Promise((r) => setTimeout(r, 2800));
+        }
+        return state || { letters: [], confidence: 0, source: "chrome" };
+      };
+      const result = await gameWords.playWordsStepByStep({
+        readState,
+        drag: async (points) => {
+          const r = await command({ useCurrentTab: explicitCurrentTab,
+            type: "word-game-drag",
+            points: wordAdapter.interpolatePath(points, 24),
+            taskId: task ? task.id : undefined, __signal: signal }, 60000);
+          if (!r || !r.ok) throw new Error((r && r.error) || "drag failed");
+          return r;
+        },
+        narrate: options2.narrate || options.narrate,
+      }, {
+        shouldStop: () => Boolean(signal && signal.aborted),
+        narrate: options2.narrate || options.narrate,
+        maxAttempts: info.maxAttempts,
+      });
+      return stepOut(result);
     }
     if (plan.kind === "mouse") {
       const siteUrl = namedSiteFromRequest(request);

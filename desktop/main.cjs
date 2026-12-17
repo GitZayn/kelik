@@ -39,6 +39,17 @@ const { buildClickScript, buildVideoClickScript, buildCursorTestScript, buildGen
 const { buildFillFormScript } = require("./form-filler.cjs");
 const { buildSecurePasswordScript, secureCards } = require("./secure-password.cjs");
 const stepBrowser = require("./step-browser.cjs");
+const game2048 = require("./game-2048.cjs");
+const gameWords = require("./game-words.cjs");
+const wordAdapter = require("./game-words-adapter.cjs");
+const skydive = require("./skydive.cjs");
+// Vision reader for canvas games, set at startup once the
+// image module + settings exist: (pngBuffer, w, h, question?) -> text.
+let wordGameVisionReader = null;
+// 2048 canvas board centre (CSS px) from the last vision read,
+// clicked once to focus the game before arrow keys.
+let game2048BoardCenter = null;
+let game2048Focused = false;
 const { buildCaptchaScript } = require("./captcha.cjs");
 
 const APP_NAME = "Kelik";
@@ -90,6 +101,7 @@ process.on("unhandledRejection", (e) => { getErrorLog().log("desktop", "unhandle
 let mainWindow = null;
 let browserWindow = null;
 let browserGuest = null;
+let pendingBrowserTarget = "";
 let browserPanel = null;
 let browserPanelWidth = 0.65; // fraction of main window width
 let tray = null;
@@ -135,6 +147,11 @@ function getExtensionBridge() {
       extensionBridge = createExtensionBridge({
         storePath: path.join(app.getPath("userData"), "kelik-extension-pairing.json"),
         bundledExtensionVersion,
+        // Canvas word game in paired Chrome: bridge screenshots
+        // the Kelik tab, this reader (Kelik vision route) reads
+        // the wheel; drags go back through the extension cursor.
+        wordGameVisionReader: (...args) => wordGameVisionReader
+          ? wordGameVisionReader(...args) : Promise.resolve(null),
       });
       extensionBridge.listen().catch(() => {});
     } catch { extensionBridge = null; }
@@ -413,6 +430,10 @@ function openKelikBrowser(url) {
   // only); this opener also serves user-clicked connector
   // sign-in pages from Settings, which are the user's choice.
   const target = /^https?:\/\//i.test(String(url || "")) ? String(url) : "https://www.google.com";
+  // Named game pages carry a path the browser shell strips to
+  // the site home on first open; navigate the guest to the
+  // exact target once it attaches.
+  pendingBrowserTarget = target;
   rememberBrowserUrl(target);
   showWindow();
   if (!mainWindow) return false;
@@ -429,6 +450,13 @@ function openKelikBrowser(url) {
     guardDevTools(browserPanel.webContents);
     browserPanel.webContents.on("did-attach-webview", (_event, guest) => {
       browserGuest = guest;
+      const pending = pendingBrowserTarget;
+      if (pending) {
+        let pathName = "/";
+        try { pathName = new URL(pending).pathname; } catch {}
+        if (pathName && pathName !== "/")
+          setTimeout(() => { try { guest.loadURL(pending).catch(() => {}); } catch {} }, 400);
+      }
       // Plain Chrome UA: Electron tokens make YouTube etc.
       // serve degraded pages (blank thumbnails).
       try { guest.setUserAgent(cleanUserAgent(guest.getUserAgent())); } catch {}
@@ -458,8 +486,9 @@ function openKelikBrowser(url) {
     try { current = browserGuest ? browserGuest.getURL() : ""; } catch {}
     // Same open, max once: already on this page -> reuse it,
     // never reload/reopen in a loop (fill-form on current page).
-    const sameHost = (() => { try { return current && new URL(current).hostname === new URL(target).hostname; } catch { return false; } })();
-    if (browserGuest && current && (current === target || sameHost)) { /* current tab: no reload/navigation */ }
+    // Reuse only the exact page; same host, different path
+    // (site home -> named game page) must navigate.
+    if (browserGuest && current && current === target) { /* current tab: no reload/navigation */ }
     else if (browserGuest) browserGuest.loadURL(target).catch(() => {});
     else if (localUrl) browserPanel.webContents.loadURL(localUrl + "browser?url=" + encodeURIComponent(target));
   }
@@ -562,6 +591,59 @@ const browserPage = {
         domFingerprint: merged.fingerprint, cursor: cursor || undefined,
         resultsCount: /google\.|bing\./.test(String(merged.url)) ? (text.length > 200 ? 1 : 0) : undefined };
     } catch { return null; }
+  },
+  /** Internal script read (game detection etc.). Only Kelik's
+   * own fixed scripts run here; user text is never evaluated. */
+  async evaluate(script) {
+    return browserControl.run(async () => {
+      if (!browserGuest || typeof script !== "string") return null;
+      try { return await raceTimeout(browserGuest.executeJavaScript(script), 6000); }
+      catch { return null; }
+    });
+  },
+  /** Visible-mouse drag (jigsaw pieces, cards): real input
+   * events along the eased plan, cursor overlay follows. */
+  async dragMouse(from, to, plan) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !from || !to) return { dragged: false };
+      const steps = Array.isArray(plan) && plan.length ? plan
+        : [{ action: "move", ...from }, { action: "press", ...from },
+           { action: "move", ...to, dragging: true }, { action: "release", ...to }];
+      try {
+        for (const step of steps) {
+          if (step.action === "verify") continue;
+          const x = Math.round(step.x), y = Math.round(step.y);
+          // Move the visible Kelik cursor with the real pointer.
+          browserGuest.executeJavaScript(
+            "(() => { const c = document.getElementById('kelik-cursor');" +
+            "if (c) { c.style.display='block'; c.style.transition='none';" +
+            `c.style.left='${x}px'; c.style.top='${y}px'; } })()`).catch(() => {});
+          if (step.action === "press")
+            browserGuest.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+          else if (step.action === "release")
+            browserGuest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+          else
+            browserGuest.sendInputEvent(step.dragging
+              ? { type: "mouseMove", x, y, button: "left" }
+              : { type: "mouseMove", x, y });
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        return { dragged: true };
+      } catch { return { dragged: false }; }
+    });
+  },
+  /** Live Mode annotation: circle + label on the target,
+   * pointer-events none, auto-clears, secrets refused. */
+  async annotateTarget(target) {
+    if (!browserGuest || !target) return { annotated: false };
+    try {
+      return await browserGuest.executeJavaScript(skydive.annotationScript(target));
+    } catch { return { annotated: false }; }
+  },
+  async clearAnnotation() {
+    if (!browserGuest) return { cleared: false };
+    try { return await browserGuest.executeJavaScript(skydive.CLEAR_ANNOTATION_SCRIPT); }
+    catch { return { cleared: false }; }
   },
   /** Layer-1 click by snapshot eID (e12). Stale id = honest fail. */
   async clickElement(id, label, el) {
@@ -782,6 +864,318 @@ const browserPage = {
         // window.scrollY never moves): click-finder helper.
         return await browserGuest.executeJavaScript(buildScrollScript(direction));
       } catch { return { ok: false, verified: false }; }
+    });
+  },
+  /** 2048 (Zain 2026-12-17): read the board from the page
+   * DOM wherever the game is seen; real arrow keys via
+   * sendInputEvent; caller verifies the board changed. */
+  async readGameBoard() {
+    if (!browserGuest) return null;
+    try {
+      // Keep the game at the top; arrows must not scroll the
+      // page to the FAQ (2026-12-17 nite.games proof run).
+      await browserGuest.executeJavaScript(game2048.LOCK_GAME_SCROLL_SCRIPT).catch(() => null);
+      const main = await browserGuest.executeJavaScript(game2048.READ_BOARD_SCRIPT);
+      if (main && main.tiles && main.tiles.length) return main;
+      let domScore = (main && typeof main.score === "number") ? main.score : null;
+      for (const frame of guestFrames()) {
+        try {
+          const fr = await frame.executeJavaScript(game2048.READ_BOARD_SCRIPT);
+          if (fr && typeof fr.score === "number" && fr.score <= 999999) domScore = fr.score;
+          if (fr && fr.tiles && fr.tiles.length) return fr;
+        } catch {}
+      }
+      // Canvas/iframe board (nite.games): screenshot Kelik's
+      // own guest + vision-read the 4x4 grid, confidence-gated.
+      if (wordGameVisionReader) {
+        try {
+          const size = await browserGuest.executeJavaScript(
+            "({w: innerWidth, h: innerHeight})").catch(() => null);
+          const image = await browserGuest.capturePage();
+          const dims = image.getSize();
+          const text = await wordGameVisionReader(image.toPNG(),
+            dims.width, dims.height, game2048.VISION_QUESTION);
+          if (text) {
+            const read = game2048.parseVisionBoard(text,
+              (size && size.w) || dims.width, (size && size.h) || dims.height);
+            read.url = main && main.url ? main.url : "";
+            if (typeof read.score !== "number" && domScore !== null) read.score = domScore;
+            if (read.boardCenter) game2048BoardCenter = read.boardCenter;
+            if (process.env.KELIK_DEBUG_2048)
+              console.log("[2048] vision", JSON.stringify(read.tiles), "score", read.score,
+                "conf", read.visionConfidence, "center", read.boardCenter, "play", read.playButton);
+            if (read.tiles.length || read.playButton) return read;
+            return { ...(main || {}), ...read, tiles: [] };
+          }
+        } catch {}
+      }
+      return main;
+    } catch { return null; }
+  },
+  /** Precise Play/Start click for game splash screens: exact
+   * label near the top only, visible cursor glide, real mouse.
+   * Never FAQ/menu/other-game links. */
+  async clickGamePlay() {
+    if (!browserGuest) return { clicked: false };
+    try {
+      // Top frame only: subframe coords are frame-relative and
+      // clicking them in guest coordinates hits the wrong place.
+      const point = await browserGuest.executeJavaScript(game2048.FIND_PLAY_SCRIPT).catch(() => null);
+      if (!point) return { clicked: false, found: false };
+      await this._clickGuestPoint(point, "Play");
+      game2048Focused = false;
+      return { clicked: true, found: true, label: point.label };
+    } catch { return { clicked: false }; }
+  },
+  async clickGamePoint(point, label) {
+    if (!browserGuest || !point) return { clicked: false };
+    await this._clickGuestPoint(point, label || "Play");
+    game2048Focused = false;
+    return { clicked: true };
+  },
+  async pressGameKey(key) {
+    return browserControl.run(async () => {
+      if (!browserGuest) return { ok: false };
+      const code = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+        w: "W", a: "A", s: "S", d: "D" }[key] || key;
+      try {
+        browserGuest.focus();
+        // Focus the canvas board once (visible cursor click)
+        // so arrow keys reach the game, not the page scroll.
+        if (!game2048Focused && game2048BoardCenter) {
+          game2048Focused = true;
+          await this._clickGuestPoint(game2048BoardCenter, "2048 board");
+          browserGuest.focus();
+        }
+        browserGuest.sendInputEvent({ type: "keyDown", keyCode: code });
+        browserGuest.sendInputEvent({ type: "keyUp", keyCode: code });
+        // Iframe games may not hold keyboard focus after the
+        // board click; also deliver the key to every frame's
+        // document (the game listens for keydown there).
+        const keyName = key.startsWith("Arrow") ? key : key;
+        const keyCodeNum = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39,
+          w: 87, a: 65, s: 83, d: 68 }[key] || 0;
+        const script = `(() => { const e = new KeyboardEvent('keydown',
+          { key: ${JSON.stringify(keyName)}, code: ${JSON.stringify(keyName)},
+            keyCode: ${keyCodeNum}, which: ${keyCodeNum}, bubbles: true, cancelable: true });
+          document.dispatchEvent(e); window.dispatchEvent(e); return true; })()`;
+        for (const frame of guestFrames()) {
+          try { await frame.executeJavaScript(script); } catch {}
+        }
+        if (process.env.KELIK_DEBUG_2048) console.log("[2048] key", key, "center", game2048BoardCenter);
+        return { ok: true, key };
+      } catch { return { ok: false }; }
+    });
+  },
+  async swipeGame(dir) {
+    if (!browserGuest) return { ok: false };
+    try {
+      let center = game2048BoardCenter;
+      if (!center) {
+        center = await browserGuest.executeJavaScript(`(() => {
+          const el = document.querySelector('iframe[src*="game"], iframe, canvas, .game-container, [class*="board"]');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        })()`).catch(() => null);
+      }
+      if (!center) return { ok: false };
+      const d = 180;
+      const end = { up: [center.x, center.y - d], down: [center.x, center.y + d],
+        left: [center.x - d, center.y], right: [center.x + d, center.y] }[dir];
+      if (!end) return { ok: false };
+      // Real pointer drag with Kelik cursor visible (dragMouse).
+      const plan = [{ action: "move", x: center.x, y: center.y },
+        { action: "press", x: center.x, y: center.y }];
+      for (let i = 1; i <= 12; i++)
+        plan.push({ action: "move", dragging: true,
+          x: Math.round(center.x + (end[0] - center.x) * i / 12),
+          y: Math.round(center.y + (end[1] - center.y) * i / 12) });
+      plan.push({ action: "release", x: end[0], y: end[1] });
+      const r = await this.dragMouse(center, { x: end[0], y: end[1] }, plan);
+      return { ok: Boolean(r && r.dragged) };
+    } catch { return { ok: false }; }
+  },
+  /** Words of Wonders in Kelik Browser (Zain 2026-12-17):
+   * Kelik itself plays, with Kelik's visible cursor. DOM wheel
+   * first; canvas wheel via screenshot + Kelik vision route.
+   * Cookie banner: reject-only. Menu: Play button from vision.
+   * Low confidence = letters [] and the caller stops honestly. */
+  async _wordGameDomState() {
+    if (!browserGuest) return null;
+    const targets = [browserGuest, ...guestFrames()];
+    for (const target of targets) {
+      try {
+        const dom = await raceTimeout(
+          target.executeJavaScript(gameWords.DETECT_SCRIPT), 4000);
+        if (dom && dom.isWordGame && dom.letters && dom.letters.length >= 3) {
+          // Frame-relative coords need the frame offset; the
+          // screenshot/vision path below is authoritative for
+          // canvas games, DOM is trusted only in the top frame.
+          if (target === browserGuest) return dom;
+        }
+      } catch {}
+    }
+    return null;
+  },
+  async _wordGameScreenshotState() {
+    if (!browserGuest || !wordGameVisionReader) return null;
+    try {
+      const size = await browserGuest.executeJavaScript(
+        "({w: innerWidth, h: innerHeight})").catch(() => null);
+      const image = await browserGuest.capturePage();
+      const png = image.toPNG();
+      const dims = image.getSize();
+      const text = await wordGameVisionReader(png, dims.width, dims.height);
+      if (!text) return null;
+      // Vision coords are fractions of the screenshot; map to
+      // CSS pixels the guest input events use.
+      const state = wordAdapter.parseVisionState(
+        text, (size && size.w) || dims.width, (size && size.h) || dims.height);
+      state.screenshotBytes = png.length;
+      return state;
+    } catch { return null; }
+  },
+  async _rejectCookies() {
+    if (!browserGuest) return false;
+    for (const target of [browserGuest, ...guestFrames()]) {
+      try {
+        const r = await raceTimeout(
+          target.executeJavaScript(wordAdapter.COOKIE_REJECT_SCRIPT), 3000);
+        if (r && r.rejected) return true;
+      } catch {}
+    }
+    return false;
+  },
+  async _clickGuestPoint(point, label) {
+    if (!browserGuest || !point) return false;
+    injectCursorOverlay(browserGuest);
+    const x = Math.round(point.x), y = Math.round(point.y);
+    await browserGuest.executeJavaScript(
+      "(() => { const c = document.getElementById('kelik-cursor');" +
+      "if (c) { c.style.display='block'; c.style.transition='left .6s ease, top .6s ease';" +
+      `c.style.left='${x}px'; c.style.top='${y}px';` +
+      `const s=c.querySelector('span'); if(s) s.textContent=${JSON.stringify("Kelik: " + (label || "click"))}; } })()`
+    ).catch(() => {});
+    await new Promise((r) => setTimeout(r, 650));
+    browserGuest.focus();
+    browserGuest.sendInputEvent({ type: "mouseMove", x, y });
+    browserGuest.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 90));
+    browserGuest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    return true;
+  },
+  async readWordGameState() {
+    return browserControl.run(async () => {
+      if (!browserGuest) return { letters: [], confidence: 0, source: "none" };
+      await this._rejectCookies();
+      // DOM wheel first (fast, exact); vision for canvas games.
+      const domFirst = await this._wordGameDomState();
+      if (domFirst) return { letters: domFirst.letters,
+        confidence: domFirst.confidence, filledCells: 0, totalCells: 0,
+        slots: [], acceptedWords: [], level: null,
+        levelComplete: false, blocker: "", source: "dom" };
+      let state = await this._wordGameScreenshotState();
+      // Menu / cookie / level intro: click Play (never hints,
+      // gems or ads) and re-read, up to three screens.
+      for (let i = 0; i < 5 && (!state || state.letters.length < 3); i++) {
+        const urlNow = (() => { try { return browserGuest.getURL(); } catch { return ""; } })();
+        const onGamePage = /\/game\/|words|word-game/i.test(urlNow);
+        let target = state && (state.cookieReject
+          || (onGamePage ? state.playButton : null));
+        if (!target && onGamePage && i === 2) {
+          // Splash screen with no readable Play button: click
+          // the centre of the game frame itself (never an ad
+          // slot — largest iframe/canvas only).
+          target = await browserGuest.executeJavaScript(
+            "(() => { const els=[...document.querySelectorAll('iframe,canvas')]" +
+            ".map(e=>e.getBoundingClientRect())" +
+            ".filter(r=>r.width>300&&r.height>200)" +
+            ".sort((a,b)=>b.width*b.height-a.width*a.height);" +
+            "return els.length?{x:els[0].left+els[0].width/2,y:els[0].top+els[0].height/2}:null; })()"
+          ).catch(() => null);
+        }
+        if (!target) {
+          // Page/game still loading: wait and re-read, never
+          // click a Play button on a site home page.
+          await new Promise((r) => setTimeout(r, 3500));
+          await this._rejectCookies();
+          state = await this._wordGameScreenshotState();
+          continue;
+        }
+        await this._clickGuestPoint(target,
+          state.cookieReject ? "reject cookies" : "play");
+        await new Promise((r) => setTimeout(r, 3500));
+        await this._rejectCookies();
+        state = await this._wordGameScreenshotState();
+      }
+      if (state && state.letters.length >= 3) return state;
+      const dom = await this._wordGameDomState();
+      if (dom) {
+        return { letters: dom.letters, confidence: dom.confidence,
+          filledCells: state ? state.filledCells : 0,
+          totalCells: state ? state.totalCells : 0,
+          slots: state ? state.slots : [],
+          acceptedWords: state ? state.acceptedWords : [],
+          level: state ? state.level : null,
+          levelComplete: Boolean(state && state.levelComplete),
+          blocker: state ? state.blocker : "", source: "dom+vision" };
+      }
+      return state || { letters: [], confidence: 0, source: "vision-unavailable",
+        blocker: wordGameVisionReader ? "" : "vision route not ready" };
+    });
+  },
+  /** Drag Kelik's visible cursor through the wheel letters:
+   * glide to the first letter, press, move letter to letter
+   * (real guest mouse events), release, cursor ack verified. */
+  async dragWordPath(points) {
+    return browserControl.run(async () => {
+      if (!browserGuest || !Array.isArray(points) || points.length < 2)
+        return { dragged: false, cursorVisible: false };
+      injectCursorOverlay(browserGuest);
+      const path = wordAdapter.interpolatePath(points, 24);
+      const moveCursor = (x, y, label) => browserGuest.executeJavaScript(
+        "(() => { const c = document.getElementById('kelik-cursor');" +
+        "if (c) { c.style.display='block'; c.style.transition='none';" +
+        `c.style.left='${Math.round(x)}px'; c.style.top='${Math.round(y)}px';` +
+        (label ? `const s=c.querySelector('span'); if(s) s.textContent=${JSON.stringify(label)};` : "") +
+        "} })()").catch(() => {});
+      try {
+        const first = path[0];
+        // Visible glide to the first letter before pressing.
+        await browserGuest.executeJavaScript(
+          "(() => { const c = document.getElementById('kelik-cursor');" +
+          "if (c) { c.style.display='block'; c.style.transition='left .7s ease, top .7s ease';" +
+          `c.style.left='${Math.round(first.x)}px'; c.style.top='${Math.round(first.y)}px';` +
+          "const s=c.querySelector('span'); if(s) s.textContent='Kelik: " +
+          String(first.ch || "").toUpperCase() + "'; } })()").catch(() => {});
+        await new Promise((r) => setTimeout(r, 750));
+        browserGuest.focus();
+        browserGuest.sendInputEvent({ type: "mouseMove",
+          x: Math.round(first.x), y: Math.round(first.y) });
+        browserGuest.sendInputEvent({ type: "mouseDown",
+          x: Math.round(first.x), y: Math.round(first.y),
+          button: "left", clickCount: 1 });
+        for (const p of path.slice(1)) {
+          const x = Math.round(p.x), y = Math.round(p.y);
+          moveCursor(x, y, p.ch ? `Kelik: ${String(p.ch).toUpperCase()}` : null);
+          browserGuest.sendInputEvent({ type: "mouseMove", x, y });
+          await new Promise((r) => setTimeout(r, p.ch ? 260 : 45));
+        }
+        const last = path[path.length - 1];
+        await new Promise((r) => setTimeout(r, 220));
+        browserGuest.sendInputEvent({ type: "mouseUp",
+          x: Math.round(last.x), y: Math.round(last.y),
+          button: "left", clickCount: 1 });
+        lastCursorPos = { x: Math.round(last.x), y: Math.round(last.y) };
+        let cursorVisible = false;
+        try {
+          cursorVisible = Boolean(await browserGuest.executeJavaScript(
+            "(() => { const c = document.getElementById('kelik-cursor');" +
+            "return Boolean(c && c.style.display !== 'none'); })()"));
+        } catch {}
+        return { dragged: true, cursorVisible, points: path.length };
+      } catch { return { dragged: false, cursorVisible: false }; }
     });
   },
   /** Close only the named site's tab/panel (e.g. YouTube) —
@@ -1371,6 +1765,25 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     guardPermissions();
     buildMenu();
+    // Honour the system proxy environment in Kelik Browser:
+    // without this, Electron ignores https_proxy and external
+    // sites fail (ERR_TUNNEL_CONNECTION_FAILED in sandboxed /
+    // proxied networks) while other tools work. Localhost (the
+    // Kelik UI + extension bridge) always bypasses the proxy.
+    try {
+      const proxy = wordAdapter.proxyFromEnv(process.env);
+      if (proxy) await session.defaultSession.setProxy(proxy);
+    } catch {}
+    // Block ads/tracking in Kelik Browser: fewer external
+    // domains, no ad clicks, no tracker noise (Zain 2026-12-17).
+    try {
+      const AD_TRACKER = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletagmanager\.com|360yield\.com|amazon-adsystem\.com|adnxs\.com|criteo\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|facebook\.net|connect\.facebook\.net)$/i;
+      session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        let host = "";
+        try { host = new URL(details.url).hostname; } catch {}
+        callback({ cancel: AD_TRACKER.test(host) });
+      });
+    } catch {}
     try {
       const voice = await loadVoiceModule();
       const settingsMod = await loadAgentModule("settings.js");
@@ -1401,6 +1814,17 @@ if (!gotLock) {
       // must exist before that block runs (TDZ crash fixed here).
       const normalize = settingsMod ? settingsMod.normalizeSettings : (x) => x;
       const loadNorm = () => normalize(loadSettings());
+      // Canvas word-game vision: screenshot of Kelik's own
+      // browser guest / paired Chrome tab -> Kelik vision route
+      // (configured brain first, then Kelik Accounts vision).
+      if (imageMod && imageMod.describeImage) {
+        wordGameVisionReader = async (png, w, h, question) => {
+          const answer = await imageMod.describeImage(loadNorm(),
+            { base64: Buffer.from(png).toString("base64"), mimeType: "image/png" },
+            question || wordAdapter.VISION_QUESTION, { timeoutMs: 30000 }).catch(() => null);
+          return answer && answer.ok ? answer.answer : null;
+        };
+      }
       // Online Mini: load the newest verified cached artifact,
       // then check Cloudflare for a newer shipped model. Any
       // failure keeps the bundled Mini — never a fake update.
@@ -1729,6 +2153,16 @@ if (!gotLock) {
             submit: Boolean(pendingAuthResume && pendingAuthResume.submit),
             authForm: "login" });
         },
+        // Robot Simulator (local pose + opt-in robot learning
+        // sync). Lessons/queue live in userData only.
+        robotDataPath: path.join(app.getPath("userData"), "kelik-robot.json"),
+        miniPredict: miniMod ? (text) => {
+          const p = miniMod.predictKelikIntent(text);
+          return { model: "Kelik Mini " + (miniMod.kelikMiniActiveVersion
+              ? miniMod.kelikMiniActiveVersion() : ""),
+            intent: p.intent, confidence: Math.round((p.confidence || 0) * 100),
+            slots: p.slots || {}, unknown: Boolean(p.unknown) };
+        } : undefined,
         describeImage: imageMod ? async (image, question, token) => {
           const parsed = imageMod.parseAttachedImage(image);
           // "jahan red color hai uder mouse point karo": find the

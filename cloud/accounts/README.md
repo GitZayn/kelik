@@ -99,16 +99,34 @@ npx wrangler d1 migrations apply kelik-accounts --remote
 Tests: `node --test tests/pending-chats.test.mjs` (real SQL
 over node:sqlite, applies the migration files; no live D1).
 
+## Free online model router (Workers AI)
+
+No user download/RAM and no paid plan: chat and vision run
+on Cloudflare's shared Workers Free allocation (10,000
+neurons/day per account, reset 00:00 UTC / 05:00 PKT).
+Normal chat: GLM-4.7 Flash → Gemma 4 26B A4B → Granite 4.0
+H Micro. Hard reasoning/coding/website-planning (or long)
+messages: Gemma 4 first, then GLM, then Granite. Vision:
+Gemma 4 → Llama 3.2 11B Vision → Llama 4 Scout → LLaVA.
+Paid-only frontier models and the neuron-hungry Qwen3.8-27B
+catalog model are deliberately not in the free chains.
+Per-user daily caps stay (chat 100, vision 50, anon vision
+10); when the cap or pool is used up, chat falls back to
+honest local basic chat / web answer and never stops.
+Tests: `node --test tests/model-router.test.mjs` (mocked
+Workers AI; no live account or neuron pool touched).
+
 ## Image understanding (Workers AI)
 
 `POST /vision/describe {imageBase64, mimeType, question}`
 (account token required) reads one attached image with
-Workers AI free tier (`@cf/meta/llama-3.2-11b-vision-instruct`,
-LLaVA fallback) and returns `{answer, model}`. The image is
-never stored. Deploy additions: `[ai]` binding in
-wrangler.toml (already added) and the one-time Meta license
-agreement for the vision model on this Cloudflare account —
-until then the LLaVA fallback answers.
+Workers AI free tier (Gemma 4 26B A4B first, then Llama 3.2
+11B Vision, Llama 4 Scout, LLaVA fallback) and returns
+`{answer, model}`. The image is never stored. Deploy
+additions: `[ai]` binding in wrangler.toml (already added)
+and the one-time Meta license agreement for the Meta vision
+models on this Cloudflare account — Gemma 4 answers first,
+so chat/vision no longer wait on that agreement.
 
 ## Error log
 

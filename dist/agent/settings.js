@@ -24,7 +24,7 @@ export function defaultSettings() {
         privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
         account: { name: "", email: "" },
         history: [],
-        learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false },
+        learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false, robotSync: false },
         screenLearning: { enabled: false, notes: [] },
         connectors: {},
         longMemory: defaultLongMemory(),
@@ -89,6 +89,7 @@ export function normalizeSettings(input) {
             enabled: s.learning?.enabled !== false,
             shareSignals: s.learning?.shareSignals === true,
             shareChats: s.learning?.shareChats === true,
+            robotSync: s.learning?.robotSync === true,
             corrections: Array.isArray(s.learning?.corrections)
                 ? s.learning.corrections
                     .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -146,6 +147,7 @@ export function exportSettings(s) {
     // Chat-sharing consent is given on this device only: a
     // backup must never switch it on somewhere else.
     clean.learning.shareChats = false;
+    clean.learning.robotSync = false;
     delete clean.model.apiKey; // a backup may be shared; the key never travels
     delete clean.voice.azureKey;
     for (const c of Object.values(clean.connectors)) {
@@ -229,6 +231,7 @@ export function importSettings(json) {
     // Restoring a backup is not consent: chat sharing stays off
     // until the user turns it on themselves in Settings.
     restored.learning.shareChats = false;
+    restored.learning.robotSync = false;
     return restored;
 }
 export const SETTINGS_SECTIONS = ["Voice", "Permissions", "Language", "Theme", "Model", "Browser", "Connectors", "Learning", "Learn from my screen", "Shortcut", "Privacy", "Backup", "History", "Account", "About"];
