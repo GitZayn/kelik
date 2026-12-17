@@ -220,3 +220,27 @@ describe("click-only audit fixes (2026-12-17 final)", () => {
     }
   });
 });
+
+describe("mobile menu + English UI (Zain 2026-12-17)", () => {
+  const URDU_UI = ["Tum X", "box par click karo", "mohre par click", "100 tak race",
+    "upar/neeche hint", "paasa roll karo", "chaar golay", "harf click",
+    "joriyan dhundo", "Teeron se chalao", "rukawat se bacho", "Sawal ka sahi",
+    "Pathar, kagaz", "Galtiyan", "Sawal ", "Quiz khatam", "chamakti goti"];
+  it("menu board UI is English and lists all 12 games", () => {
+    const r = G.handleCommand("start:menu", G.freshState());
+    expect(r.reply).toBe("Which game? Tap one.");
+    expect((r.boardHtml.match(/data-move="start:/g) || []).length).toBe(12);
+    for (const s of URDU_UI) expect(r.boardHtml, s).not.toContain(s);
+    expect(r.boardHtml).toContain("You are X, Kelik is O");
+  });
+  it("every game board UI is English; Urdu only in chat reply to Urdu", () => {
+    for (const t of ["ttt","chess","dice","guess","ludo","connect4","word","memory","snake","car","quiz","rps"]) {
+      const r = G.handleCommand("start:" + t, G.freshState());
+      for (const s of URDU_UI) expect(r.boardHtml, t + " " + s).not.toContain(s);
+    }
+    const ur = G.handleCommand("ludo khelo mere sath", G.freshState());
+    expect(ur.reply).toMatch(/shuru/); // chat reply mirrors Urdu user
+    const en = G.handleCommand("play ludo with me", G.freshState());
+    expect(en.reply).toMatch(/started/);
+  });
+});

@@ -12,6 +12,8 @@ const URDU_UI = [
   "Live baat karo", "Camera band karo", "Dekho —", "baat-cheet",
   "tasveer banana", "samajh nahi aaya", "Kelik dekh sakta hai",
   "Kelik se baat karo", "Soch raha hun", "Dekh raha hun",
+  "Game screen khul gayi", "Tab choose karo", "objects verify nahi hue",
+  "Painting tayyar hai", "Secure card expire ho gaya", "Rok diya —",
 ];
 
 describe("English UI, Urdu only in reply to Urdu", () => {
@@ -23,6 +25,11 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     expect(page).toContain("Video call is off for now — voice call only");
     expect(page).not.toContain("Turn camera off");
     expect(page).not.toContain("Understood:");
+    // Mobile games: full-height touch-scrollable game screen (all 12 reachable)
+    expect(page).toContain("#gameScreen{");
+    expect(page).toContain("height:100dvh");
+    expect(page).toContain("-webkit-overflow-scrolling:touch");
+    expect(page).toContain("touch-action:pan-y");
   });
 
   it("website agent UI is English", () => {

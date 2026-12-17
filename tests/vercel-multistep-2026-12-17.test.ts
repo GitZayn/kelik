@@ -130,3 +130,35 @@ describe("chrome route: already-on tab continues, project opens", () => {
     expect(commands.some((c: any) => c.type === "type")).toBe(false);
   });
 });
+
+describe("zain pc screenshot exact phrases", () => {
+  it("Vercel kholo aur kelik project kholo = mouse click kelik", () => {
+    const p = parseVoiceIntent("Vercel kholo aur kelik project kholo");
+    expect(p.kind).toBe("mouse"); expect(p.target).toBe("click kelik");
+  });
+  it("kelik py click karo keeps kelik as the card, not wake word", () => {
+    const p = parseVoiceIntent("kelik py click karo");
+    expect(p.kind).toBe("mouse");
+    expect(p.request.toLowerCase()).toBe("kelik py click karo");
+    expect(String(p.target).toLowerCase()).toContain("kelik");
+  });
+  it("open-website plan with second kholo reroutes in bridge+executor", async () => {
+    const commands: any[] = []; let url = "https://vercel.com/gitzayns-projects";
+    const bridge = createExtensionBridge({ sendCommand: async (wire: any) => {
+      commands.push(wire);
+      if (wire.type === "read-page") return { ok: true, page: { url, title: "Overview", text: "kelik kelik-studio" } };
+      if (wire.type === "open-url") return { ok: true, page: { url, title: "Overview" } };
+      if (wire.type === "click" && wire.label === "kelik") { url = "https://vercel.com/gitzayns-projects/kelik"; return { ok: true, clicked: true, verified: true, stateChanged: true }; }
+      if (wire.type === "scroll") return { ok: true, scrollYBefore: 0, scrollYAfter: 600 };
+      return { ok: false, error: "not found" };
+    }});
+    const r = await bridge.routePlan({ kind: "open-website",
+      request: "Vercel kholo aur kelik project kholo", target: "https://vercel.com" }, {}, {});
+    expect(r.ok).toBe(true);
+    expect(r.message).not.toMatch(/already on/i);
+    expect(commands.some((c: any) => c.type === "click" && c.label === "kelik")).toBe(true);
+    expect(combinedActionPlan({ kind: "open-website",
+      request: "Vercel kholo aur kelik project kholo",
+      target: "https://vercel.com" })?.target).toBe("click kelik");
+  });
+});

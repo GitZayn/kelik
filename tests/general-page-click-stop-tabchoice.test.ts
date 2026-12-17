@@ -83,8 +83,8 @@ describe("parallel tasks: own Stop, tab choice", () => {
     const ui = read("../src/agent/voice-interface.ts");
     expect(ui).toContain("stopTaskStack");
     expect(ui).toContain("Stop only this task");
-    expect(ui).toContain("Opened tab mein karo");
-    expect(ui).toContain("New tab mein karo (parallel)");
+    expect(ui).toContain("Use the opened tab");
+    expect(ui).toContain("Use a new tab (parallel)");
     expect(ui).toContain("clientTaskId");
     const server = read("../desktop/server.cjs");
     expect(server).toContain("cancelByClientId");

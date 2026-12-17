@@ -132,7 +132,7 @@ describe("subscribe click", () => {
     expect(bg).toContain("Current-page follow-up");
     expect(bg).toContain("bindTaskTab(command.taskId, existing.id)");
     expect(bg).toContain("freshTaskTab(command, createUrl)"); // open-first isolation kept
-    expect(read("../extension/manifest.json")).toContain('"version": "1.6.6"');
+    expect(read("../extension/manifest.json")).toContain('"version": "1.6.7"');
   });
   it("click-finder refuses Subscribed/Unsubscribe for subscribe", () => {
     expect(read("../desktop/click-finder.cjs")).toContain("subscribed|unsubscribe");

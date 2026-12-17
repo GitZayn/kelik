@@ -49,10 +49,22 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
     expect(r.reply).toContain("approve");
   });
 
-  it("approved: create-design -> poll -> edit link, text+mascot verified", async () => {
+  it("create approved but poll/preview not: job never starts, tools named", async () => {
+    const cfg: McpServerConfig = { id: "canva", name: "canva",
+      url: "https://mcp.canva.com/mcp", approvedTools: ["create-design"] };
+    const r = await canvaDesignAnswer([cfg], ASK,
+      { fetchImpl: (async () => { throw new Error("must not call Canva"); }) as any });
+    expect(r.ok).toBe(false);
+    expect(r.reply).toContain("get-create-design-async-job");
+    expect(r.reply).toContain("get-design-pages");
+    expect(r.reply).toContain("chat mein");
+  });
+
+  it("approved: create -> poll till completed -> thumbnail+link for chat", async () => {
     const cfg: McpServerConfig = { id: "canva", name: "canva",
       url: "https://mcp.canva.com/mcp",
-      approvedTools: ["create-design", "get-create-design-async-job", "get-design-content"] };
+      approvedTools: ["create-design", "get-create-design-async-job",
+        "get-design-pages", "get-design-content"] };
     const calls: any[] = [];
     const fetchImpl = async (url: string, init: any = {}) => {
       const rpc = JSON.parse(init.body);
@@ -66,6 +78,8 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
             properties: { brief: { type: "string" }, format: { type: "string" } } } },
           { name: "get-create-design-async-job", inputSchema: { type: "object",
             properties: { job_id: { type: "string" }, continuation_token: { type: "string" } } } },
+          { name: "get-design-pages", inputSchema: { type: "object",
+            properties: { design_id: { type: "string" } } } },
           { name: "get-design-content", inputSchema: { type: "object",
             properties: { design_id: { type: "string" } } } },
         ] } });
@@ -79,11 +93,22 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
             continuation_token: "tok-1", polling_policy: { wait_seconds: 15 } } } });
       }
       if (rpc.method === "tools/call" && rpc.params.name === "get-create-design-async-job") {
-        expect(rpc.params.arguments).toEqual({ job_id: "job-1", continuation_token: "tok-1" });
+        const tok = rpc.params.arguments.continuation_token;
+        if (tok === "tok-1" || tok === "tok-2")
+          return res(200, { jsonrpc: "2.0", id: rpc.id, result: {
+            structuredContent: { job_id: "job-1", status: "in_progress",
+              continuation_token: tok === "tok-1" ? "tok-2" : "tok-3",
+              polling_policy: { wait_seconds: 15 } } } });
+        expect(rpc.params.arguments).toEqual({ job_id: "job-1", continuation_token: "tok-3" });
         return res(200, { jsonrpc: "2.0", id: rpc.id, result: {
-          structuredContent: { status: "success", design: { id: "DAF123",
-            edit_url: "https://www.canva.com/design/DAF123/edit",
-            view_url: "https://www.canva.com/design/DAF123/view" } } } });
+          structuredContent: { job_id: "job-1", status: "completed",
+            design: { id: "DAF123", url: "https://www.canva.com/d/DAF123" } } } });
+      }
+      if (rpc.method === "tools/call" && rpc.params.name === "get-design-pages") {
+        expect(rpc.params.arguments).toEqual({ design_id: "DAF123" });
+        return res(200, { jsonrpc: "2.0", id: rpc.id, result: {
+          structuredContent: { items: [{ id: "page-1", index: 0,
+            thumbnail: { url: "https://media.canva.com/THUMB123", width: 595, height: 842 } }] } } });
       }
       if (rpc.method === "tools/call" && rpc.params.name === "get-design-content") {
         expect(rpc.params.arguments).toEqual({ design_id: "DAF123" });
@@ -95,8 +120,10 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
     const r = await canvaDesignAnswer([cfg], ASK,
       { fetchImpl: fetchImpl as any, sleep: async () => {} });
     expect(r.ok).toBe(true);
-    expect(r.editUrl).toBe("https://www.canva.com/design/DAF123/edit");
-    expect(r.reply).toContain("https://www.canva.com/design/DAF123/edit");
+    expect(r.editUrl).toBe("https://www.canva.com/d/DAF123");
+    expect(r.thumbnailUrl).toBe("https://media.canva.com/THUMB123");
+    expect(r.reply).toContain("https://www.canva.com/d/DAF123");
+    expect(r.reply).toContain("chat mein");
     expect(r.verifiedText).toBe(true);
     expect(r.verifiedMascot).toBe(true);
     expect(calls.some((c) => c.params?.name === "generate-image")).toBe(false);

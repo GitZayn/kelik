@@ -72,7 +72,7 @@ describe("version consistency", () => {
     expect(agents).toContain(`Kelik ${SPEC_VERSION} —`);
   });
 
-  it("every release surface states the current version (3.20.71 audit)", () => {
+  it("every release surface states the current version (3.20.72 audit)", () => {
     // Desktop + VS Code extension packages and their lockfiles.
     for (const path of [
       "../desktop/package.json", "../desktop/package-lock.json",

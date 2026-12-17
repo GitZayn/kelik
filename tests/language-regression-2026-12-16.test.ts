@@ -131,9 +131,9 @@ describe("create-website details in chat, design training wired", () => {
     // UK design prior: home page starts steps -> areas.
     expect(gen.design?.layout.sectionOrder.slice(0, 2)).toEqual(["steps", "areas"]);
   });
-  it("trained design sets are complete: 10 styles, 10 palettes, 10 page focuses", () => {
+  it("trained design sets are complete: 10 styles, 10+ palettes, 10 page focuses", () => {
     expect(DESIGN_STYLES.length).toBe(10);
-    expect(Object.keys(DESIGN_PALETTES).length).toBe(10);
+    expect(Object.keys(DESIGN_PALETTES).length).toBeGreaterThanOrEqual(10); // 10 trained + red-and-gold
     expect(Object.keys(DESIGN_PAGE_FOCUS).length).toBeGreaterThanOrEqual(10); // 10 trained + about/booking
   });
 });

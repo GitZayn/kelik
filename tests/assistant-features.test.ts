@@ -13,6 +13,34 @@ describe("assistant features", () => {
     expect(s).toMatchObject({ repeat: "daily", hour: 9, minute: 0 });
     expect(s.task).toContain("khabar");
   });
+  it("relative reminder: '2 minute baad' is now+2min, never 02:00 (Zain screenshot)", async () => {
+    const now = new Date("2026-12-17T19:51:00").getTime();
+    const s = assistant.parseSchedule("2 minute baad yaad dilao ke paani peena hai", now);
+    expect(s.repeat).toBe("once");
+    expect(s.dueAt).toBe(now + 2 * 60 * 1000);
+    expect(s.hour).toBe(19);
+    expect(s.minute).toBe(53);
+    expect(s.task).toBe("paani peena hai");
+    expect(assistant.nextRun(s, new Date(now))).toBe(now + 2 * 60 * 1000);
+    // English + word numbers + hours stay relative too.
+    expect(assistant.parseSchedule("remind me in 10 minutes to drink water", now).dueAt).toBe(now + 10 * 60 * 1000);
+    expect(assistant.parseSchedule("remind me in 10 minutes to drink water", now).task).toBe("drink water");
+    expect(assistant.parseSchedule("do minute baad yaad dilao chai peeni hai", now).dueAt).toBe(now + 2 * 60 * 1000);
+    expect(assistant.parseSchedule("2 ghante baad yaad dilao dawa leni hai", now).dueAt).toBe(now + 2 * 60 * 60 * 1000);
+    expect(assistant.parseSchedule("aadha ghanta baad yaad dilao walk karni hai", now).dueAt).toBe(now + 30 * 60 * 1000);
+    // Clock asks still parse as clock time.
+    const clock = assistant.parseSchedule("roz subah 9 baje khabar batao", now);
+    expect(clock).toMatchObject({ repeat: "daily", hour: 9, minute: 0 });
+    expect(clock.dueAt).toBeUndefined();
+    // Reply says "2 minute baad", not "once 02:00".
+    const r = await assistant.handleCommand("2 minute baad yaad dilao ke paani peena hai");
+    expect(r.reply).toContain("2 minute baad");
+    expect(r.reply).toContain("paani peena hai");
+    expect(r.reply).not.toContain("02:00");
+    const saved = assistant.load().schedules.filter((x: any) => x.task === "paani peena hai");
+    expect(saved.length).toBeGreaterThan(0);
+    expect(Math.abs(saved[saved.length - 1].nextAt - (Date.now() + 2 * 60 * 1000))).toBeLessThan(60 * 1000);
+  });
   it("schedule command saves + lists + due notifies", async () => {
     const r = await assistant.handleCommand("roz subah 9 baje khabar batao");
     expect(r.reply).toContain("Ho gaya");
@@ -30,6 +58,30 @@ describe("assistant features", () => {
       expect(fs.existsSync(r.file)).toBe(true);
       expect(assistant.verifyFile(r.file).ok).toBe(true);
     }
+  });
+  it("excel file comes in chat as download, no path to copy twice (Zain screenshot)", async () => {
+    const r = await assistant.handleCommand("Ek Excel file banao, naam aur number ke sath");
+    expect(r.file).toBeTruthy();
+    expect(fs.existsSync(r.file)).toBe(true);
+    // Reply carries only the file name — never the absolute
+    // path the user had to paste into Explorer (it duplicated).
+    expect(r.reply).toContain(path.basename(r.file));
+    expect(r.reply).not.toContain(path.dirname(r.file));
+    expect(r.reply).not.toMatch(/[A-Za-z]:\\/);
+    expect(r.reply).toContain("chat se download");
+    // Download payload is the real xlsx bytes.
+    expect(r.download.name).toBe(path.basename(r.file));
+    expect(r.download.mime).toContain("spreadsheetml");
+    const bytes = Buffer.from(r.download.dataUrl.split(",")[1], "base64");
+    expect(bytes.length).toBe(fs.statSync(r.file).size);
+    expect(bytes.subarray(0, 2).toString()).toBe("PK"); // zip/xlsx
+    // UI + server carry the download into the chat bubble.
+    const ui = fs.readFileSync(path.join(__dirname, "..", "src/agent/voice-interface.ts"), "utf8");
+    expect(ui).toContain("fileDl");
+    expect(ui).toContain("Download file");
+    expect(ui).toContain("data.fileDownload");
+    const server = fs.readFileSync(path.join(__dirname, "..", "desktop/server.cjs"), "utf8");
+    expect(server).toContain("fileDownload: r.download");
   });
   it("email honest without connection, draft with approval note", async () => {
     const inbox = await assistant.handleCommand("meri email batao");

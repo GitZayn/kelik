@@ -22,7 +22,7 @@ const idea = (text: string) => ({
 describe("explicit design direction from design ideas", () => {
   it("registry covers all 10 styles, 10 palettes, 12 page focuses (10 trained + about/booking)", () => {
     expect(DESIGN_STYLES).toHaveLength(10);
-    expect(Object.keys(DESIGN_PALETTES)).toHaveLength(10);
+    expect(Object.keys(DESIGN_PALETTES)).toHaveLength(11);
     expect(Object.keys(DESIGN_PAGE_FOCUS)).toHaveLength(12);
     // Styles are distinct systems, not one knob.
     expect(new Set(DESIGN_STYLES.map((s) => s.id)).size).toBe(10);
