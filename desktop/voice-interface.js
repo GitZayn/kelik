@@ -33,11 +33,19 @@ import { knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./know
 import { parseWorkCommand } from "./work-memory.js";
 import { leadsPlan, parseLeadsCommand } from "./leads-research.js";
 import { PAINTING_CLIENT_JS, parsePaintCommand } from "./painting.js";
+import { parse2048Command } from "./game-2048.js";
+export { parse2048Command, scoreBoardDetection } from "./game-2048.js";
+import { parseWordGameCommand } from "./game-words.js";
+import { parseLiveModeCommand } from "./skydive.js";
+import { routeDecision } from "./decision-router.js";
+export { routeDecision, routeLogLine } from "./decision-router.js";
+export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
+export { parseWordGameCommand } from "./game-words.js";
 export { parsePaintCommand } from "./painting.js";
 export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { parseLeadsCommand, leadsPlan, runLeadsResearch, formatLeadsReport, loadLeadsMemory, saveLeadsMemory, setLeadStatus, canSend } from "./leads-research.js";
 export { conversationReply } from "./conversation.js";
-export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
+export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, durableMemoryReply, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { SCOPE_LABEL, SCOPE_RISK, activeGrants, consumeGrant, createPolicy, denyPermission, grantPermission, permissionPrompt, requestPermission, revokePermission, } from "./permissions.js";
 export const VOICE_INTERFACE_LANG = "en-US";
 /** Chrome named as a place ("in my chrome", "mere chrome pe",
@@ -57,7 +65,7 @@ export function chromeDestination(text) {
         || /\b(play|search|click|fill|bhar|chalao|lagao|type|likho|subscribe|sign in|log in|open|kholo|watch|scroll|form|song|gaana|youtube|facebook|register|registration)\b/.test(t);
 }
 const BROWSER_DESTINATION_KINDS = new Set([
-    "fill-form", "play-song", "search-web", "open-website", "mouse", "open-browser",
+    "fill-form", "play-song", "play-game", "search-web", "open-website", "mouse", "open-browser",
     "gmail-compose", "register-account", "facebook-post", "read-page",
 ]);
 /** Stamp destination="chrome" on a browser plan whose request
@@ -107,7 +115,7 @@ function clean(text) {
 const TALK = [
     [/^(hi|hello|hey|good (morning|afternoon|evening))\b/i, "greeting", "Hey! I'm Kelik — what shall we do today?"],
     [/^(stop|cancel|never mind|forget it|be quiet)\b(?!\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|song|music)\b)/i, "stop", "Okay, stopped. Nothing is running."],
-    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. In this version I work inside Kelik and Chrome/Kelik Browser; PC apps like Notepad come in the next update. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
+    [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. I work in chat, Kelik Browser, your Chrome, and on your PC through a visible terminal panel. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
     [/\b(what are you doing|status|are you (working|busy))\b/i, "status", "I am listening. Tell me what to do."],
     [/\b(what permissions|which permissions|show (my )?permissions|what have i allowed)\b/i, "list-permissions", ""],
     [/\b(revoke|remove|take back|cancel) (all )?(my )?permissions?\b/i, "revoke-permissions", "All permissions removed. I will ask again before using your PC."],
@@ -678,6 +686,20 @@ export function planFromMini(request, intent, slots) {
                 return null;
             return { kind: "stop", request, summary: "Okay, I will stop listening. Tap the microphone when you want me again." };
         }
+        case "robot_wave":
+        case "robot_raise_hand":
+        case "robot_nod":
+        case "robot_walk":
+        case "robot_step":
+        case "robot_turn":
+        case "robot_look":
+        case "robot_sit":
+        case "robot_stand":
+        case "robot_stop":
+        case "robot_learn":
+            return { kind: "greeting", request, summary: isRomanUrdu(request)
+                    ? "Ye robot command hai — sidebar mein Robot Simulator kholo, wahan banda ye action karke dikhayega."
+                    : "That is a robot command — open Robot Simulator in the sidebar and the avatar will do it there." };
         default: return null;
     }
 }
@@ -710,6 +732,8 @@ export function isEverydayCommand(raw) {
     if (parseRememberCommand(raw) || knowledgeRoute(raw) || parseWorkCommand(raw) || parseLeadsCommand(raw))
         return true;
     const plan = parseVoiceIntent(raw);
+    if (plan.kind === "conversation" && isConversationTalk(raw))
+        return true; // greetings/small talk answered locally
     if (plan.kind === "unknown" || plan.kind === "conversation" || plan.kind === "question")
         return false;
     // Form fill is local executor work (visible cursor, password
@@ -796,43 +820,28 @@ export function nextUpdateReply(request) {
         : "That won't work yet — it will come in the next update. In this version I only work inside the Kelik app and Chrome/Kelik Browser, so I don't open PC apps, Notepad or a shell yet. Ask me for something in the browser and I'll do it.";
 }
 export function pcScopeBlockedReply(plan) {
-    const target = String(plan.target ?? "").trim().toLowerCase().replace(/^the\s+/, "");
-    switch (plan.kind) {
-        case "windows-search":
-        case "keyboard":
-        case "open-and-type":
-        case "read-file":
-        case "write-file":
-        case "delete-file":
-        case "install-software":
-            return nextUpdateReply(plan.request);
-        case "run-command": {
-            const cmd = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
-            if (/^(start|open|launch|start-process)\s+(google\s+)?chrome(\.exe)?$/i.test(cmd)
-                || /^https?:\/\//i.test(cmd))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        case "open-app": {
-            if (["chrome", "google chrome", "browser", "kelik browser", "youtube", "gmail"].includes(target)
-                || /\bkelik browser\b/.test(target))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        case "close-app": {
-            const name = target
-                .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
-                .replace(/\s+(band karo|band kar do|band kro)$/, "").trim();
-            if (["chrome", "google chrome", "song", "music", "youtube"].includes(name))
-                return null;
-            return nextUpdateReply(plan.request);
-        }
-        default:
-            return null;
-    }
+    // Zain lifted the 3.20.51 scope lock 2026-12-17: terminal-
+    // backed PC agent (UI front, terminal behind, permission
+    // card for dangerous work). Nothing is scope-blocked here;
+    // safety lives in desktop/pc-terminal.cjs + permissions.
+    void plan;
+    return null;
 }
 export function parseVoiceIntent(raw) {
-    const plan = applyChromeDestination(parseVoiceIntentInner(raw));
+    let plan = applyChromeDestination(parseVoiceIntentInner(raw));
+    const route = routeDecision(plan.request || raw);
+    plan = { ...plan, route };
+    // Decision routing wins for PC work the old rules sent to
+    // chat/search: files/programs/system run via hidden terminal.
+    if (route.surface === "pc-terminal"
+        && ["greeting", "question", "unknown", "search-web", "conversation"].includes(plan.kind)) {
+        plan = { ...plan, kind: "pc-terminal", target: plan.request,
+            scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
+            summary: isRomanUrdu(plan.request)
+                ? "PC par dekh kar batata hun."
+                : "Checking your PC for you.",
+            reason: route.reason };
+    }
     // Honest summary up front: never promise a PC app this
     // version will not open. Kind/target stay for learning.
     const blocked = pcScopeBlockedReply(plan);
@@ -843,6 +852,19 @@ function parseVoiceIntentInner(raw) {
     const text = request.toLowerCase();
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+    // Live Mode first: "live mode chalao" must not fall into
+    // learning/camera/conversation routes.
+    const liveModeEarly = parseLiveModeCommand(request);
+    if (liveModeEarly) {
+        return { kind: "live-mode", request, target: liveModeEarly.action,
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: liveModeEarly.action === "start"
+                ? (isRomanUrdu(request)
+                    ? "Live mode on hai. Screen dekh kar kaam karunga, target par nishan bhi lagaunga. Mouse pakro ge to ruk jaunga."
+                    : "Live mode on. I will watch the screen, mark each target, and pause the moment you take the mouse.")
+                : (isRomanUrdu(request) ? "Live mode band kar diya." : "Live mode off."),
+            reason: "Live mode command: measured screen loop, annotation overlay, user override pause/resume." };
+    }
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
         return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning ki details Settings mein hain — wahan Learning section kholo." : "Learning details live in Settings — open the Learning section there." };
     }
@@ -935,6 +957,45 @@ function parseVoiceIntentInner(raw) {
             summary: isRomanUrdu(request) ? "Unsubscribe par click kar raha hun isi page par." : "Clicking Unsubscribe on this page.",
             reason: "Unsubscribe command: current-page click only." };
     }
+    // 2048 game (Zain 2026-12-17): "2048 game khelo" /
+    // "play2048.com par game khelo" is a browser GAME, never
+    // play_music. Wherever the board is seen, Kelik reads it
+    // and plays with arrow keys; it never auto-starts a game
+    // it merely sees without this command.
+    const game2048 = parse2048Command(request);
+    if (game2048) {
+        if (game2048.action === "stop") {
+            return { kind: "stop", request, target: "2048 game",
+                summary: isRomanUrdu(request) ? "2048 game rok raha hun." : "Stopping the 2048 game." };
+        }
+        return { kind: "play-game", request,
+            target: JSON.stringify({ game: "2048", url: game2048.url, currentPage: game2048.currentPage }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "2048 game khol kar board parh raha hun, phir arrow keys se khelunga. Rukna ho to stop bolo."
+                : "Opening 2048, reading the board, then playing with the arrow keys. Say stop any time.",
+            reason: "2048 game command: read board from page, expectimax move, arrow key, verify board changed." };
+    }
+    // Words of Wonders / letter-wheel word game (Zain
+    // 2026-12-17): a browser GAME, never play_music. Kelik reads
+    // the letter wheel, solves words against the crossword slots,
+    // drags through letters with the visible mouse and verifies
+    // each word; rejected words are never retried, hints/gems are
+    // never bought, ads never clicked.
+    const wordGame = parseWordGameCommand(request);
+    if (wordGame) {
+        if (wordGame.action === "stop") {
+            return { kind: "stop", request, target: "word game",
+                summary: isRomanUrdu(request) ? "Word game rok raha hun." : "Stopping the word game." };
+        }
+        return { kind: "play-game", request,
+            target: JSON.stringify({ game: "words-of-wonders", url: wordGame.url, currentPage: wordGame.currentPage }),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: isRomanUrdu(request)
+                ? "Word game khol kar letter wheel parh raha hun, phir words bana kar drag karunga. Rukna ho to stop bolo."
+                : "Opening the word game, reading the letter wheel, then dragging words. Say stop any time.",
+            reason: "Word game command: read wheel, constraint-solve words, visible drag, verify accepted/rejected." };
+    }
     // Change/next song on the page already playing (Zain PC:
     // "change song" searched for a song called "change"). This
     // is a current-page click, never play-song. A named target
@@ -967,6 +1028,27 @@ function parseVoiceIntentInner(raw) {
             scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: isRomanUrdu(request) ? "Search bar mein likh kar step by step search kar raha hun." : "Typing it into the search bar and searching step by step.",
             reason: "Explicit search command." };
+    }
+    // Browser games (Zain 2026-12-17): jigsaw wherever seen is
+    // a game to play, never a song. Deterministic route before
+    // the generic play-song rules; executor opens the named game
+    // (or plays the puzzle already on the page) and drags pieces
+    // with the visible mouse, verifying progress each move.
+    if (/\b(favorite puzzles?|jigsaw)\b/i.test(text)
+        || /\b(tasveer|picture|photo)\b[^.]*\bpuzzle\b/i.test(text)
+        || /\bpuzzle\b[^.]*\b(tasveer|picture|photo)\b/i.test(text)) {
+        if (/\b(stop|band karo|band kar do|ruk jao|roko)\b/i.test(text)
+            && !/\b(khelo|play|solve)\b/i.test(text)) {
+            return { kind: "stop", request, summary: isRomanUrdu(request) ? "Theek hai, game rok diya." : "Okay, stopped the game." };
+        }
+        if (/\b(khelo|khel do|khelna|play|solve|lagao|jodo|complete|shuru|start)\b/i.test(text)) {
+            return { kind: "play-game", request, target: "jigsaw",
+                scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+                summary: isRomanUrdu(request)
+                    ? "Jigsaw puzzle khol raha hun, pieces dekh kar ek ek karke lagaunga."
+                    : "Opening the jigsaw puzzle; I'll place pieces one by one and check each one.",
+                reason: "Jigsaw game command: play in browser with visible mouse drags, never a song." };
+        }
     }
     // Search box on the page: type the query there, step by
     // step. A combined open+type keeps its open clause (the
@@ -1289,14 +1371,14 @@ function parseVoiceIntentInner(raw) {
                 : "Opening the site, then I'll do it step by step with the mouse.",
             reason: "Combined site+action: visible steps, never open-only partial done." };
     }
-    const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
+    const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|vercel|github|gitlab|npm|stack overflow|chatgpt|claude|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
     // A second action after the service ("open youtube and
     // subscribe") is not done by opening alone — let the rules
     // below run that action instead of claiming open = done.
     const webRemainder = webService ? text.slice(webService[0].length) : "";
     const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
     if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
-        const urls = { tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
+        const urls = { vercel: "https://vercel.com", github: "https://github.com", gitlab: "https://gitlab.com", npm: "https://www.npmjs.com", "stack overflow": "https://stackoverflow.com", chatgpt: "https://chatgpt.com", claude: "https://claude.ai", tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
         const svcName = webService[2].toLowerCase();
         const googleService = ["gmail", "google drive", "google calendar"].includes(svcName);
         return { kind: "open-website", request, target: urls[svcName],
@@ -1304,7 +1386,7 @@ function parseVoiceIntentInner(raw) {
             scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: googleService
                 ? `Opening ${webService[2]} in your Chrome — Google sign-in only works there.`
-                : `I will open ${webService[2]} in Kelik Browser for you.`,
+                : `Opening ${webService[2]} in Kelik Browser.`,
             reason: googleService
                 ? "Gmail/Drive/Calendar route to user Chrome (Google blocks embedded sign-in); pairing card if unpaired."
                 : "Web service opens in Kelik Browser unless you say PC/installed app." };
@@ -1351,12 +1433,12 @@ function parseVoiceIntentInner(raw) {
         .replace(/\bchrome\s+(pe|par|mein|main|me)\b/gi, " ")
         .replace(/\b(in|on|inside)\s+(my\s+|the\s+)?(google\s+)?chrome\b/gi, " ")
         .replace(/\s+/g, " ").trim();
-    const searchService = /^(?:search|searh|serach|google)\s+(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
-        || /^(youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
+    const searchService = /^(?:search|searh|serach|google)\s+(youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)(?:\s+karo)?$/i.exec(svcText)
+        || /^(youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp)\s+search\s+(?:karo|kar do)$/i.exec(svcText)
         // "mere chrome mein youtube kholo" = open YouTube there.
-        || /^(google images|youtube|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
+        || /^(google images|youtube|vercel|github|facebook|instagram|gmail|tiktok|spotify|netflix|linkedin|whatsapp|google)\s+(?:kholo|khol do|open karo)$/i.exec(svcText);
     if (searchService) {
-        const urls = { youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", spotify: "https://open.spotify.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com", "google images": "https://images.google.com", google: "https://www.google.com" };
+        const urls = { youtube: "https://www.youtube.com", vercel: "https://vercel.com", github: "https://github.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", spotify: "https://open.spotify.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com", "google images": "https://images.google.com", google: "https://www.google.com" };
         const svc = searchService[1].toLowerCase();
         return { kind: "open-website", request, target: urls[svc], scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: `Opening ${searchService[1]} for you.`, reason: "Named service opens directly." };
@@ -1579,9 +1661,9 @@ function finish(session, heard, reply, plan, extra = {}) {
  * by the executor.
  */
 export const NO_PERMISSION_KINDS = new Set([
-    "play-song", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
+    "play-song", "play-game", "open-app", "close-app", "open-website", "open-browser", "search-web", "windows-search",
     "create-website", "edit-website", "read-file", "write-file", "network-devices",
-    "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page",
+    "mouse", "keyboard", "open-and-type", "fill-form", "facebook-post", "read-page", "pc-terminal",
 ]);
 export function handleVoiceUtterance(sessionIn, raw, now = Date.now()) {
     const session = cloneSession(sessionIn);
@@ -1836,6 +1918,14 @@ export function voiceInterfaceHtml(version = "") {
   #card h2{margin:0 0 8px;font-size:19px} #card p{white-space:pre-line;color:#52665a;margin:0 0 14px}
   .row{display:flex;gap:10px;flex-wrap:wrap} button.act{flex:1;min-width:110px;padding:13px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
   button.act.alt{background:#ffedd6;color:#17352b} button.act.deny{background:#c2410c}
+  .termPanel{align-self:flex-start;width:min(560px,100%);background:#12261e;color:#d8f3e3;border:1px solid #2b4a3c;border-radius:12px;overflow:hidden;font-size:13px}
+  .termPanel summary{cursor:pointer;padding:9px 12px;font-weight:700;display:flex;gap:8px;align-items:center;list-style:none}
+  .termPanel summary::-webkit-details-marker{display:none}
+  .termPanel .termState{margin-left:auto;font-size:11px;padding:2px 8px;border-radius:999px;background:#2b4a3c}
+  .termPanel .termState.running{background:#b45309;color:#fff}
+  .termPanel .termState.done{background:#15803d;color:#fff}
+  .termPanel .termState.failed{background:#b91c1c;color:#fff}
+  .termPanel pre{margin:0;padding:10px 12px;background:#0b1a13;color:#a7f3c9;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
   #log{width:100%;max-width:560px;flex:none;margin-top:18px;margin-bottom:24px;padding-bottom:110px;display:flex;flex-direction:column;gap:8px}
   /* Chat bubbles: Kelik (agent) left, user right — Zain 2026-12-15 */
   .bubble{max-width:82%;padding:10px 14px 11px;border-radius:18px;line-height:1.45;font-size:15.5px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 8px rgba(0,0,0,.25)}
@@ -1953,12 +2043,155 @@ export function voiceInterfaceHtml(version = "") {
   .paintWrap{position:relative;width:100%;aspect-ratio:8/5;border-radius:12px;overflow:hidden;background:#fdf6ec}
   .paintCanvas{display:block;width:100%;height:100%}
   .paintBrush{position:absolute;width:34px;height:34px;margin:-2px 0 0 -3px;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4));z-index:2}
+
+  /* Design D dark (Zain approved 2026-12-17): black, dark cards, white user bubble, pill composer, no chips */
+  body{background:#000;color:#f5f5f5;padding:14px 14px 150px}
+  h1,.sub,#engineLine,.hint{display:none}
+  .topbar{max-width:760px;display:grid;grid-template-columns:1fr auto 1fr;align-items:start;margin:0 auto}
+  .topbar>#chatsBtn{justify-self:start}.topbar .topActions{justify-self:end}
+  #chatsBtn,#callTopBtn,#giftBtn{width:52px;height:52px;border-radius:50%;border:0;background:#26262a;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  #chatsBtn svg,#callTopBtn svg,#giftBtn svg{width:24px;height:24px}
+  .topActions{display:flex;gap:10px}
+  #kelikPill{background:#26262a;border-radius:26px;padding:34px 34px 14px;text-align:center;margin-top:48px;position:relative;min-width:190px}
+  #kelikPill .pillName{font-size:21px;font-weight:800;color:#fff}
+  #kelikPill .pillState{color:#a8a8ad;font-size:14px;margin-top:2px}
+  #mascot{width:84px;height:84px;border-radius:50%;background:#26262a;position:absolute;left:50%;top:-42px;transform:translateX(-50%);margin:0;padding:14px;box-sizing:border-box}
+  #brainLine{color:#a8a8ad!important;margin-top:12px}
+  #log{max-width:760px}
+  .bubble{border-radius:26px;padding:16px 18px;font-size:16px;box-shadow:none}
+  .bubble.agent{align-self:stretch;max-width:100%;background:#1d1d20;border:0;color:#f5f5f5;border-bottom-left-radius:26px}
+  .bubble.agent .who{display:none}
+  .bubble.user{background:#fff;color:#111;border-bottom-right-radius:26px;max-width:82%}
+  .bubble .md a{color:#7dd3a8}.bubble.user .md a{color:#0b6b4f}
+  .bubble .md code{background:rgba(255,255,255,.12)} .bubble.user .md code{background:rgba(0,0,0,.08)}
+  .bubble .md pre{background:#000;color:#d8f3e3}
+  .bubble .optBtn{display:block;width:100%;text-align:left;margin-top:10px;padding:15px 16px;border-radius:16px;border:1.5px dashed #55555c;background:transparent;color:#f5f5f5;font-size:16px;cursor:pointer}
+  .bubble .optBtn:active{background:#26262a}
+  #status{background:#26262a;color:#fff;bottom:132px}
+  #stepLog{background:#1d1d20;border-color:#333;color:#c9c9ce;bottom:170px}
+  #card,#secureCard{background:#1d1d20;border-color:#333;color:#f5f5f5}
+  #card p,#secureCard p{color:#c9c9ce!important}
+  button.act{background:#fff;color:#111} button.act.alt{background:#ffedd6;color:#17352b} button.act.deny{background:#3a3a3e;color:#fff}
+  .paintCard{background:#1d1d20;border-color:#333}.paintTitle{color:#f5f5f5}.paintBtn{background:#fff;color:#111}.paintBtn.alt{background:#26262a;color:#fff}
+  #attachPreview .chip{background:#1d1d20;border-color:#333}#attachPreview .fname{color:#c9c9ce}
+  form{background:#000;border-top:0;padding:10px 14px 66px}
+  #typeForm{background:#000}
+  #typeForm .composerPill{display:flex;gap:6px;align-items:center;background:#26262a;border-radius:999px;padding:6px;width:100%;max-width:760px;margin:0 auto}
+  #typeBox{background:transparent;border:0;color:#fff;font-size:16px;padding:10px 6px;outline:none}
+  #typeBox::placeholder{color:#8e8e93}
+  #attachBtn{background:transparent;border:0;color:#fff;width:44px;height:44px}
+  #mic{background:transparent;color:#fff;box-shadow:none;width:44px;height:44px}
+  #mic.listening{background:#d92d20}
+  #typeForm button[type=submit]{background:#fff;color:#111;border-radius:999px;padding:10px 16px}
+  #bottomNav{position:fixed;left:0;right:var(--kelik-panel-w,0px);bottom:0;z-index:21;display:flex;justify-content:space-around;align-items:center;background:#000;padding:8px 10px 14px}
+  #bottomNav button{background:none;border:0;color:#c9c9ce;cursor:pointer;padding:8px 14px;border-radius:14px}
+  #bottomNav button.active{color:#fff}
+  #bottomNav svg{width:26px;height:26px;display:block}
+  @media(min-width:900px){#bottomNav{display:none}form{padding-bottom:16px}body{padding-bottom:110px}#status{bottom:84px}#stepLog{bottom:122px}body.sidebar-open #bottomNav{left:320px}}
+  /* Sidebar Design D */
+  #chatSidebar{background:#000;border-right:1px solid #26262a;color:#f5f5f5;width:min(330px,88vw)}
+  #chatSidebar h2{font-size:30px;color:#fff}
+  #chatSidebar .side-note{color:#8e8e93}
+  .sideLabel{color:#8e8e93;font-size:12px;font-weight:700;letter-spacing:.08em;margin:20px 4px 8px;text-transform:uppercase}
+  .sideTab{display:flex;align-items:center;gap:14px;width:100%;padding:13px 14px;border:0;border-radius:14px;background:none;color:#f5f5f5;font-size:17px;cursor:pointer;text-align:left;text-decoration:none}
+  .sideTab svg{width:24px;height:24px;flex:0 0 auto}
+  .sideTab.active{background:#26262a;font-weight:700}
+  .sideTab:active{background:#26262a}
+  #newChat{background:#26262a;color:#fff;border-radius:14px}
+  #closeSidebar{background:#26262a;border:0;color:#fff;border-radius:50%}
+  .chat-open{color:#e8e8ea}.chat-row.current{background:#26262a;outline:0}.chat-row.current .chat-open{color:#fff}
+  #sidebarSettings,#sidebarRobot{color:#f5f5f5;border-top:0;padding:13px 14px}
+  #sidebarSettings svg{color:#fff}
+  .sideFoot{display:flex;gap:10px;align-items:center;margin-top:18px}
+  .sideFoot .footBtn{width:52px;height:52px;border-radius:50%;border:0;background:#26262a;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:0 0 auto;text-decoration:none}
+  .sideFoot .footBtn svg{width:24px;height:24px}
+  #chatSearch{flex:1;min-width:0;background:#26262a;border:0;border-radius:999px;color:#fff;padding:14px 16px;font-size:15px}
+  #chatSearch::placeholder{color:#8e8e93}
+  #giftPanel{display:none;position:fixed;left:50%;transform:translateX(-50%);top:110px;z-index:75;width:min(420px,calc(100vw - 32px));background:#1d1d20;border:1px solid #333;border-radius:24px;padding:20px;color:#f5f5f5;box-shadow:0 24px 60px rgba(0,0,0,.7)}
+  #giftPanel h2{margin:0 0 8px;font-size:20px}#giftPanel p{color:#c9c9ce;line-height:1.5}
+  #giftPanel .row button{flex:1;padding:13px;border-radius:14px;border:0;font-weight:700;cursor:pointer}
+  #giftCopy{background:#fff;color:#111}#giftClose{background:#26262a;color:#fff}
+  #testMic,#testMouse,#openBrowser,#testVoice{background:#26262a;border:0;color:#f5f5f5;border-radius:999px}
+  #heard{color:#8e8e93}
+
+  /* Light view (toggle, persisted) */
+  body.light{background:#fff6ea;color:#17352b}
+  body.light #kelikPill,body.light header>div{background:#ffedd6}
+  body.light #mascot{background:#ffedd6}
+  body.light #kelikPill .pillName,body.light h1{color:#17352b}
+  body.light #kelikPill .pillState,body.light .mut{color:#6f7d72}
+  body.light #chatsBtn,body.light #callTopBtn,body.light #giftBtn,body.light #themeBtn{background:#fffdf8;color:#17352b;border:1px solid #f0ddc2}
+  body.light .bubble.agent{background:#fffdf8;border:1px solid #f0ddc2;color:#17352b}
+  body.light .bubble.user{background:#17352b;color:#fff6ea}
+  body.light .bubble .optBtn{border-color:#d8b98f;color:#17352b}
+  body.light #chat{background:transparent}
+  body.light form,body.light .bar{background:#fff6ea}
+  body.light #typeForm .composerPill,body.light .bar-in{background:#fffdf8;border:1px solid #f0ddc2}
+  body.light #typeBox,body.light .bar textarea{color:#17352b}
+  body.light #attachBtn,body.light #mic,body.light #callBtn{color:#17352b;background:transparent}
+  body.light #typeForm button[type=submit],body.light #send{background:#17352b;color:#fff}
+  body.light #bottomNav{background:#fff6ea}body.light #bottomNav button{color:#52665a}body.light #bottomNav button.active{color:#17352b}
+  body.light #chatSidebar{background:#ffedd6;border-right-color:#f0ddc2;color:#17352b}
+  body.light #chatSidebar h2{color:#17352b}
+  body.light .sideTab{color:#17352b}body.light .sideTab.active{background:#fffdf8}
+  body.light #newChat,body.light #sidebarNew{background:#ff7a59;color:#fff}
+  body.light .chat-open{color:#17352b}body.light .chat-row.current{background:#fffdf8}body.light .chat-row.current .chat-open{color:#e85d3d}
+  body.light #sidebarSettings,body.light #sidebarRobot{color:#17352b}
+  body.light .sideFoot .footBtn{background:#fffdf8;color:#17352b;border:1px solid #f0ddc2}
+  body.light #chatSearch{background:#fffdf8;color:#17352b;border:1px solid #f0ddc2}
+  body.light #giftPanel{background:#fffdf8;border-color:#f0ddc2;color:#17352b}body.light #giftPanel p{color:#52665a}
+  body.light #giftCopy{background:#17352b;color:#fff}body.light #giftClose{background:#ffedd6;color:#17352b}
+  body.light #status{background:#17352b;color:#fff6ea}
+  body.light #card,body.light #secureCard,body.light .card{background:#fffdf8;border-color:#f0ddc2;color:#17352b}
+  body.light input,body.light textarea{background:#fff6ea;color:#17352b}
+  #themeBtn{width:52px;height:52px;border-radius:50%;border:0;background:#26262a;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  #themeBtn svg{width:24px;height:24px}
+
+  @media(max-width:640px){
+    .topbar,header{width:100%;gap:8px}
+    #chatsBtn,#callTopBtn,#giftBtn,#themeBtn{width:44px;height:44px}
+    .topActions{gap:6px}
+    #kelikPill{min-width:168px;padding-left:12px;padding-right:12px}header>div{flex:1;min-width:0}
+    header>div .mut{font-size:12px;line-height:1.35}
+    form{bottom:58px;padding-bottom:8px}
+    #status{bottom:150px}#stepLog{bottom:188px}
+    #brainLine{display:none}
+  }
+
+  header>div.topActions{background:none;border-radius:0;padding:0;margin-top:0;min-width:0}
+  body.light #typeForm{background:#fff6ea}
+  body.light .bar{background:#fff6ea}
+#chatSidebar #themeBtn,#chatSidebar #giftBtn{width:100%;height:auto;border-radius:14px;background:none;justify-content:flex-start;gap:14px;padding:13px 14px;font-size:17px}body.light #chatSidebar #themeBtn,body.light #chatSidebar #giftBtn{background:none;border:0;color:#17352b}
+
+  /* Full game screen (Zain: khelni chat mein nahi hogi) */
+  #gameScreen{display:none;position:fixed;inset:0;box-sizing:border-box;width:100%;z-index:90;background:#0b0b0c;color:#fff;overflow-y:auto;padding:0 16px 40px}
+  #gameScreen.open{display:block}
+  .gameHead{position:sticky;top:0;background:#0b0b0c;display:flex;align-items:center;gap:14px;padding:16px 4px;border-bottom:1px solid #2a2a2c;z-index:2}
+  #gameBack{padding:11px 18px;border-radius:999px;border:1px solid #444;background:#232325;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+  #gameTitle{font-size:22px;font-weight:800}
+  #gameStatus{max-width:560px;margin:18px auto 14px;font-size:17px;line-height:1.45;color:#e8e8ea;text-align:center}
+  #gameBoard{width:100%;max-width:560px;margin:0 auto;box-sizing:border-box}
+  #gameBoard .kelik-game{width:100%}
+  #sceneScreen{display:none;position:fixed;inset:0;z-index:95;background:#0b0b0c;color:#fff;flex-direction:column}
+  #sceneScreen.open{display:flex}
+  .sceneHead{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid #2a2a2c;flex-wrap:wrap}
+  #sceneBack,#sceneDownload{padding:11px 18px;border-radius:999px;border:1px solid #444;background:#232325;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+  #sceneDownload{background:#14532d;border-color:#22c55e;margin-left:auto}
+  #sceneTitle{font-size:20px;font-weight:800;min-width:0;overflow-wrap:anywhere}
+  #sceneFrame{flex:1;width:100%;border:0;background:#0b0b0c}
 </style>
 </head>
 <body>
-<div class="topbar" style="justify-content:flex-start;align-items:center"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
+<div class="topbar"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div id="kelikPill"><div class="pillName">Kelik</div><div class="pillState" id="pillState">Ready to help</div></div><div class="topActions"><button id="callTopBtn" type="button" aria-label="Call Kelik" title="Call Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button></div></div>
+<div id="giftPanel" role="dialog" aria-label="Share Kelik"><h2>Share Kelik</h2><p>Send Kelik to a friend. Copy the link and share it anywhere.</p><p id="giftMsg" style="min-height:20px"></p><div class="row"><button id="giftCopy" type="button">Copy link</button><button id="giftClose" type="button">Close</button></div></div>
 <div id="sidebarScrim"></div>
-<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Your chats</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><button id="newChat" type="button">+ New chat</button><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a><a id="sidebarRobot" href="/robot">Robot Simulator</a></aside>
+<aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Kelik</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><div class="sideLabel">Tabs</div>
+<button class="sideTab active" id="tabMainChat" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Main chat</button>
+<a class="sideTab" id="tabStudio" href="/studio-create"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Studio</a>
+<button class="sideTab" id="tabGames" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg>Games</button>
+<a class="sideTab" id="tabRobot" href="/robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg>Robot</a>
+<button class="sideTab" id="tabLibrary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>Library</button>
+<div class="sideLabel">More</div><button class="sideTab" id="themeBtn" type="button" aria-label="Switch to light view" title="Light view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span>Dark / light view</span></button><button class="sideTab" id="giftBtn" type="button" aria-label="Share Kelik" title="Share Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4"/><path d="M12 8v13M5 12v9h14v-9M12 8s-4.5.2-4.5-2.2C7.5 3.6 10 3 11 4c1.2 1.2 1 4 1 4zm0 0s4.5.2 4.5-2.2C16.5 3.6 14 3 13 4c-1.2 1.2-1 4-1 4z"/></svg><span>Share Kelik</span></button><button id="newChat" type="button">+ New chat</button><div class="sideLabel">Side chats</div><div id="chatList"></div><a id="sidebarSettings" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a><a id="sidebarRobot" href="/robot">Robot Simulator</a><div class="sideFoot"><a class="footBtn" id="footSettings" href="/settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a><input id="chatSearch" placeholder="Search chats" aria-label="Search chats"><button class="footBtn" id="footNewChat" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg></button></div></aside>
 <h1>Kelik Voice</h1>
 <p class="sub">Tap the coral call button to start.<br>Listening starts only when you call. Kelik only asks first for risky things.</p>
 ${kelikMascotSvg('id="mascot" data-state="idle"')}
@@ -1969,7 +2202,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <div id="heard"></div>
 <div id="stepLog" aria-live="polite" style="display:none"></div>
 <button id="stopTaskBtn" type="button" title="Stop the most recent task (other tasks keep running in their own tabs)">Stop task</button>
-<div class="row" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
+<div class="row" id="testRow" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
 <section id="card" aria-live="polite">
   <div class="card-head">${kelikMascotSvg('class="card-mascot"')}<h2>Kelik needs your permission</h2></div>
@@ -1991,8 +2224,25 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 </section>
 <div id="attachPreview" aria-live="polite"><div class="chip"><img id="attachThumb" alt="Attached image preview" title="Click to enlarge"><div class="attachMeta"><span class="fname" id="attachName"></span><button id="attachRemove" type="button" aria-label="Remove attachment" title="Remove attachment">×</button></div></div></div>
 <div id="imageLightbox" role="dialog" aria-label="Enlarged attached image"><img id="imageLightboxImg" alt="Attached image, enlarged"><button id="imageLightboxClose" type="button" aria-label="Close enlarged image" title="Close">×</button></div>
-<form id="typeForm"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.4 21 3 13.6 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.pdf" style="display:none"><input id="typeBox" placeholder="Or type here in English" autocomplete="off"><button type="submit">Send</button></form>
+<form id="typeForm"><div class="composerPill"><button id="mic" type="button" aria-label="Call Kelik" aria-pressed="false" title="Call Kelik"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="micLabel">Call Kelik</span></button><button id="attachBtn" type="button" aria-label="Attach image or file" title="Attach image or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button><input id="attachInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.pdf" style="display:none"><input id="typeBox" placeholder="Message" autocomplete="off"><button type="submit">Send</button></div></form>
 <div id="log"></div>
+<section id="gameScreen" aria-label="Game screen">
+  <div class="gameHead"><button id="gameBack" type="button">← Back to chat</button><div id="gameTitle">Games</div></div>
+  <p id="gameStatus" aria-live="polite"></p>
+  <div id="gameBoard"></div>
+</section>
+<section id="sceneScreen" aria-label="3D scene preview">
+  <div class="sceneHead"><button id="sceneBack" type="button">← Back to chat</button><div id="sceneTitle">3D scene</div><button id="sceneDownload" type="button">Download HTML</button></div>
+  <iframe id="sceneFrame" title="Kelik 3D scene preview"></iframe>
+</section>
+
+<nav id="bottomNav" aria-label="Kelik tabs">
+<button id="navChat" class="active" type="button" aria-label="Main chat" title="Main chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></button>
+<button id="navStudio" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+<button id="navGames" type="button" aria-label="Games" title="Games"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg></button>
+<button id="navRobot" type="button" aria-label="Robot" title="Robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg></button>
+<button id="navLibrary" type="button" aria-label="Library" title="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></button>
+</nav>
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
@@ -2105,25 +2355,33 @@ function applyMood(t){var m=readMoodClient(t);
  moodRateMul=pr[0];moodPitchMul=pr[1];}
 function setState(x){var el=document.getElementById("stateLine");if(el)el.textContent="● "+x;var m=document.getElementById("mascot");if(m){var k=String(x).toLowerCase();m.setAttribute("data-state",k.indexOf("listen")>=0?"listening":k.indexOf("think")>=0||k.indexOf("work")>=0?"thinking":k.indexOf("speak")>=0?"speaking":"idle")}}
 var speakController=null;
-function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;try{speechSynthesis.cancel()}catch(e){}if(speakController){try{speakController.abort()}catch(e){}speakController=null}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
+function stopSpeakingNow(){kelikSpeaking=false;speakGen++;lastSpokenKey="";lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600;try{speechSynthesis.cancel()}catch(e){}if(speakController){try{speakController.abort()}catch(e){}speakController=null}fetch("/api/speak/stop",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}).catch(function(){})}
+function speechChunks(text){var clean=String(text||"").replace(/\s+/g," ").trim();if(!clean)return[];
+  var guarded=clean.replace(/(\d)\.(\d)/g,"$1\u0001$2");
+  var sentences=guarded.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g)||[guarded];var out=[],cur="";
+  function push(v){var t=v.replace(/\u0001/g,".").trim();if(t)out.push(t)}
+  sentences.forEach(function(raw){var sentence=raw.trim();
+    while(sentence.length>220){var cut=sentence.lastIndexOf(" ",220);var at=cut>88?cut:220;
+      if(cur){push(cur);cur=""}push(sentence.slice(0,at));sentence=sentence.slice(at).trim()}
+    if(!sentence)return;
+    if(cur&&cur.length+sentence.length+1>220){push(cur);cur=sentence}else cur=cur?cur+" "+sentence:sentence});
+  if(cur)push(cur);return out}
 function speakNative(text){
   var c=(typeof AbortController!=="undefined")?new AbortController():null;speakController=c;
-  var timer=c?setTimeout(function(){c.abort()},20000):null;
+  var timer=c?setTimeout(function(){c.abort()},Math.min(600000,Math.max(30000,String(text||"").length*220+20000))):null;
   return fetch("/api/speak",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:text}),signal:c?c.signal:undefined})
     .then(function(r){return r.json()}).then(function(d){if(timer)clearTimeout(timer);if(speakController===c)speakController=null;return !!(d&&d.ok)})
     .catch(function(){if(timer)clearTimeout(timer);if(speakController===c)speakController=null;return false});
 }
 function speak(text){
   text=dedupeSentences(text);
-  if(liveTalk&&text){var sentences=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
-    if(sentences.length>2)text=sentences.slice(0,2).join(" ").trim()}
   if(!text)return Promise.resolve();
   var key=normText(text),now=Date.now();
   if(key&&key===lastSpokenKey&&now-lastSpokenAt<5000){step("Skipped a repeated spoken reply.");return Promise.resolve()}
   lastSpokenKey=key;lastSpokenText=String(text);lastSpokenAt=now;
   var gen=speakGen;
   speakChain=speakChain.then(function(){return gen===speakGen?speakOnce(text):undefined})
-    .then(function(){lastSpokenAt=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500},function(){lastSpokenAt=Date.now();echoGuardUntil=Date.now()+1500});
+    .then(function(){lastSpokenAt=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600},function(){lastSpokenAt=Date.now();echoGuardUntil=Date.now()+600});
   return speakChain;
 }
 function speakOnce(text){
@@ -2133,11 +2391,13 @@ function speakOnce(text){
   // can list voices yet stay silent (Zain 3.20.43: heard, no reply).
   if(window.kelikDesktop&&window.kelikDesktop.desktop){
     kelikSpeaking=true;setState("Speaking");
-    var parts=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
     var chain=Promise.resolve(true);
-    parts.forEach(function(part){chain=chain.then(function(ok){return kelikSpeaking?speakNative(part.trim()).then(function(o){return ok&&o}):ok})});
+    speechChunks(text).forEach(function(part){chain=chain.then(function(ok){
+      if(!kelikSpeaking)return ok;
+      return speakNative(part).then(function(o){return o?ok:speakNative(part).then(function(o2){return ok&&o2})});
+    })});
     return chain.then(function(ok){
-      kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;setState(continuous?"Listening":"Ready");
+      kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600;setState(continuous?"Listening":"Ready");
       if(!ok)statusEl.textContent=text+" (I could not speak out loud — press Test voice, or check Windows sound)";
     });
   }
@@ -2149,21 +2409,41 @@ function speakOnce(text){
   voices=voices.slice().sort(function(a,b){return voiceScore(b)-voiceScore(a)});
   kelikSpeaking=true;setState("Speaking");
   return new Promise(function(resolve){
-    var done=false,started=false,fellBack=false;
-    function fin(){if(!done){done=true;kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+1500;setState(continuous?"Listening":"Ready");resolve()}}
-    function fallback(){if(started||fellBack){fin();return}fellBack=true;try{speechSynthesis.cancel()}catch(e){}speakNative(text).then(resolve)}
+    var done=false,started=false,fellBack=false,keepAlive=null;
+    function fin(){if(!done){done=true;if(keepAlive)clearInterval(keepAlive);kelikSpeaking=false;lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600;setState(continuous?"Listening":"Ready");resolve()}}
+    function fallback(){if(started||fellBack){fin();return}fellBack=true;try{speechSynthesis.cancel()}catch(e){}speakNative(text).then(function(){fin()})}
     try{
-      // Sentence by sentence with a breath between, slightly slower
-      // than default: prosody is what stops it sounding robotic.
-      var parts=String(text).match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[text];
-      var u=new SpeechSynthesisUtterance(parts.join("  "));u.lang=voicePrefs.language||"en-GB";u.rate=Math.min(2,Math.max(0.5,(voicePrefs.rate||0.96)*moodRateMul));u.pitch=Math.min(2,Math.max(0.5,(voicePrefs.pitch||1)*moodPitchMul));
-      var v=voices[0];if(v)u.voice=v;
-      u.onstart=function(){started=true};
-      u.onend=fin;
-      u.onerror=fallback;
-      setTimeout(function(){if(!started&&!done)fallback()},900);
-      setTimeout(fin,Math.max(3000,text.length*110));
-      speechSynthesis.cancel();speechSynthesis.speak(u);
+      // Sentence chunks queued one at a time: Chrome pauses one
+      // long utterance after ~15s and Kelik stopped mid-speech.
+      // Short chunks + resume keepalive + per-chunk watchdog
+      // retry keep a long reply speaking to the end.
+      var parts=speechChunks(text),idx=0,retries=0;
+      keepAlive=setInterval(function(){try{if(speechSynthesis.speaking||speechSynthesis.paused)speechSynthesis.resume()}catch(e){}},3000);
+      function next(){
+        if(done||!kelikSpeaking){fin();return}
+        if(idx>=parts.length){fin();return}
+        var part=parts[idx];
+        var u=new SpeechSynthesisUtterance(part);u.lang=voicePrefs.language||"en-GB";u.rate=Math.min(2,Math.max(0.5,(voicePrefs.rate||0.96)*moodRateMul));u.pitch=Math.min(2,Math.max(0.5,(voicePrefs.pitch||1)*moodPitchMul));
+        var v=voices[0];if(v)u.voice=v;
+        var settled=false;
+        var watchdog=setTimeout(function(){
+          if(settled||done)return;
+          try{speechSynthesis.resume()}catch(e){}
+          setTimeout(function(){
+            if(settled||done)return;settled=true;
+            try{speechSynthesis.cancel()}catch(e){}
+            if(retries<1){retries++;setTimeout(next,120)}else{retries=0;idx++;setTimeout(next,120)}
+          },2500);
+        },Math.max(8000,part.length*220+6000));
+        u.onstart=function(){started=true};
+        u.onend=function(){if(settled)return;settled=true;clearTimeout(watchdog);retries=0;idx++;next()};
+        u.onerror=function(){if(settled)return;settled=true;clearTimeout(watchdog);
+          if(!started&&idx===0){fallback();return}
+          if(retries<1){retries++;setTimeout(next,150)}else{retries=0;idx++;setTimeout(next,150)}};
+        speechSynthesis.speak(u);
+      }
+      setTimeout(function(){if(!started&&!done)fallback()},1500);
+      speechSynthesis.cancel();setTimeout(next,60);
     }catch(e){fallback()}
   });
 }
@@ -2195,7 +2475,65 @@ function bubble(role,text,imageDataUrl,force,msgId,imageName){
   if(msgId)renderedMsgIds[msgId]=1;
   lastBubbleKey=bkey;lastBubbleAt=bnow;var d=document.createElement("div");d.className="bubble "+role;if(msgId)d.setAttribute("data-msg-id",msgId);var w=document.createElement("span");w.className="who";w.textContent=role==="user"?"You":"Kelik";d.appendChild(w);if(imageDataUrl){var im=document.createElement("img");im.className="attached";im.src=imageDataUrl;im.alt="Attached image";im.title="Click to enlarge";im.addEventListener("click",function(){openImageLightbox(imageDataUrl)});d.appendChild(im);if(imageName){var fn=document.createElement("span");fn.className="attachedName";fn.textContent=imageName;d.appendChild(fn)}var dl=document.createElement("a");dl.className="dl";dl.href=imageDataUrl;dl.download=imageName||"kelik-image.jpg";dl.textContent="Download image";d.appendChild(dl)}if(text){var b=document.createElement("div");b.className="md";b.innerHTML=renderMarkdown(text);d.appendChild(b)}logEl.appendChild(d);if(im)im.addEventListener("load",scrollChatBottom);scrollChatBottom()}
 function show(heard,reply,imageDataUrl,turnId){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",reply,imageDataUrl,false,turnId?turnId+":agent":null);heardEl.textContent="";statusEl.textContent=continuous?"Listening. Tell me what to do.":"Ready"}
-function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"")}catch(e){}
+
+var termSeq=0,termPanels={},termPoll=null,termSeen={},termFetching=false;
+function termPanelFor(ev){
+  var p=termPanels[ev.id];
+  if(p)return p;
+  var d=document.createElement("details");d.className="termPanel";d.open=true;
+  var sum=document.createElement("summary");
+  sum.innerHTML="<span>Terminal</span><span class='termLabel'></span><span class='termState running'>running</span>";
+  var pre=document.createElement("pre");
+  d.appendChild(sum);d.appendChild(pre);logEl.appendChild(d);
+  p={el:d,pre:pre,label:sum.querySelector(".termLabel"),state:sum.querySelector(".termState")};
+  termPanels[ev.id]=p;scrollChatBottom();return p;
+}
+function termApply(ev){
+  if(termSeen[ev.seq])return;termSeen[ev.seq]=1;
+  if(ev.seq>termSeq)termSeq=ev.seq;
+  var p=termPanelFor(ev);
+  if(ev.label)p.label.textContent="· "+ev.label;
+  if(ev.type==="output"&&ev.line){p.pre.textContent+=ev.line+"\\n";p.pre.scrollTop=p.pre.scrollHeight}
+  if(ev.type==="done"||ev.type==="failed"){
+    p.state.textContent=ev.type;p.state.className="termState "+ev.type;
+    if(ev.line)p.pre.textContent+=ev.line+"\\n";
+  }
+  scrollChatBottom();
+}
+function termPollStart(){
+  if(termPoll)return;
+  var tick=function(){
+    if(termFetching)return;termFetching=true;
+    fetch("/api/terminal/events?since="+termSeq).then(function(r){return r.json()})
+      .then(function(data){(data.events||[]).forEach(termApply)})
+      .catch(function(){}).then(function(){termFetching=false});
+  };
+  tick();termPoll=setInterval(tick,500);
+}
+function termPollStopSoon(){setTimeout(function(){if(termPoll){clearInterval(termPoll);termPoll=null}},2500)}
+
+/* Full game screen: games open here, never in chat bubbles. */
+function gameTitleFor(html){if(/start:ttt/.test(html))return "Games";if(/Tic-tac-toe/.test(html))return "Tic-tac-toe";if(/Chess/.test(html))return "Chess";if(/Dice race/.test(html))return "Dice race";if(/Number guessing/.test(html))return "Number guessing";return "Games"}
+function bindGameBoard(){var bd=document.getElementById("gameBoard");bd.querySelectorAll("[data-move]").forEach(function(btn){btn.addEventListener("click",function(){gameMove(btn.getAttribute("data-move"))})})}
+function showGameScreen(reply,boardHtml){var gs=document.getElementById("gameScreen");gs.classList.add("open");document.body.style.overflow="hidden";
+  document.getElementById("gameStatus").textContent=reply||"";
+  document.getElementById("gameTitle").textContent=gameTitleFor(boardHtml||"");
+  document.getElementById("gameBoard").innerHTML=boardHtml||"";bindGameBoard();gs.scrollTop=0}
+function closeGameScreen(){document.getElementById("gameScreen").classList.remove("open");document.body.style.overflow=""}
+
+/* 3D scene preview panel */
+var kelikScene=null;
+function showSceneScreen(scene){kelikScene=scene;var ss=document.getElementById("sceneScreen");ss.classList.add("open");document.body.style.overflow="hidden";
+ document.getElementById("sceneTitle").textContent=scene.title||"3D scene";
+ document.getElementById("sceneFrame").srcdoc=scene.html||""}
+function closeSceneScreen(){document.getElementById("sceneScreen").classList.remove("open");document.getElementById("sceneFrame").srcdoc="";document.body.style.overflow=""}
+document.getElementById("sceneBack").addEventListener("click",closeSceneScreen);
+document.getElementById("sceneDownload").addEventListener("click",function(){if(!kelikScene)return;window.location.href="/api/scene3d/download?prompt="+encodeURIComponent(kelikScene.prompt||kelikScene.title)});
+function gameMove(move){fetch("/api/game-move",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({move:move})})
+  .then(function(r){return r.json()}).then(function(d){if(d&&(d.reply||d.boardHtml))showGameScreen(d.reply,d.boardHtml)}).catch(function(){})}
+document.getElementById("gameBack").addEventListener("click",closeGameScreen);
+window.kelikOpenGames=function(){gameMove("start:menu")};
+function send(payload,heard,typed){termPollStart();try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
   var sentChatId=currentChatId;
   var dupKey=(sentChatId||"new")+"|"+skey;
@@ -2213,6 +2551,8 @@ function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"
       // permission card) into the chat now on screen.
       if(currentChatId!==sentChatId){statusEl.textContent="Reply doosri chat mein save ho gaya hai.";return Promise.resolve()}
       if(data.chatId)currentChatId=data.chatId;awaitingPermission=!!(data.needsPermission&&data.card);
+      if(data.scene){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",data.reply,null,false,turnId?turnId+":agent":null);showSceneScreen(data.scene);heardEl.textContent="";statusEl.textContent="3D scene tayyar hai.";return typed?Promise.resolve():speak(data.reply)}
+      if(data.boardHtml||(data.plan&&data.plan.kind==="game")){bubble("user",heard,null,false,turnId?turnId+":user":null);showGameScreen(data.reply,data.boardHtml||"");heardEl.textContent="";statusEl.textContent="Game screen khul gayi hai — click karke khelo.";return typed?Promise.resolve():speak(data.reply)}
       show(heard,data.reply,data.imageDataUrl||null,turnId);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       var scr=data.secureCardRequest||(data.execution&&data.execution.secureCardRequest);if(scr&&scr.nonce&&scr.origin){window.secureCardRequest=scr;var so=document.getElementById("secureOrigin");if(so)so.textContent="For: "+(scr.service?scr.service+" — ":"")+scr.origin+" ("+(scr.destination==="chrome"?"your Chrome":"Kelik Browser")+")"+(scr.submit?" — login will be pressed":" — login will not be pressed");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
@@ -2227,7 +2567,7 @@ function send(payload,heard,typed){try{applyMood(payload&&payload.text||typed||"
       if(currentChatId!==sentChatId){statusEl.textContent=msg;return Promise.resolve()}
       show(heard,msg,null,turnId);return typed?Promise.resolve():speak(msg);
     })
-    .then(function(){inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;if(skey)delete inFlightKeys[dupKey];if(inFlightKey===skey)inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
+    .then(function(){termPollStopSoon();inFlightCount=Math.max(0,inFlightCount-1);refreshStopBtn();busy=inFlightCount>0;if(skey)delete inFlightKeys[dupKey];if(inFlightKey===skey)inFlightKey="";setState(busy?"Thinking / working":continuous?"Listening":"Ready");if(!busy&&continuous)statusEl.textContent="Listening. Tell me what to do."});
 }
 function sendPdf(att,question){
   if(busy){statusEl.textContent="Still working on the last thing — one moment.";return Promise.resolve()}
@@ -2706,7 +3046,7 @@ function browserListenOnce(){
     }
     rec.lang=voicePrefs.language||"${VOICE_INTERFACE_LANG}";
     var finalText="";
-    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++){var best=e.results[i][0],bestScore=-1;for(var j=0;j<e.results[i].length;j++){var alt=e.results[i][j],score=(alt.confidence||0)+(/\b(open|close|shut|play|chrome|crome|youtube|you tube|website|search|click|mouse|type|pasoori|stop listening|kholo|band karo|chalao)\b/i.test(alt.transcript)?0.2:0);if(score>bestScore){bestScore=score;best=alt}}text+=best.transcript}heardEl.textContent="You said: "+text;if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
+    rec.onresult=function(e){var text="";for(var i=0;i<e.results.length;i++){var best=e.results[i][0],bestScore=-1;for(var j=0;j<e.results[i].length;j++){var alt=e.results[i][j],score=(alt.confidence||0)+(/\b(open|close|shut|play|chrome|crome|youtube|you tube|website|search|click|mouse|type|pasoori|stop listening|kholo|band karo|chalao)\b/i.test(alt.transcript)?0.2:0);if(score>bestScore){bestScore=score;best=alt}}text+=best.transcript}heardEl.textContent="You said: "+text;try{var lt=text.toLowerCase();if(/\\b(nahi|no|stop|ruko|mat karo|rehne do)\\b/.test(lt)){statusEl.textContent="Theek hai, ruk gaya. Dobara bolo."}else if(/\\b(open|kholo|chalao)\\b/.test(lt)&&/\\b(youtube|google|facebook|wikipedia|2048)\\b/.test(lt)&&!/\\b(send|bhej|pay|buy|delete|post|password|otp)\\b/.test(lt)){statusEl.textContent="Samajh gaya — tayyar kar raha hun…"}}catch(err){}if(e.results[e.results.length-1].isFinal)finalText=text.trim()};
     rec.onend=function(){recRunning=false;resolve(finalText?{text:finalText}:{noSpeech:true})};
     rec.onerror=function(e){
       recRunning=false;
@@ -2805,7 +3145,7 @@ function transcribeUtterance(chunks,sampleRate){
           // Real interruption: words Kelik did not just say.
           stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening");
         }
-        lastHeardText=d.text;heardEl.textContent="You said: "+d.text;step("Transcript: "+d.text);
+        lastHeardText=d.text;heardEl.textContent="You said: "+d.text;step("Transcript ("+(d.ms||"?")+"ms): "+d.text);
         if(testMode){testMode=false;levelWrap.style.display="none";document.getElementById("testMic").textContent="Test my microphone";statusEl.textContent="Microphone test heard: "+d.text+" — test off, commands work again.";show(d.text,"Microphone test: I heard that clearly. Test is off now.");return}
         if(continuous)handleHeard(d.text);else step("Not dispatched: microphone is off. Tap the microphone.");
       }else if(testMode){
@@ -2832,7 +3172,7 @@ function startCapture(){
       audioCtx=new (window.AudioContext||window.webkitAudioContext)();
       var source=audioCtx.createMediaStreamSource(stream);
       analyser=audioCtx.createAnalyser();analyser.fftSize=512;source.connect(analyser);
-      processor=audioCtx.createScriptProcessor(2048,1,1);
+      processor=audioCtx.createScriptProcessor(1024,1,1);
       source.connect(processor);processor.connect(audioCtx.destination);
       var rate=audioCtx.sampleRate;
       processor.onaudioprocess=function(e){
@@ -2866,10 +3206,10 @@ function startCapture(){
         // Interim transcript for long sentences: show words
         // while he is still speaking (display only, the final
         // transcript still decides). Skipped if Whisper busy.
-        if(speechMs>2200&&speechMs-partialAt>1600&&!transcribing&&!kelikSpeaking){
+        if(speechMs>1000&&speechMs-partialAt>800&&!transcribing&&!kelikSpeaking){
           partialAt=speechMs;
           var snap=speechChunks.slice(0,lastLoudChunk+1);
-          fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(snap,rate)})},20000)
+          fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(snap,rate),partial:true})},20000)
             .then(function(r){return r.json()})
             .then(function(d){if(d&&d.text&&speaking)statusEl.textContent="● Hearing: "+d.text.slice(0,90)})
             .catch(function(){});
@@ -2879,7 +3219,7 @@ function startCapture(){
         // any loudness bar (Zain: "apni voice na sunny"). Only a
         // transcript that is NOT Kelik's own words interrupts.
         if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
-        if((silenceMs>360&&speechMs>300)||speechMs>12000){
+        if((silenceMs>240&&speechMs>200)||speechMs>12000){
           // Trim trailing silence chunks: Whisper gets only the
           // spoken part, so it answers sooner.
           var chunks=speechChunks.slice(0,lastLoudChunk+2);
@@ -2974,6 +3314,41 @@ fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   continuous=false;setMicLabel();
   statusEl.textContent=voicePrefs.microphone===false?"Microphone is off in Settings. Turn it on there, or type below.":"Tap the coral call button to start listening.";
 }).catch(function(){continuous=false;setMicLabel();statusEl.textContent="Tap the coral call button to start listening."});
+
+var tr=document.getElementById("testRow"),sb=document.getElementById("chatSidebar");if(tr&&sb){var lab=document.createElement("div");lab.className="sideLabel";lab.textContent="Tools";sb.appendChild(lab);sb.appendChild(tr)}
+  // Design D functional icons (Zain: no dead icons)
+(function(){
+  function $(id){return document.getElementById(id)}
+  function closeSide(){document.body.classList.remove("sidebar-open");var b=$("chatsBtn");if(b)b.setAttribute("aria-expanded","false")}
+  function sendText(t){var box=$("typeBox");if(!box)return;box.value=t;var f=$("typeForm");if(f){if(f.requestSubmit)f.requestSubmit();else f.dispatchEvent(new Event("submit",{cancelable:true}))}}
+  var mascot=$("mascot"),pill=$("kelikPill");if(mascot&&pill)pill.insertBefore(mascot,pill.firstChild);
+  var call=$("callTopBtn");if(call)call.onclick=function(){var m=$("mic");if(m)m.click()};
+  var gift=$("giftBtn"),panel=$("giftPanel");
+  if(gift&&panel)gift.onclick=function(){panel.style.display=panel.style.display==="block"?"none":"block"};
+  var gc=$("giftClose");if(gc)gc.onclick=function(){panel.style.display="none"};
+  var copy=$("giftCopy");if(copy)copy.onclick=function(){var link="https://kelik.zee-developers.co.uk/";var msg=$("giftMsg");
+    function done(){if(msg)msg.textContent="Link copied: "+link}
+    if(navigator.share){navigator.share({title:"Kelik",text:"Try Kelik — chat, websites, browser and PC help.",url:link}).then(done).catch(function(){})}
+    else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(link).then(done).catch(function(){if(msg)msg.textContent=link})}
+    else if(msg)msg.textContent=link;};
+  function games(){closeSide();if(window.kelikOpenGames)window.kelikOpenGames()}
+  function library(){var side=$("chatSidebar");if(!document.body.classList.contains("sidebar-open")){var b=$("chatsBtn");if(b)b.click()}var list=$("chatList");if(list)list.scrollIntoView({block:"start"});var q=$("chatSearch");if(q)q.focus()}
+  function mainChat(){closeSide();var box=$("typeBox");if(box)box.focus();window.scrollTo(0,document.body.scrollHeight)}
+  var map={tabMainChat:mainChat,navChat:mainChat,tabGames:games,navGames:games,tabLibrary:library,navLibrary:library,
+    navStudio:function(){closeSide();ask("open browser")},navRobot:function(){location.href="/robot"}};
+  Object.keys(map).forEach(function(id){var el=$(id);if(el)el.onclick=map[id]});
+  var footNew=$("footNewChat");if(footNew)footNew.onclick=function(){var n=$("newChat");if(n)n.click()};
+  var search=$("chatSearch");if(search)search.oninput=function(){var q=search.value.toLowerCase();document.querySelectorAll(".chat-row").forEach(function(r){r.style.display=r.textContent.toLowerCase().indexOf(q)>=0?"":"none"})};
+  // Option buttons inside agent bubbles send that choice (dashed buttons in design)
+  document.addEventListener("click",function(e){var b=e.target.closest?e.target.closest(".optBtn"):null;if(b)sendText(b.textContent.trim())});
+})();
+
+  // Dark/light toggle, persisted (Zain)
+  (function(){function apply(t){document.body.classList.toggle("light",t==="light");var b=document.getElementById("themeBtn");if(b){b.setAttribute("aria-label",t==="light"?"Switch to dark view":"Switch to light view");b.title=t==="light"?"Dark view":"Light view"}}
+    var saved="dark";try{saved=localStorage.getItem("kelik-theme")||"dark"}catch(e){}
+    apply(saved);
+    var btn=document.getElementById("themeBtn");if(btn)btn.onclick=function(){var next=document.body.classList.contains("light")?"dark":"light";try{localStorage.setItem("kelik-theme",next)}catch(e){}apply(next)};
+  })();
 </script>
 </body>
 </html>`;

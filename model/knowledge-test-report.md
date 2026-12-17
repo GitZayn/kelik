@@ -1,20 +1,20 @@
 # Kelik knowledge test report — PASS
 
-Generated: 2026-12-17T07:13:49.391Z by `node scripts/knowledge-eval.mjs`
+Generated: 2026-12-17T09:43:31.060Z by `node scripts/knowledge-eval.mjs`
 
 | | |
 |---|---|
 | Decision | **PASS** — knowledge gate green, release may proceed (other RELEASE.md checks still apply) |
-| Kelik version | 3.20.69 |
-| KB / corpus version | 3.20.69 (16 docs, 254 chunks) |
+| Kelik version | 3.20.70 |
+| KB / corpus version | 3.20.70 (16 docs, 254 chunks) |
 | Questions | 169 total (149 answerable, 20 no-answer) — **158 pass / 11 fail** |
 | Retrieval accuracy | top1 93.3% · top3 98.7% · **top5 99.3%** |
 | Source verification | **95.3%** citation doc+section+version match expected (doc 94.6%, section-keyword 53.7%, version 98%) |
 | Hallucination resistance | refused 100% of no-answer; fabricated citations 0 |
 | Old-vs-new doc conflict | **PASS** — retrieval pinned to current version (2.0.0 in test), stale/unversioned excluded and flagged |
 | Regression (old Zain questions) | 6/6 pass |
-| Latency | avg 29.808ms · p95 78.572ms per question (index build 96ms once) |
-| Dist freshness | built 2026-12-17T07:13:28.582Z |
+| Latency | avg 43.092ms · p95 105.468ms per question (index build 104ms once) |
+| Dist freshness | built 2026-12-17T09:40:14.128Z |
 
 ## Release gate (4 checks)
 

@@ -207,8 +207,8 @@ export function settingsHtml(version = ""): string {
 </section>
 
 <section><h2>Long-term memory</h2>
-  <label class="check"><input id="longMemoryConsent" type="checkbox"> Remember my preferences and projects on this computer (off by default)</label>
-  <p class="hint">Only when you turn this on and approve each item: Kelik remembers preferences/projects on this PC only, never sent anywhere. View, edit or delete them here any time. Episodic memories (what happened) expire after the retention below; preferences, projects and facts do not expire.</p>
+  <label class="check"><input id="longMemoryConsent" type="checkbox"> Remember my name, preferences and projects on this computer</label>
+  <p class="hint">Your name, business, preferences and decisions you tell Kelik are kept on this PC only, never sent anywhere, so a new chat still knows you. Passwords and codes are never saved. View, edit or delete everything here any time; turning this off stops Kelik using memories. Episodic memories (what happened) expire after the retention below; preferences, projects and facts do not expire.</p>
   <label for="longMemoryRetentionDays">Episodic memory retention (days, 0 = keep forever)</label>
   <input id="longMemoryRetentionDays" type="number" min="0" max="3650" step="1" value="90">
   <ul id="longMemoryList"></ul>

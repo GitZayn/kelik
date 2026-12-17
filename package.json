@@ -43,7 +43,7 @@
   },
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "3.20.69",
+  "version": "3.20.70",
   "homepage": "https://kelik.zee-developers.co.uk",
   "repository": {
     "type": "git",
