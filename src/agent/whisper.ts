@@ -334,6 +334,7 @@ interface RunningServer {
 let running: RunningServer | null = null;
 let serverBrokenUntil = 0;
 let requestQueue: Promise<unknown> = Promise.resolve();
+let queueBusy = false;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -484,6 +485,9 @@ export interface TranscribeOptions {
   serverFetchImpl?: ServerFetchImpl;
   /** Force the one-shot CLI path (benchmarks, diagnostics). */
   forceCli?: boolean;
+  /** Interim partial: dropped instantly if the model is busy,
+   *  so a partial can never delay the final transcript. */
+  partial?: boolean;
 }
 
 /**
@@ -510,8 +514,12 @@ export async function transcribeWav(
         options.spawnImpl ?? (spawn as SpawnImpl),
         options.serverFetchImpl ?? (fetch as unknown as ServerFetchImpl),
       );
+    if (options.partial && queueBusy) {
+      return { ok: false, engine: "whisper", via: "server", error: "partial skipped (busy)", ms: 0 };
+    }
+    queueBusy = true;
     const queued = requestQueue.then(run, run);
-    requestQueue = queued.catch(() => undefined);
+    requestQueue = queued.catch(() => undefined).then(() => { queueBusy = false; });
     const raw = await queued;
     if (raw !== null) {
       const text = correctHeardCommand(parseWhisperOutput(raw));
