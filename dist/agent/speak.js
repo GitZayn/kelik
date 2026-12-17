@@ -140,9 +140,14 @@ export const NATURAL_VOICE_PATTERNS = [
 export function windowsSpeakScript(text, rateOrOptions = {}) {
     const options = typeof rateOrOptions === "number" ? { rate: 1 + rateOrOptions / 4 } : rateOrOptions;
     const safe = String(text ?? "").slice(0, 900);
-    const ssml = prosodySsml(safe, options);
+    // Windows picks the voice with SelectVoice below. Do NOT also
+    // embed <voice> inside <prosody> in the SSML: System.Speech
+    // rejects that nesting (and a stale saved voice name), which
+    // can leave a call reply silent. Azure keeps its <voice>.
+    const ssml = prosodySsml(safe, { ...options, voiceName: undefined });
     const b64 = Buffer.from(ssml, "utf8").toString("base64");
     const preferred = Buffer.from(String(options.voiceName || ""), "utf8").toString("base64");
+    const plain = Buffer.from(safe, "utf8").toString("base64");
     const lang = (options.language || "en-GB").slice(0, 2).toLowerCase();
     const patterns = NATURAL_VOICE_PATTERNS.map((p) => `'${p}'`).join(",");
     return [
@@ -151,15 +156,23 @@ export function windowsSpeakScript(text, rateOrOptions = {}) {
         "  Add-Type -AssemblyName System.Speech",
         `  $ssml = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))`,
         `  $preferred = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${preferred}'))`,
+        `  $plain = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${plain}'))`,
         "  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer",
         "  $voices = @($synth.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })",
         "  $chosen = $null",
         "  if ($preferred) { $chosen = $voices | Where-Object { $_.Name -eq $preferred } | Select-Object -First 1 }",
         `  if (-not $chosen) { foreach ($p in @(${patterns})) { $cands = @($voices | Where-Object { $_.Name -like ('*' + $p + '*') }); if ($cands.Count) { $same = @($cands | Where-Object { $_.Culture.Name -like '${lang}*' }); $chosen = if ($same.Count) { $same[0] } else { $cands[0] }; break } } }`,
         `  if (-not $chosen) { $chosen = $voices | Where-Object { $_.Culture.Name -like '${lang}*' } | Select-Object -First 1 }`,
-        "  if ($chosen) { try { $synth.SelectVoice($chosen.Name) } catch {} }",
+        "  if ($voices.Count -eq 0) { throw 'No Windows voice is installed. Add a voice in Windows Settings, Time and language, Speech.' }",
+        "  if ($chosen) { try { $synth.SelectVoice($chosen.Name) } catch { $chosen = $null } }",
+        "  $synth.Volume = 100",
         "  $synth.SetOutputToDefaultAudioDevice()",
-        "  try { $synth.SpeakSsml($ssml) } catch { $synth.Speak(($ssml -replace '<[^>]+>', ' ')) }",
+        "  try { $synth.SpeakSsml($ssml) } catch {",
+        "    try { $synth.Speak($plain) } catch {",
+        "      $synth.Dispose(); $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer",
+        "      $synth.Volume = 100; $synth.SetOutputToDefaultAudioDevice(); $synth.Speak($plain)",
+        "    }",
+        "  }",
         "  $used = if ($chosen) { $chosen.Name } else { $synth.Voice.Name }",
         "  $synth.Dispose()",
         "  Write-Output ('KELIK_SPOKEN:' + $used)",
@@ -223,7 +236,17 @@ function runPowerShell(script, options) {
     const run = options.execFileImpl ?? defaultExec;
     const encoded = Buffer.from(script, "utf16le").toString("base64");
     return new Promise((resolve) => {
-        run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, (_error, stdout) => resolve(String(stdout ?? "")));
+        run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, 
+        // Never swallow the failure: stderr / spawn error ride
+        // along as a marker so the caller can show the real reason
+        // on screen instead of a silent call (Zain 2026-12-18).
+        (error, stdout, stderr) => {
+            const out = String(stdout ?? "");
+            if (out.includes("KELIK_SPOKEN") || out.includes("KELIK_SPEAK_ERROR") || out.includes("KELIK_VOICE"))
+                return resolve(out);
+            const detail = String(stderr ?? "").trim() || (error ? error.message : "");
+            resolve(detail ? `${out}\nKELIK_SPEAK_ERROR:${detail.slice(0, 300)}` : out);
+        });
     });
 }
 /** Installed Windows voices, most natural first. Empty elsewhere. */
@@ -341,7 +364,9 @@ async function speakWindows(clean, options) {
     const spoken = stdout.match(/KELIK_SPOKEN(?::(.*))?/);
     if (spoken)
         return { ok: true, engine: "windows-voice", voice: (spoken[1] || "").trim() || undefined };
-    return { ok: false, engine: "windows-voice", error: "Windows voice could not speak. The reply is on screen." };
+    const detail = (stdout.match(/KELIK_SPEAK_ERROR:(.*)/)?.[1] || "").trim();
+    return { ok: false, engine: "windows-voice",
+        error: detail ? `Windows voice could not speak: ${detail}` : "Windows voice could not speak. The reply is on screen." };
 }
 /**
  * Speak one reply, however long: sentence chunks queued in

@@ -21,6 +21,7 @@ export { transferGuidance, transferReply } from "./transfer-learning.js";
 export { parse2048Command, scoreBoardDetection } from "./game-2048.js";
 import { type RouteDecision } from "./decision-router.js";
 export { routeDecision, routeLogLine, type RouteDecision, type RouteSurface } from "./decision-router.js";
+export { understandIntent, normalizeIntentText, type UnderstoodIntent, type IntentOutcome } from "./intent-understanding.js";
 export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
 export { parseWordGameCommand } from "./game-words.js";
 export { parsePaintCommand } from "./painting.js";
@@ -213,6 +214,19 @@ export declare function isRomanUrdu(text: string): boolean;
  * The executor message stays the factual core.
  */
 export declare function conversationalReply(userText: string, ok: boolean, message: string, kind?: string): string;
+/**
+ * Exact text to type (Zain PC 3.20.72): "Open Notepad on my PC
+ * and type: Kelik is working" typed "hello" — the colon after
+ * "type" broke the old regex and the fallback defaulted to
+ * "hello". The requested text is extracted exactly (after
+ * type:/likho:, quotes stripped) and NEVER defaulted.
+ */
+export declare function parseOpenAndType(text: string): {
+    app: string;
+    text: string;
+} | null;
+/** Exact text after type:/likho: in any phrasing, or null. */
+export declare function extractTypedText(text: string): string | null;
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
 /**
  * Explicit action command (Zain PC 3.20.71): "Vercel kholo aur
