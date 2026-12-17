@@ -31,31 +31,82 @@ function save(data) {
 }
 
 /* ---------------- scheduling ---------------- */
-function parseSchedule(text) {
+const SCHED_NUMBERS = {
+  ek: 1, do: 2, teen: 3, char: 4, chaar: 4, panch: 5, paanch: 5,
+  chhe: 6, saat: 7, aath: 8, nau: 9, dus: 10, das: 10, pandrah: 15,
+  bees: 20, tees: 30, chalees: 40, pachaas: 50, saath: 60,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15,
+  twenty: 20, thirty: 30, forty: 40, fortyfive: 45, sixty: 60,
+};
+function schedNum(w) {
+  const s = String(w || "").toLowerCase().replace(/[\s-]/g, "");
+  if (/^\d+$/.test(s)) return Number(s);
+  return SCHED_NUMBERS[s] ?? null;
+}
+/* Relative delay ("2 minute baad", "in 10 minutes", "aadha ghanta
+ * baad") — must be read BEFORE any clock time, or "2 minute baad"
+ * becomes 02:00 tomorrow (Zain PC screenshot 2026-12-17). */
+function parseRelativeDelay(t) {
+  if (/\b(aadha ghanta|aadhe ghante|half an hour|half hour)\b/i.test(t))
+    return { ms: 30 * 60 * 1000, label: "30 minute", labelEn: "30 minutes" };
+  const unitMs = (u) => /ghant|hour|hr/.test(u) ? 60 * 60 * 1000
+    : /second|sec/.test(u) ? 1000 : 60 * 1000;
+  const unitLabel = (u, n) => /ghant/.test(u) ? `${n} ghante`
+    : /hour|hr/.test(u) ? `${n} ghante`
+    : /second|sec/.test(u) ? `${n} second` : `${n} minute`;
+  const unitLabelEn = (u, n) => /ghant|hour|hr/.test(u) ? `${n} hour${n === 1 ? "" : "s"}`
+    : /second|sec/.test(u) ? `${n} second${n === 1 ? "" : "s"}` : `${n} minute${n === 1 ? "" : "s"}`;
+  const m =
+    /\b(?:in|after)\s+(\d+|[a-z-]+)\s*(minutes?|mins?|hours?|hrs?|seconds?|secs?)\b/i.exec(t) ||
+    /\b(\d+|[a-z]+)\s*(minute|minutes|min|mins|ghante|ghanta|hour|hours|hr|hrs|second|seconds|sec|secs)\s+(baad|bad|later|mein|me)\b/i.exec(t);
+  if (!m) return null;
+  const n = schedNum(m[1]);
+  if (n === null || n <= 0) return null;
+  const unit = m[2].toLowerCase();
+  return { ms: n * unitMs(unit), label: unitLabel(unit, n), labelEn: unitLabelEn(unit, n) };
+}
+function parseSchedule(text, now = Date.now()) {
   const t = String(text || "");
   const daily = /\b(roz|har roz|daily|every day)\b/i.test(t);
   const weekly = /\b(har haftay|har hafte|weekly|every week)\b/i.test(t);
   const remind = /\b(yaad dilao|remind|reminder)\b/i.test(t);
   if (!daily && !weekly && !remind) return null;
-  let hour = 9, minute = 0;
-  const m = t.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|bajay)?/i);
-  if (m) {
-    hour = parseInt(m[1], 10); minute = m[2] ? parseInt(m[2], 10) : 0;
-    if (/pm/i.test(m[3] || "") && hour < 12) hour += 12;
-    if (/subah|morning/i.test(t) && hour === 12) hour = 0;
-    if (/sham|evening|raat|night/i.test(t) && hour < 12) hour += 12;
+  const rel = daily || weekly ? null : parseRelativeDelay(t);
+  let hour = 9, minute = 0, dueAt = null;
+  if (rel) {
+    dueAt = now + rel.ms;
+    const d = new Date(dueAt); hour = d.getHours(); minute = d.getMinutes();
+  } else {
+    const m = t.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|bajay)?/i);
+    if (m) {
+      hour = parseInt(m[1], 10); minute = m[2] ? parseInt(m[2], 10) : 0;
+      if (/pm/i.test(m[3] || "") && hour < 12) hour += 12;
+      if (/subah|morning/i.test(t) && hour === 12) hour = 0;
+      if (/sham|evening|raat|night/i.test(t) && hour < 12) hour += 12;
+    }
+    if (hour > 23 || minute > 59) return null;
   }
-  if (hour > 23 || minute > 59) return null;
   let task = t
     .replace(/\b(roz|har roz|daily|every day|har haftay|har hafte|weekly|every week)\b/gi, "")
     .replace(/\b(subah|morning|sham|evening|raat|night)\b/gi, "")
+    .replace(/\b(aadha ghanta|aadhe ghante|half an hour|half hour)(\s+(baad|bad|later|mein|me))?\b/gi, "")
+    .replace(/\b(?:in|after)\s+(\d+|[a-z-]+)\s*(minutes?|mins?|hours?|hrs?|seconds?|secs?)\b/gi, "")
+    .replace(/\b(\d+|[a-z]+)\s*(minute|minutes|min|mins|ghante|ghanta|hour|hours|hr|hrs|second|seconds|sec|secs)\s+(baad|bad|later|mein|me)\b/gi, "")
     .replace(/\d{1,2}(:\d{2})?\s*(am|pm|baje|bajay)?/gi, "")
-    .replace(/\b(yaad dilao|remind me to|remind|reminder)\b/gi, "")
-    .replace(/\s+/g, " ").trim().replace(/^[,.\s]+|[,.\s]+$/g, "");
+    .replace(/\b(yaad dilao|remind me to|remind me|remind|reminder)\b/gi, "")
+    .replace(/\s+/g, " ").trim().replace(/^[,.\s]+|[,.\s]+$/g, "")
+    .replace(/^(ke|ki|ka|to)\s+/i, "").trim();
   if (!task) task = remind ? "reminder" : "scheduled task";
-  return { kind: remind ? "reminder" : "task", repeat: daily ? "daily" : weekly ? "weekly" : "once", hour, minute, task };
+  return {
+    kind: remind ? "reminder" : "task",
+    repeat: daily ? "daily" : weekly ? "weekly" : "once",
+    hour, minute, task,
+    ...(dueAt !== null ? { dueAt, relativeMs: rel.ms, relativeLabel: rel.label, relativeLabelEn: rel.labelEn } : {}),
+  };
 }
 function nextRun(s, from = new Date()) {
+  if (s && typeof s.dueAt === "number" && s.repeat === "once") return s.dueAt;
   const d = new Date(from); d.setHours(s.hour, s.minute, 0, 0);
   if (d <= from) d.setDate(d.getDate() + (s.repeat === "weekly" ? 7 : 1));
   return d.getTime();
@@ -150,6 +201,31 @@ function verifyFile(file, expectText) {
     return { ok: true, evidence: `${st.size} bytes, opened and checked` };
   } catch (e) { return { ok: false, evidence: String(e.message || e) }; }
 }
+/* Chat download payload: the file itself travels to the chat
+ * bubble as a Download link, so the user never copies a long
+ * absolute path into Explorer (Zain PC screenshot 2026-12-17:
+ * the .xlsx path pasted twice, concatenated, "Windows can't
+ * find ...xlsxC:\Users\..."). Reply text carries only the
+ * file name, never the full path. */
+const FILE_MIME = {
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pdf": "application/pdf", ".csv": "text/csv", ".md": "text/markdown",
+  ".txt": "text/plain", ".eml": "message/rfc822", ".ics": "text/calendar",
+  ".mp4": "video/mp4",
+};
+function fileDownload(file) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.size || st.size > 15 * 1024 * 1024) return null;
+    const ext = path.extname(file).toLowerCase();
+    return {
+      name: path.basename(file),
+      mime: FILE_MIME[ext] || "application/octet-stream",
+      size: st.size,
+      dataUrl: `data:${FILE_MIME[ext] || "application/octet-stream"};base64,${fs.readFileSync(file).toString("base64")}`,
+    };
+  } catch { return null; }
+}
 function createFile(kind, title, body) {
   fs.mkdirSync(outDir(), { recursive: true });
   const base = slug(title); let file, content;
@@ -240,13 +316,17 @@ async function handleCommand(text, ctx = {}) {
   }
   if (/\b(schedules?|scheduled tasks?|mere schedule)\b/i.test(t) && /\b(batao|list|show|kya)\b/i.test(t)) {
     const list = load().schedules.filter((s) => s.enabled);
-    return { reply: list.length ? list.map((s) => `• ${s.repeat} ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")} — ${s.task}`).join("\n")
+    return { reply: list.length ? list.map((s) => `• ${s.repeat === "once" && s.nextAt ? new Date(s.nextAt).toLocaleString() : `${s.repeat} ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`} — ${s.task}`).join("\n")
       : say("No scheduled tasks yet. Say: roz subah 9 baje khabar batao.", "Abhi koi scheduled task nahi. Bolo: roz subah 9 baje khabar batao."), kind: "schedule-list" };
   }
   const sched = parseSchedule(t);
   if (sched && /\b(roz|har|daily|weekly|yaad dilao|remind)\b/i.test(t)) {
     const s = addSchedule(sched);
     const when = new Date(s.nextAt).toLocaleString();
+    if (s.relativeLabel) {
+      return { reply: say(`Done — in ${s.relativeLabelEn}: "${s.task}" (${when}). It runs while Kelik is open; reminders appear as notifications.`,
+        `Ho gaya — ${s.relativeLabel} baad yaad dila dunga: "${s.task}" (${when}). Kelik khula ho to chalega, reminder notification mein ayega.`), kind: "schedule" };
+    }
     return { reply: say(`Done — ${s.repeat} at ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}: "${s.task}". Next: ${when}. It runs while Kelik is open; reminders appear as notifications.`,
       `Ho gaya — ${s.repeat === "daily" ? "roz" : s.repeat} ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")} par: "${s.task}". Agli dafa: ${when}. Kelik khula ho to chalega, reminder notification mein ayega.`), kind: "schedule" };
   }
@@ -268,9 +348,10 @@ async function handleCommand(text, ctx = {}) {
     const title = topic.slice(0, 60);
     const body = ctx.draftBody || `${topic}\n\nCreated by Kelik from your chat request. Tell Kelik what to add and it will update this file.`;
     const made = createFile(kind, title, body);
+    const dl = made.check.ok ? fileDownload(made.file) : null;
     return { reply: made.check.ok
-      ? say(`Made and checked: ${made.file} (${made.check.evidence}).`, `Ban gaya aur check bhi kar liya: ${made.file} (${made.check.evidence}).`)
-      : say(`File could not be verified: ${made.check.evidence}.`, `File check nahi hui: ${made.check.evidence}.`), kind: "file-create", file: made.file };
+      ? say(`Made and checked: ${path.basename(made.file)} (${made.check.evidence}). Download it right here in chat.`, `Ban gaya aur check bhi kar liya: ${path.basename(made.file)} (${made.check.evidence}). Yahin chat se download kar lo.`)
+      : say(`File could not be verified: ${made.check.evidence}.`, `File check nahi hui: ${made.check.evidence}.`), kind: "file-create", file: made.file, download: dl };
   }
   if (/\b(email|mail)\b/i.test(t) && /\b(batao|parho|check|read|inbox|kitni|kya aya)\b/i.test(t)) {
     const token = ctx.gmailToken;
@@ -285,8 +366,8 @@ async function handleCommand(text, ctx = {}) {
     const topic = (draftMatch[3] || "Hello").trim();
     const to = (t.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [""])[0];
     const made = makeDraft(to, topic.slice(0, 60), ctx.draftBody || `Hi,\n\n${topic}\n\nRegards`);
-    return { reply: say(`Draft made and checked: ${made.file}. I will not send it without your approval — say "email bhej do" after connecting Gmail, or open the draft in your mail app.`,
-      `Draft ban gaya aur check bhi ho gaya: ${made.file}. Tumhari ijazat ke baghair nahi bhejunga.`), kind: "email-draft", file: made.file };
+    return { reply: say(`Draft made and checked: ${path.basename(made.file)}. Download it right here in chat. I will not send it without your approval — say "email bhej do" after connecting Gmail, or open the draft in your mail app.`,
+      `Draft ban gaya aur check bhi ho gaya: ${path.basename(made.file)}. Yahin chat se download kar lo. Tumhari ijazat ke baghair nahi bhejunga.`), kind: "email-draft", file: made.file, download: fileDownload(made.file) };
   }
   if (/\b(calendar|schedule kya|aaj kya hai|meetings?)\b/i.test(t) && /\b(batao|check|show|kya|parho)\b/i.test(t) && !sched) {
     const token = ctx.calendarToken;
@@ -300,8 +381,8 @@ async function handleCommand(text, ctx = {}) {
   if (eventMatch) {
     const title = (eventMatch[3] || "Meeting").trim() || "Meeting";
     const made = makeIcs(title);
-    return { reply: say(`Calendar file made and checked: ${made.file}. Open it to add the event, or connect Google Calendar in Settings and I will add it directly with your approval.`,
-      `Calendar file ban gayi aur check ho gayi: ${made.file}. Khol kar event add kar lo.`), kind: "calendar-event", file: made.file };
+    return { reply: say(`Calendar file made and checked: ${path.basename(made.file)}. Download it right here in chat and open it to add the event, or connect Google Calendar in Settings and I will add it directly with your approval.`,
+      `Calendar file ban gayi aur check ho gayi: ${path.basename(made.file)}. Yahin chat se download karke kholo, event add ho jayega.`), kind: "calendar-event", file: made.file, download: fileDownload(made.file) };
   }
   if (/\b(background|peeche)\b/i.test(t) && /\b(karo|chalao|run|mein)\b/i.test(t)) {
     const label = t.replace(/background|peeche|mein|karo|chalao/gi, "").trim() || "background task";
@@ -323,12 +404,12 @@ async function handleCommand(text, ctx = {}) {
     const title = (videoMatch[3] || "Kelik").trim() || "Kelik";
     const made = await makeVideo(title);
     return { reply: made.ok
-      ? say(`Video made and checked: ${made.file}. This is a simple title-card video; full AI video is not in Kelik yet.`,
-        `Video ban gayi aur check ho gayi: ${made.file}. Ye saada title wali video hai, poori AI video abhi Kelik mein nahi hai.`)
+      ? say(`Video made and checked: ${path.basename(made.file)}. Download it right here in chat. This is a simple title-card video; full AI video is not in Kelik yet.`,
+        `Video ban gayi aur check ho gayi: ${path.basename(made.file)}. Yahin chat se download kar lo. Ye saada title wali video hai, poori AI video abhi Kelik mein nahi hai.`)
       : say("Video could not be made on this computer (ffmpeg missing). Image banana chat se ho sakta hai — bolo \"tasveer banao\".",
-        "Is computer par video nahi ban saki. Tasveer chat se ban sakti hai — bolo \"tasveer banao\"."), kind: "video", file: made.file };
+        "Is computer par video nahi ban saki. Tasveer chat se ban sakti hai — bolo \"tasveer banao\"."), kind: "video", file: made.file, download: made.ok ? fileDownload(made.file) : null };
   }
   return null;
 }
 
-module.exports = { parseSchedule, addSchedule, dueSchedules, createFile, verifyFile, makeDraft, makeIcs, makeVideo, startJob, jobStatus, handleCommand, load, save };
+module.exports = { parseSchedule, parseRelativeDelay, nextRun, addSchedule, dueSchedules, createFile, verifyFile, fileDownload, makeDraft, makeIcs, makeVideo, startJob, jobStatus, handleCommand, load, save };

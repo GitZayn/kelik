@@ -299,7 +299,16 @@ async function kelikClickByLabel(want) {
   var target = el;
   if (el.querySelector) {
     var inner = el.querySelector("button, a[href], [role='button']");
-    if (inner && renderable(inner)) target = inner;
+    // Inner menu buttons ("..." on a project card) never steal
+    // the card click: inner only when it itself matches.
+    if (inner && renderable(inner)) {
+      var slug2 = W.replace(/ /g, "-");
+      var innerHref = String(inner.href || (inner.getAttribute && inner.getAttribute("href")) || "");
+      var innerOk = namesOf(inner).some(function (n) {
+        return wants.some(function (w) { return n === w || n.indexOf(w + " ") === 0; });
+      }) || (innerHref && new RegExp("/" + slug2 + "([/?#]|$)").test(innerHref.toLowerCase()));
+      if (innerOk) target = inner;
+    }
   }
 
   if (!inViewport(target)) { target.scrollIntoView({ block: "center", inline: "center" }); await wait(320); }
@@ -960,7 +969,7 @@ async function kelikUnifiedSnapshot(opts) {
       return r.width > 0 && r.height > 0 && !isHiddenStyle(el, window);
     };
     var skipBtn = document.querySelector(
-      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[class*='skip-ad']");
+      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
     var skipVisible = visEl(skipBtn)
       && !(skipBtn.disabled || skipBtn.getAttribute("aria-disabled") === "true");
     var adText = "";
@@ -969,7 +978,7 @@ async function kelikUnifiedSnapshot(opts) {
     for (var a = 0; a < adTextEls.length; a++)
       if (visEl(adTextEls[a])) adText += " " + clean(adTextEls[a].textContent);
     var cd = (adText + " " + clean(skipBtn ? skipBtn.innerText : ""))
-      .match(/skip (?:ads? )?in (\d{1,2})/i);
+      .match(/(?:skip (?:ads? )?in|video will begin in|ad ends in) (\d{1,2})/i);
     var overlayEl = document.querySelector(".ytp-ad-overlay-container, .ytp-ad-image-overlay");
     var overlayCloseEl = document.querySelector(
       ".ytp-ad-overlay-close-button, .ytp-ad-overlay-close-container button");
@@ -1215,6 +1224,12 @@ function mergeSnapshots(snapshots, cap) {
       crossOriginFrames: sum("crossOriginFrames"),
       captcha: list.some((s) => s.blockers && s.blockers.captcha) || undefined,
       login: list.some((s) => s.blockers && s.blockers.login) || undefined,
+      // Ad/cookie state lives on the main frame; merging frame
+      // elements must never drop it (Zain PC: ad skip failed —
+      // YouTube has iframes, so the merge ran and blockers.ad
+      // vanished, leaving countdown/mute/skip state blind).
+      ad: (list.find((s) => s.blockers && s.blockers.ad) || {}).blockers?.ad || undefined,
+      cookie: (list.find((s) => s.blockers && s.blockers.cookie) || {}).blockers?.cookie || undefined,
     },
   };
 }

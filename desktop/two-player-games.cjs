@@ -262,16 +262,16 @@ function c4Best(b,depth){let best=-1,bestV=-Infinity;
   for(const c of[3,2,4,1,5,0,6]){const copy=b.slice();if(c4Drop(copy,c,"K")<0)continue;const v=search(copy,"U",depth);if(v>bestV){bestV=v;best=c}}return best}
 const WORDS=[["KELIK","Your AI friend"],["WEBSITE","On the internet"],["CHESS","Board game"],["BAKERY","Bread shop"],["SCHOOL","Students go here"],["GARDEN","Flowers grow here"],["ROCKET","Goes to space"],["PIANO","Music instrument"],["RIVER","Flowing water"],["CAMERA","Takes photos"],["ORANGE","Fruit and colour"],["LIBRARY","Books live here"]];
 const QUIZ=[
- ["Pakistan ka capital kya hai?",["Karachi","Islamabad","Lahore","Multan"],1],
+ ["What is the capital of Pakistan?",["Karachi","Islamabad","Lahore","Multan"],1],
  ["2 + 2 x 3 = ?",["12","8","10","6"],1],
- ["Sab se bara planet konsa hai?",["Mars","Earth","Jupiter","Venus"],2],
- ["Water ka formula kya hai?",["CO2","H2O","O2","NaCl"],1],
- ["Chess mein kitne khane hote hain?",["32","48","64","81"],2],
- ["UK ka capital kya hai?",["Paris","London","Dublin","Cardiff"],1],
- ["Ek ghante mein kitne minute?",["30","60","90","120"],1],
- ["Suraj kis taraf se nikalta hai?",["West","North","East","South"],2],
- ["HTML kis ke liye hai?",["Web pages","Cooking","Cars","Music"],0],
- ["Baraf kis temperature par pighalti hai?",["0°C","10°C","50°C","100°C"],0]];
+ ["Which is the largest planet?",["Mars","Earth","Jupiter","Venus"],2],
+ ["What is the formula for water?",["CO2","H2O","O2","NaCl"],1],
+ ["How many squares are on a chess board?",["32","48","64","81"],2],
+ ["What is the capital of the UK?",["Paris","London","Dublin","Cardiff"],1],
+ ["How many minutes are in one hour?",["30","60","90","120"],1],
+ ["From which direction does the sun rise?",["West","North","East","South"],2],
+ ["What is HTML used for?",["Web pages","Cooking","Cars","Music"],0],
+ ["At what temperature does ice melt?",["0°C","10°C","50°C","100°C"],0]];
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 
 /* ---------------- board HTML ---------------- */
@@ -296,7 +296,7 @@ function boardHtml(g) {
     const lvl = CHESS_LEVELS[g.level] ? g.level : "medium";
     const lvlBtns = Object.keys(CHESS_LEVELS).map((k) =>
       `<button data-move="level:${k}" aria-pressed="${k === lvl}" style="flex:1;padding:10px 4px;border-radius:999px;border:1px solid ${k === lvl ? "#34d399" : "#444"};background:${k === lvl ? "#34d399" : "#232325"};color:${k === lvl ? "#06281b" : "#fff"};font-weight:800;font-size:14px;cursor:pointer">${CHESS_LEVELS[k].label}</button>`).join("");
-    return wrap(`<div role="group" aria-label="Chess level" style="display:flex;gap:8px;margin-bottom:12px">${lvlBtns}</div><div style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:10px;overflow:hidden">${cells}</div><p style="color:#aaa;font-size:13px">Level: ${CHESS_LEVELS[lvl].label} — upar se badlo, pasand yaad rahegi. You are White. Tap your piece, then tap where it goes. Score — You ${g.score.user} · Kelik ${g.score.kelik} · Draws ${g.score.draws}</p>`, "Chess board");
+    return wrap(`<div role="group" aria-label="Chess level" style="display:flex;gap:8px;margin-bottom:12px">${lvlBtns}</div><div style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-radius:10px;overflow:hidden">${cells}</div><p style="color:#aaa;font-size:13px">Level: ${CHESS_LEVELS[lvl].label} — change it above, your choice is remembered. You are White. Tap your piece, then tap where it goes. Score — You ${g.score.user} · Kelik ${g.score.kelik} · Draws ${g.score.draws}</p>`, "Chess board");
   }
   if (g.type === "dice") {
     const bar = (label, pos, color) => `<div style="margin:6px 0"><span style="color:#ddd;font-size:13px">${label}: ${pos}/100</span><div style="height:14px;background:#333;border-radius:7px"><div style="height:14px;width:${pos}%;background:${color};border-radius:7px"></div></div></div>`;
@@ -311,10 +311,10 @@ function boardHtml(g) {
       cells += `<button data-move="${n}" ${out || tried || done ? "disabled" : ""} aria-label="number ${n}" style="aspect-ratio:1;border-radius:8px;border:1px solid ${hit ? "#34d399" : "#3a3a3c"};background:${hit ? "#34d399" : tried ? "#3a2a1a" : out ? "#141415" : "#232325"};color:${hit ? "#06281b" : tried ? "#f59e0b" : out ? "#4b4b4f" : "#fff"};font-size:13px;font-weight:700;min-width:0;padding:0;cursor:${out || tried || done ? "default" : "pointer"};opacity:${out && !hit ? .45 : 1}">${n}</button>`;
     }
     const arrow = !g.last || done ? "" : g.last < g.secret
-      ? `<div style="font-size:26px;color:#34d399;font-weight:800">↑ Bara number / Higher</div>`
-      : `<div style="font-size:26px;color:#f59e0b;font-weight:800">↓ Chhota number / Lower</div>`;
-    const rangeBar = `<div style="position:relative;height:12px;background:#2a2a2c;border-radius:6px;margin:8px 0"><div style="position:absolute;left:${lo - 1}%;width:${hi - lo + 1}%;height:12px;background:#34d399;border-radius:6px"></div></div><p style="color:#ddd;font-size:14px;margin:4px 0">Number ${lo} – ${hi} ke beech hai · Koshish ${g.tries}/10${g.last ? ` · Aakhri click: ${g.last}` : ""}</p>`;
-    return wrap(`${arrow}${rangeBar}<div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px">${cells}</div><p style="color:#aaa;font-size:13px">Number par click karo, likhna nahi hai. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`, "Number guessing");
+      ? `<div style="font-size:26px;color:#34d399;font-weight:800">↑ Higher</div>`
+      : `<div style="font-size:26px;color:#f59e0b;font-weight:800">↓ Lower</div>`;
+    const rangeBar = `<div style="position:relative;height:12px;background:#2a2a2c;border-radius:6px;margin:8px 0"><div style="position:absolute;left:${lo - 1}%;width:${hi - lo + 1}%;height:12px;background:#34d399;border-radius:6px"></div></div><p style="color:#ddd;font-size:14px;margin:4px 0">The number is between ${lo} and ${hi} · Guess ${g.tries}/10${g.last ? ` · Last tap: ${g.last}` : ""}</p>`;
+    return wrap(`${arrow}${rangeBar}<div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px">${cells}</div><p style="color:#aaa;font-size:13px">Tap a number — no typing needed. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`, "Number guessing");
   }
 
   if (g.type === "ludo") {
@@ -335,29 +335,29 @@ function boardHtml(g) {
         const style=`width:18px;height:18px;border-radius:50%;border:2px solid ${movable?"#fbbf24":"#fff"};background:${t.side==="user"?"#ef4444":"#22c55e"};color:#fff;font-size:10px;font-weight:800;padding:0;cursor:${movable?"pointer":"default"}`;
         return movable?`<button data-move="ludo:token:${t.i}" aria-label="your token ${t.i+1}" style="${style}">${t.i+1}</button>`:`<span style="${style};display:inline-flex;align-items:center;justify-content:center">${t.i+1}</span>`}).join(""):"";
       grid+=`<div style="aspect-ratio:1;background:${bg};border:1px solid #333;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:1px;min-width:0">${toks}</div>`}
-    const tokenBtns=g.roll?ludoMovable(g.user,g.roll).map(i=>`<button data-move="ludo:token:${i}" style="padding:10px 14px;border-radius:999px;border:2px solid #fbbf24;background:#7f1d1d;color:#fff;font-weight:800;cursor:pointer">Token ${i+1} chalao</button>`).join(" "):"";
+    const tokenBtns=g.roll?ludoMovable(g.user,g.roll).map(i=>`<button data-move="ludo:token:${i}" style="padding:10px 14px;border-radius:999px;border:2px solid #fbbf24;background:#7f1d1d;color:#fff;font-weight:800;cursor:pointer">Move token ${i+1}</button>`).join(" "):"";
     return wrap(`<div style="display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:1px">${grid}</div>
-      <p style="color:#ddd;font-size:14px">Tum <b style="color:#f87171">red</b>, Kelik <b style="color:#4ade80">green</b>. ${g.roll?`Paasa ${g.roll} aya — chamakti goti par click karo.`:"Roll par click karo. 6 aye to goti bahar ayegi."}${g.lastKelikRoll?` Kelik ka aakhri paasa: ${g.lastKelikRoll}.`:""}</p>
+      <p style="color:#ddd;font-size:14px">You are <b style="color:#f87171">red</b>, Kelik is <b style="color:#4ade80">green</b>. ${g.roll?`You rolled ${g.roll} — tap a highlighted token.`:"Tap Roll. A 6 brings a token out."}${g.lastKelikRoll?` Kelik last rolled ${g.lastKelikRoll}.`:""}</p>
       ${g.roll?`<div style="display:flex;gap:8px;flex-wrap:wrap">${tokenBtns}</div>`:`<button data-move="ludo:roll" style="padding:12px 26px;border-radius:999px;border:none;background:#34d399;font-weight:800;cursor:pointer">Roll dice</button>`}
-      <p style="color:#aaa;font-size:13px">Ghar pohnchi gotiyan — Tum ${g.user.filter(x=>x===57).length}/4 · Kelik ${g.kelik.filter(x=>x===57).length}/4 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Ludo board");
+      <p style="color:#aaa;font-size:13px">Tokens home — You ${g.user.filter(x=>x===57).length}/4 · Kelik ${g.kelik.filter(x=>x===57).length}/4 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Ludo board");
   }
   if (g.type === "connect4") {
     const heads=Array.from({length:7},(_,c)=>`<button data-move="c4:${c}" aria-label="drop in column ${c+1}" style="aspect-ratio:1;border-radius:50%;border:1px dashed #666;background:#1c1c1e;color:#fff;font-weight:800;cursor:pointer">↓</button>`).join("");
     const cells=g.board.map(v=>`<div style="aspect-ratio:1;border-radius:50%;background:${v==="U"?"#ef4444":v==="K"?"#facc15":"#26262a"};border:2px solid #3a3a3c"></div>`).join("");
-    return wrap(`<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:6px">${heads}</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;background:#1e3a5f;padding:10px;border-radius:16px">${cells}</div><p style="color:#aaa;font-size:13px">Tum red, Kelik yellow. Upar wale teer par click karo, chaar ek line mein jeet. Score — You ${g.score.user} · Kelik ${g.score.kelik} · Draws ${g.score.draws}</p>`,"Connect 4 board");
+    return wrap(`<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:6px">${heads}</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;background:#1e3a5f;padding:10px;border-radius:16px">${cells}</div><p style="color:#aaa;font-size:13px">You are red, Kelik is yellow. Tap an arrow above; four in a line wins. Score — You ${g.score.user} · Kelik ${g.score.kelik} · Draws ${g.score.draws}</p>`,"Connect 4 board");
   }
   if (g.type === "word") {
     const shown=g.word.split("").map(ch=>g.guessed.includes(ch)?ch:"_").join(" ");
     const letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map(ch=>{
       const used=g.guessed.includes(ch), good=used&&g.word.includes(ch);
       return `<button data-move="word:${ch}" ${used?"disabled":""} style="aspect-ratio:1;border-radius:10px;border:1px solid #444;background:${good?"#14532d":used?"#3b1d1d":"#232325"};color:${used?"#888":"#fff"};font-weight:800;cursor:${used?"default":"pointer"};min-width:0;padding:0">${ch}</button>`}).join("");
-    return wrap(`<p style="color:#aaa;margin:0">Hint: ${esc(g.hint)} · Galtiyan ${g.wrong}/6</p><div style="font-size:38px;letter-spacing:4px;font-weight:900;text-align:center;margin:16px 0">${shown}</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">${letters}</div><p style="color:#aaa;font-size:13px">Harf par click karo. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Word guess");
+    return wrap(`<p style="color:#aaa;margin:0">Hint: ${esc(g.hint)} · Misses ${g.wrong}/6</p><div style="font-size:38px;letter-spacing:4px;font-weight:900;text-align:center;margin:16px 0">${shown}</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">${letters}</div><p style="color:#aaa;font-size:13px">Tap a letter. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Word guess");
   }
   if (g.type === "memory") {
     const cards=g.cards.map((v,i)=>{
       const open=g.matched.includes(i)||g.open.includes(i);
       return `<button data-move="memory:${i}" aria-label="card ${i+1}" style="aspect-ratio:3/4;border-radius:14px;border:1px solid ${g.matched.includes(i)?"#34d399":"#444"};background:${open?"#14532d":"#232325"};color:#fff;font-size:30px;font-weight:900;cursor:pointer;min-width:0">${open?v:"?"}</button>`}).join("");
-    return wrap(`<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">${cards}</div><p style="color:#aaa;font-size:13px">Do card click karo, jori dhundo. Moves: ${g.moves} · Joriyan: ${g.matched.length/2}/6 · Score — You ${g.score.user}</p>`,"Memory cards");
+    return wrap(`<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">${cards}</div><p style="color:#aaa;font-size:13px">Tap two cards and find the pairs. Moves: ${g.moves} · Pairs: ${g.matched.length/2}/6 · Score — You ${g.score.user}</p>`,"Memory cards");
   }
   if (g.type === "snake") {
     const body=new Set(g.snake.map(p=>p[0]+","+p[1])); let cells="";
@@ -366,7 +366,7 @@ function boardHtml(g) {
     const btn=(d,label)=>`<button data-move="snake:${d}" aria-label="${d}" style="width:64px;height:54px;border-radius:14px;border:1px solid #444;background:#232325;color:#fff;font-size:22px;font-weight:900;cursor:pointer">${label}</button>`;
     return wrap(`<div data-autotick="snake:tick:380" style="display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:2px">${cells}</div>
       <div style="display:grid;grid-template-columns:repeat(3,64px);gap:6px;justify-content:center;margin-top:12px"><span></span>${btn("up","↑")}<span></span>${btn("left","←")}${btn("down","↓")}${btn("right","→")}</div>
-      <p style="color:#aaa;font-size:13px;text-align:center">Laal khana khao, deewar ya khud se takrana nahi. Lambai ${g.snake.length}/10 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Snake game");
+      <p style="color:#aaa;font-size:13px;text-align:center">Eat the red food; do not hit a wall or yourself. Length ${g.snake.length}/10 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Snake game");
   }
   if (g.type === "car") {
     let rows="";
@@ -378,19 +378,19 @@ function boardHtml(g) {
       rows+=`<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr))">${laneCells}</div>`}
     return wrap(`<div data-autotick="car:tick:520" style="border-radius:16px;overflow:hidden;border:1px solid #444">${rows}</div>
       <div style="display:flex;gap:12px;justify-content:center;margin-top:12px"><button data-move="car:left" style="width:92px;height:56px;border-radius:16px;border:1px solid #444;background:#232325;color:#fff;font-size:26px;font-weight:900;cursor:pointer">←</button><button data-move="car:right" style="width:92px;height:56px;border-radius:16px;border:1px solid #444;background:#232325;color:#fff;font-size:26px;font-weight:900;cursor:pointer">→</button></div>
-      <p style="color:#aaa;font-size:13px;text-align:center">Peeli rukawat se bacho. Fasla ${g.distance}/30 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Car race");
+      <p style="color:#aaa;font-size:13px;text-align:center">Dodge the yellow blocks. Distance ${g.distance}/30 · Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Car race");
   }
   if (g.type === "quiz") {
     const q=QUIZ[g.index];
-    if(!q)return wrap(`<p style="color:#ddd">Quiz khatam.</p>`,"Quiz");
+    if(!q)return wrap(`<p style="color:#ddd">Quiz finished.</p>`,"Quiz");
     const opts=q[1].map((o,i)=>`<button data-move="quiz:${i}" style="display:block;width:100%;text-align:left;padding:15px 18px;margin:0 0 10px;border-radius:16px;border:1px solid #444;background:#232325;color:#fff;font-size:17px;font-weight:700;cursor:pointer">${"ABCD"[i]}. ${esc(o)}</button>`).join("");
-    return wrap(`<p style="color:#aaa;margin:0">Sawal ${g.index+1}/${QUIZ.length} · Tum ${g.correct} sahi · Kelik ${g.kelikPoints}</p><h3 style="color:#fff;font-size:24px;margin:14px 0">${esc(q[0])}</h3>${opts}<p style="color:#aaa;font-size:13px">Jawab par click karo. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Quiz");
+    return wrap(`<p style="color:#aaa;margin:0">Question ${g.index+1}/${QUIZ.length} · You ${g.correct} correct · Kelik ${g.kelikPoints}</p><h3 style="color:#fff;font-size:24px;margin:14px 0">${esc(q[0])}</h3>${opts}<p style="color:#aaa;font-size:13px">Tap an answer. Score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Quiz");
   }
   if (g.type === "rps") {
     const btn=(v,label,mark)=>`<button data-move="rps:${v}" style="flex:1;padding:20px 6px;border-radius:18px;border:1px solid #444;background:#232325;color:#fff;font-weight:900;font-size:17px;cursor:pointer"><span style="font-size:34px;display:block">${mark}</span>${label}</button>`;
     return wrap(`<div style="display:flex;gap:10px">${btn("rock","Rock","●")}${btn("paper","Paper","■")}${btn("scissors","Scissors","✂")}</div>
-      <p style="color:#ddd;font-size:16px;text-align:center">${g.last?`Tum: ${g.last.user} · Kelik: ${g.last.kelik} — ${esc(g.last.result)}`:"Ek par click karo."}</p>
-      <p style="color:#aaa;font-size:13px;text-align:center">Pehle 5 jeetne wala match jeetega. Round score — Tum ${g.userWins} · Kelik ${g.kelikWins} · Barabar ${g.draws}<br>Match score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Rock paper scissors");
+      <p style="color:#ddd;font-size:16px;text-align:center">${g.last?`You: ${g.last.user} · Kelik: ${g.last.kelik} — ${esc(g.last.result)}`:"Tap one."}</p>
+      <p style="color:#aaa;font-size:13px;text-align:center">First to 5 wins the match. Round score — You ${g.userWins} · Kelik ${g.kelikWins} · Draws ${g.draws}<br>Match score — You ${g.score.user} · Kelik ${g.score.kelik}</p>`,"Rock paper scissors");
   }
   return "";
 }
@@ -492,19 +492,19 @@ function handleCommand(text, state) {
     return { reply: ur ? "Konsi game khelni hai? Click karo." : "Which game? Tap one.",
       state, kind: "game",
       boardHtml: `<div class="kelik-game" style="width:100%;max-width:560px;margin:0 auto;font-family:system-ui,sans-serif">`
-        + btn("ttt", "Tic-tac-toe", "Tum X, Kelik O — box par click karo")
-        + btn("chess", "Chess", "Tum White — mohre par click, phir khane par click")
-        + btn("dice", "Dice race", "100 tak race — Roll dice par click karo")
-        + btn("guess", "Number guessing", "1–100 number click karo, upar/neeche hint milega")
+        + btn("ttt", "Tic-tac-toe", "You are X, Kelik is O — tap a box")
+        + btn("chess", "Chess", "You are White — tap a piece, then tap a square")
+        + btn("dice", "Dice race", "Race to 100 — tap Roll dice")
+        + btn("guess", "Number guessing", "Tap a number from 1–100, get a higher/lower hint")
 
-        + btn("ludo", "Ludo", "Asal board — paasa roll karo, goti click karke chalao")
-        + btn("connect4", "Connect 4", "Chaar golay ek line mein — column click karo")
-        + btn("word", "Word guess", "Hint dekho, harf click karke lafz pakdo")
-        + btn("memory", "Memory cards", "Card click karke joriyan dhundo")
-        + btn("snake", "Snake", "Teeron se chalao, khana khao")
-        + btn("car", "Car race", "Left right click, rukawat se bacho")
-        + btn("quiz", "Quiz", "Sawal ka sahi jawab click karo")
-        + btn("rps", "Rock paper scissors", "Pathar, kagaz ya qainchi click karo")
+        + btn("ludo", "Ludo", "Real board — roll the dice, tap a token to move")
+        + btn("connect4", "Connect 4", "Four in a line — tap a column")
+        + btn("word", "Word guess", "Use the hint, tap letters to find the word")
+        + btn("memory", "Memory cards", "Tap cards and find the pairs")
+        + btn("snake", "Snake", "Steer with the arrows, eat the food")
+        + btn("car", "Car race", "Tap left and right, dodge the blocks")
+        + btn("quiz", "Quiz", "Tap the correct answer")
+        + btn("rps", "Rock paper scissors", "Tap rock, paper or scissors")
         + `</div>` };
   }
   if (startMatch) return startGame(startMatch, state, ur);
@@ -708,7 +708,7 @@ function handleCommand(text, state) {
     const note=right?(ur?"Sahi jawab!":"Correct!"):(ur?`Galat. Sahi jawab: ${q[1][q[2]]}.`:`Wrong. Correct: ${q[1][q[2]]}.`);
     if(g.index>=QUIZ.length){
       const result=g.correct>g.kelikPoints?"user":g.correct<g.kelikPoints?"kelik":"draw";
-      return endGame(state,"quiz",result,ur,`${note} ${ur?"Final":"Final"} — Tum ${g.correct}, Kelik ${g.kelikPoints}.`)}
+      return endGame(state,"quiz",result,ur,`${note} Final — ${ur?"Tum":"You"} ${g.correct}, Kelik ${g.kelikPoints}.`)}
     return {reply:note,state,boardHtml:boardHtml(g),kind:"game"};
   }
   if (g.type === "rps") {

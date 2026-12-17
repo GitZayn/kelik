@@ -169,7 +169,11 @@ function combinedActionPlan(plan) {
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
-    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req);
+    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req)
+    // "Vercel kholo aur kelik project kholo" (Zain PC): second
+    // kholo is the project click — never open-only already-on.
+    || /\b(?:aur|and|phir|then)\s+(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
+    || /\b(?:aur|and|phir|then)\s+(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
   if (findItem) {
     const name = findItem[1].trim().toLowerCase()
       .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
@@ -296,7 +300,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.6");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.7");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -967,7 +971,7 @@ function createExtensionBridge(options = {}) {
         if (!opened.ok) return { ok: false, siteOpenFailed: true,
           message: `That site didn't open in your Chrome, so I didn't click or scroll on the previous tab. ${opened.message || ""}`.trim() };
       }
-      if (/skip\s+(ad|ads|add)/i.test(request) || target === "skip ad")
+      if (/(skip\s+(ad|ads|add)|ad\s+(ko\s+)?skip)/i.test(request) || target === "skip ad")
         return stepOut(await stepBrowser.skipAdStepByStep(stepAdapter));
       if (/\b(next song|change (the )?song|song change|gaana badlo|dusra gaana)\b/i.test(request) || target === "next song")
         return stepOut(await stepBrowser.nextSongStepByStep(stepAdapter));

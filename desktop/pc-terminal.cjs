@@ -70,6 +70,62 @@ function run(file, args, timeout = 20000) {
 const SECRET = /\b(password|passwd|otp|pin code|cvv|card number|secret key|api key)\b/i;
 const FORBIDDEN = /\b(registry|regedit|run as admin|administrator|sudo|format (the )?(disk|drive|c:)|wipe)\b/i;
 
+/** Graphics card / driver question about this PC. */
+function isGpuRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\bdxdiag\b/.test(t)) return true;
+  if (/\b(graphics card|gpu|display adapter|video controller)\b/.test(t)
+      && /\b(driver|konsa|kaun sa|which|mera|mere|meri|my|pc|computer|installed|purana|old|version|date|kitna|hai)\b/.test(t)) return true;
+  return /\bdriver\b/.test(t) && /\b(graphics|gpu|purana|old|version|date|kitna)\b/.test(t);
+}
+
+/** Wi-Fi signal/channel question about this PC (Zain PC:
+ * "Mere Wi-Fi ka signal kitna strong hai aur konsay channel
+ * par hai, batao" died generic — it never reached the
+ * terminal). Knowledge/toggle/settings asks are not this. */
+function isWifiRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\bnetsh\b/.test(t)) return true;
+  if (!/\b(wi-?fi|wireless|wlan)\b/.test(t)) return false;
+  if (/\b(band karo|band kar do|turn off|turn on|on karo|off karo|connect karo|disconnect|kholo|open karo|settings|password|bhool|forgot|reset|change karo|badal do)\b/.test(t))
+    return false;
+  // Pure knowledge ("wifi kya hai") stays chat; "what is my
+  // wifi signal" names this PC's signal, so it still runs.
+  if (/\b(kya hai|kya hota|what is|kaise kaam|kese kaam|how does|how do|kyun|why)\b/.test(t)
+      && !/\b(signal|channel|ssid|strength|mera|mere|meri|my)\b/.test(t))
+    return false;
+  return /\b(signal|channel|ssid|strength|connected|connection|kitna|kitni|konsa|konsay|kaun sa|mera|mere|meri|my|batao|check|dekho|strong|weak|kamzor|hai)\b/.test(t);
+}
+
+/** This PC's own IP address question (public IP is a web ask). */
+function isIpRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\bpublic ip\b/.test(t)) return false;
+  if (/\bipconfig\b/.test(t)) return true;
+  if (/\b(kya hota|what is|kaise kaam|how does)\b/.test(t)) return false;
+  return /\b(ip address|mera ip|my ip|ip konsa|ip kya hai)\b/.test(t);
+}
+
+/**
+ * Backend-search hint -> a SAFE learned terminal operation.
+ * Search text is data, never a command: only allow-listed
+ * known-safe operations execute (dxdiag-class GPU check,
+ * netsh Wi-Fi check, ipconfig), never an arbitrary command
+ * copied from a web page. Zain's rule: unknown task -> hidden
+ * backend search learns how -> the learned safe command
+ * EXECUTES in the terminal, user only sees the answer.
+ */
+function learnedHintOp(hint) {
+  const h = String(hint || "");
+  if (/netsh\s+wlan|wlan show interfaces|wi-?fi[^.]{0,60}\b(signal|channel)\b|\b(signal|channel)\b[^.]{0,60}wi-?fi/i.test(h))
+    return "wifi-info";
+  if (/dxdiag|win32_videocontroller|video controller|graphics card.*driver|driver.*graphics/i.test(h))
+    return "gpu-info";
+  if (/\bipconfig\b/i.test(h))
+    return "ip-info";
+  return null;
+}
+
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
@@ -87,6 +143,9 @@ function classifyPcTask(request) {
   if (wantsLargest && /\b(file|files|downloads|documents|desktop|pictures)\b/.test(t))
     return { op: "largest-files", label: "List largest files" };
   if (wantsDisk) return { op: "disk-info", label: "Check disk space" };
+  if (isGpuRequest(t)) return { op: "gpu-info", label: "Check graphics card and driver" };
+  if (isWifiRequest(t)) return { op: "wifi-info", label: "Check Wi-Fi signal and channel" };
+  if (isIpRequest(t)) return { op: "ip-info", label: "Check this PC's IP address" };
   if (/\b(ram|memory|cpu|processor|battery|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
   if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
   if (/\b(dhundo|dhund|find|search)\b/.test(t) && /\b(file|files|tasveer|tasveeren|photo|photos|document|folder)\b/.test(t))
@@ -191,6 +250,200 @@ async function diskInfo(platform) {
   return p.length >= 5 ? `Disk: ${p[3]} free of ${p[1]} (${p[4]} used)` : null;
 }
 
+function driverAgeText(dateText, nowMs, urdu) {
+  const d = Date.parse(dateText || "");
+  if (!Number.isFinite(d)) return "";
+  const days = Math.max(0, Math.floor(((nowMs || Date.now()) - d) / 86400000));
+  const iso = new Date(d).toISOString().slice(0, 10);
+  if (days < 30) return urdu ? `driver ${iso} ka hai (${days} din purana)` : `driver dated ${iso} (${days} days old)`;
+  const months = Math.floor(days / 30.44);
+  const years = Math.floor(months / 12), rest = months % 12;
+  const age = years
+    ? (urdu ? `${years} saal${rest ? ` ${rest} mahine` : ""}` : `${years} year${years > 1 ? "s" : ""}${rest ? ` ${rest} month${rest > 1 ? "s" : ""}` : ""}`)
+    : (urdu ? `${months} mahine` : `${months} month${months > 1 ? "s" : ""}`);
+  return urdu ? `driver ${iso} ka hai (${age} purana)` : `driver dated ${iso} (${age} old)`;
+}
+function gpuMessage(gpus, urdu, nowMs) {
+  const parts = gpus.map((g) => {
+    const bits = [g.name];
+    if (g.driverVersion) bits.push(urdu ? `driver version ${g.driverVersion}` : `driver version ${g.driverVersion}`);
+    const age = driverAgeText(g.driverDate, nowMs, urdu);
+    if (age) bits.push(age);
+    return bits.join(", ");
+  });
+  return urdu
+    ? `Tumhare PC ka graphics card: ${parts.join("; ")}.`
+    : `Graphics card in this PC: ${parts.join("; ")}.`;
+}
+function parseGpuLines(stdout) {
+  return String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
+    const bits = line.split("|");
+    if (bits.length < 2) return null;
+    return { name: bits.slice(0, -2).join("|").trim() || bits[0].trim(),
+      driverVersion: (bits[bits.length - 2] || "").trim(),
+      driverDate: (bits[bits.length - 1] || "").trim() };
+  }).filter((g) => g && g.name);
+}
+function parseDxdiagReport(text) {
+  const gpus = [];
+  let cur = null;
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const card = /^\s*Card name:\s*(.+)$/i.exec(line);
+    if (card) { cur = { name: card[1].trim(), driverVersion: "", driverDate: "" }; gpus.push(cur); continue; }
+    if (!cur) continue;
+    const ver = /^\s*Driver Version:\s*(.+)$/i.exec(line);
+    if (ver) cur.driverVersion = ver[1].trim();
+    const date = /^\s*Driver Date\/?(?:Size)?:\s*([0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4})/i.exec(line);
+    if (date) cur.driverDate = date[1];
+  }
+  return gpus.filter((g) => g.name);
+}
+
+/**
+ * Graphics card + driver age, executed in the terminal.
+ * Windows: fixed PowerShell Win32_VideoController query first;
+ * varied recovery = the learned dxdiag command writing its
+ * report to a temp file, parsed — never typed into Windows
+ * search, never a GUI left for the user to read.
+ */
+async function gpuInfo(platform, deps = {}) {
+  if (platform === "win32") {
+    const script = "Get-CimInstance Win32_VideoController | ForEach-Object { $d = if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { '' }; \"$($_.Name)|$($_.DriverVersion)|$d\" }";
+    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], 30000);
+    const gpus = r.ok ? parseGpuLines(r.stdout) : [];
+    if (gpus.length) return { gpus, via: "PowerShell Win32_VideoController" };
+    const file = path.join(os.tmpdir(), `kelik-dxdiag-${process.pid}-${Date.now()}.txt`);
+    const d = await run("dxdiag.exe", ["/whql:off", "/t", file], 60000);
+    let text = "";
+    try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; }
+    try { fs.unlinkSync(file); } catch { /* own temp report */ }
+    const fromDxdiag = parseDxdiagReport(text);
+    if (fromDxdiag.length) return { gpus: fromDxdiag, via: "dxdiag report" };
+    return { gpus: [], via: d.ok ? "dxdiag report unreadable" : "PowerShell and dxdiag both failed" };
+  }
+  if (platform === "darwin") {
+    const r = await run("system_profiler", ["SPDisplaysDataType"], 30000);
+    const names = [...String(r.stdout || "").matchAll(/Chipset Model:\s*(.+)/g)].map((m) => m[1].trim());
+    return { gpus: names.map((name) => ({ name, driverVersion: "", driverDate: "" })), via: "system_profiler SPDisplaysDataType" };
+  }
+  const r = await run("lspci", [], 20000);
+  const names = String(r.stdout || "").split(/\r?\n/)
+    .filter((l) => /VGA compatible controller|3D controller|Display controller/i.test(l))
+    .map((l) => l.replace(/^\S+\s+[^:]+:\s*/, "").trim()).filter(Boolean);
+  return { gpus: names.map((name) => ({ name, driverVersion: "", driverDate: "" })), via: "lspci" };
+}
+
+function signalLabel(signal, urdu) {
+  if (signal >= 75) return urdu ? "strong hai" : "strong";
+  if (signal >= 50) return urdu ? "theek hai" : "okay";
+  if (signal >= 30) return urdu ? "kamzor hai" : "weak";
+  return urdu ? "bohot kamzor hai" : "very weak";
+}
+function wifiMessage(wifi, urdu) {
+  const name = wifi.ssid ? `"${wifi.ssid}"` : (urdu ? "Wi-Fi" : "Wi-Fi");
+  if (wifi.signal == null)
+    return urdu
+      ? `Wi-Fi ${name} se connected hai, lekin signal aur channel nahi parh saka.`
+      : `Connected to Wi-Fi ${name}, but I could not read its signal or channel.`;
+  const channel = wifi.channel != null
+    ? (urdu ? `, channel ${wifi.channel} par hai` : `, on channel ${wifi.channel}`) : "";
+  return urdu
+    ? `Tumhara Wi-Fi ${name} hai, signal ${wifi.signal}% (${signalLabel(wifi.signal, true)})${channel}.`
+    : `Your Wi-Fi is ${name}, signal ${wifi.signal}% (${signalLabel(wifi.signal, false)})${channel}.`;
+}
+/** Parse `netsh wlan show interfaces` output. */
+function parseNetshInterfaces(stdout) {
+  const ifaces = [];
+  let cur = null;
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const field = /^\s*([A-Za-z][A-Za-z ]*?)\s*:\s*(.*)$/.exec(line);
+    if (!field) continue;
+    const key = field[1].trim().toLowerCase(), value = field[2].trim();
+    if (key === "name") { cur = { ssid: "", signal: null, channel: null, state: "" }; ifaces.push(cur); continue; }
+    if (!cur) { cur = { ssid: "", signal: null, channel: null, state: "" }; ifaces.push(cur); }
+    if (key === "ssid") cur.ssid = value;
+    else if (key === "state") cur.state = value.toLowerCase();
+    else if (key === "signal") { const n = parseInt(value, 10); if (Number.isFinite(n)) cur.signal = Math.max(0, Math.min(100, n)); }
+    else if (key === "channel") { const n = parseInt(value, 10); if (Number.isFinite(n)) cur.channel = n; }
+  }
+  return ifaces.filter((i) => i.ssid || i.signal != null || i.state);
+}
+
+/**
+ * Wi-Fi SSID + signal + channel, executed in the terminal.
+ * Windows: the learned netsh command first; varied recovery =
+ * PowerShell connection profile (network name only, said
+ * plainly). Never typed into Windows search, never a GUI.
+ */
+async function wifiInfo(platform) {
+  if (platform === "win32") {
+    const r = await run("netsh.exe", ["wlan", "show", "interfaces"], 30000);
+    const ifaces = r.ok ? parseNetshInterfaces(r.stdout) : [];
+    const connected = ifaces.find((i) => i.signal != null) || ifaces.find((i) => i.ssid);
+    if (connected) return { wifi: connected, via: "netsh wlan show interfaces" };
+    if (r.ok && /no wireless interface|not connected|disconnected/i.test(r.stdout))
+      return { wifi: null, disconnected: true, via: "netsh wlan show interfaces" };
+    const ps = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "Get-NetConnectionProfile | Select-Object -First 1 | ForEach-Object { \"$($_.Name)|$($_.InterfaceAlias)\" }"], 30000);
+    const name = ps.ok ? String(ps.stdout || "").split(/\r?\n/).filter(Boolean)[0] : "";
+    if (name) return { wifi: { ssid: name.split("|")[0].trim(), signal: null, channel: null },
+      via: "PowerShell Get-NetConnectionProfile after netsh failed" };
+    return { wifi: null, via: "netsh and PowerShell both failed" };
+  }
+  if (platform === "darwin") {
+    const r = await run("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport", ["-I"], 30000);
+    const out = String(r.stdout || "");
+    const ssid = (/^\s*SSID:\s*(.+)$/m.exec(out) || [])[1];
+    const rssi = Number((/agrCtlRSSI:\s*(-?\d+)/.exec(out) || [])[1]);
+    const channel = parseInt((/^\s*channel:\s*(\d+)/m.exec(out) || [])[1], 10);
+    if (ssid) return { wifi: { ssid: ssid.trim(),
+      signal: Number.isFinite(rssi) ? Math.max(0, Math.min(100, 2 * (rssi + 100))) : null,
+      channel: Number.isFinite(channel) ? channel : null }, via: "airport -I" };
+    return { wifi: null, via: "airport -I gave no network" };
+  }
+  const nm = await run("nmcli", ["-t", "-f", "active,ssid,signal,chan", "dev", "wifi"], 30000);
+  for (const line of String(nm.stdout || "").split(/\r?\n/)) {
+    const parts = line.split(":");
+    if (parts[0] === "yes" && parts[1])
+      return { wifi: { ssid: parts[1], signal: Number(parts[2]) || null,
+        channel: Number(parts[3]) || null }, via: "nmcli dev wifi" };
+  }
+  const iw = await run("iwconfig", [], 20000);
+  const out = String(iw.stdout || "");
+  const ssid = (/ESSID:"([^"]+)"/.exec(out) || [])[1];
+  const dbm = Number((/Signal level=(-?\d+)\s*dBm/.exec(out) || [])[1]);
+  const freq = Number((/Frequency:([\d.]+)\s*GHz/.exec(out) || [])[1]);
+  if (ssid) return { wifi: { ssid,
+    signal: Number.isFinite(dbm) ? Math.max(0, Math.min(100, 2 * (dbm + 100))) : null,
+    channel: Number.isFinite(freq) && freq > 2 && freq < 3 ? Math.round((freq - 2.412) / 0.005) + 1 : null },
+    via: "iwconfig after nmcli" };
+  return { wifi: null, via: "nmcli and iwconfig both failed" };
+}
+
+/** This PC's own IPv4 address (learned ipconfig-class check). */
+async function ipInfo(platform) {
+  const pick = (text) => {
+    const all = [...String(text || "").matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)].map((m) => m[1]);
+    return all.find((ip) => !ip.startsWith("127.") && !ip.startsWith("169.254.") && ip !== "0.0.0.0") || null;
+  };
+  if (platform === "win32") {
+    const r = await run("ipconfig.exe", [], 30000);
+    const ip = pick(r.stdout);
+    return ip ? { ip, via: "ipconfig" } : { ip: null, via: "ipconfig gave no IPv4 address" };
+  }
+  if (platform === "darwin") {
+    for (const dev of ["en0", "en1"]) {
+      const r = await run("ipconfig", ["getifaddr", dev], 20000);
+      const ip = pick(r.stdout);
+      if (ip) return { ip, via: `ipconfig getifaddr ${dev}` };
+    }
+    return { ip: null, via: "ipconfig getifaddr gave no address" };
+  }
+  const r = await run("hostname", ["-I"], 20000);
+  const ip = pick(r.stdout);
+  return ip ? { ip, via: "hostname -I" } : { ip: null, via: "hostname -I gave no address" };
+}
+
 async function processRunning(name, platform) {
   if (!name) return false;
   if (platform === "win32") {
@@ -208,7 +461,11 @@ async function processRunning(name, platform) {
 async function runPcTask(request, deps = {}) {
   const task0 = classifyPcTask(request);
   const id = `term-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-  const label = task0.label || "PC task";
+  const learnedLabel = task0.op === "unknown"
+    ? { "gpu-info": "Check graphics card and driver",
+        "wifi-info": "Check Wi-Fi signal and channel",
+        "ip-info": "Check this PC's IP address" }[learnedHintOp(deps.recoveryHint)] : null;
+  const label = learnedLabel || task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
   const ctx = { currentRun: { id, label },
@@ -221,8 +478,21 @@ async function runPcTask(request, deps = {}) {
 async function runPcTaskInner(request, deps = {}) {
   const platform = deps.platform || process.platform;
   const home = deps.home || os.homedir();
-  const task = classifyPcTask(request);
-  const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|mera|meri|hai)\b/i.test(request);
+  let task = classifyPcTask(request);
+  // Search-then-execute (general): a backend-search hint
+  // naming a known safe command (dxdiag, netsh wlan,
+  // ipconfig) EXECUTES that allow-listed operation in the
+  // terminal instead of stopping at the search (Zain PC:
+  // dxdiag searched in the Windows search bar, nothing ran;
+  // Wi-Fi signal question died generic). Search text itself
+  // is data — an arbitrary page command never runs.
+  const learnedOp = learnedHintOp(deps.recoveryHint);
+  if (task.op === "unknown" && learnedOp)
+    task = { op: learnedOp, learned: true,
+      label: { "gpu-info": "Check graphics card and driver",
+        "wifi-info": "Check Wi-Fi signal and channel",
+        "ip-info": "Check this PC's IP address" }[learnedOp] || "PC task" };
+  const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|kitna|konsa|purana|mera|mere|meri|hai)\b/i.test(request);
   const say = (en, ur) => (urdu ? ur : en);
   if (task.op === "refuse") return { ok: false, message: task.reason, verification: { verified: true, evidence: "refused before any command ran" } };
   if (task.dangerous && !deps.approved) {
@@ -258,6 +528,37 @@ async function runPcTaskInner(request, deps = {}) {
         result = info
           ? { ok: true, message: say(info, `Disk ki halat: ${info}`), verification: { verified: true, evidence: "read from the system" } }
           : { ok: false, message: say("I could not read the disk space.", "Disk ki jagah nahi parh saka."), verification: { verified: false, evidence: "disk command gave no usable output" } };
+        break;
+      }
+      case "gpu-info": {
+        const found = await gpuInfo(platform, deps);
+        result = found.gpus.length
+          ? { ok: true, message: gpuMessage(found.gpus, urdu, deps.now),
+              verification: { verified: true, evidence: `${found.via}; ${found.gpus.length} graphics adapter(s) read from the system` } }
+          : { ok: false, message: say("I could not read the graphics card from this PC.", "Is PC ka graphics card nahi parh saka."),
+              verification: { verified: false, evidence: found.via } };
+        break;
+      }
+      case "wifi-info": {
+        const found = await wifiInfo(platform);
+        result = found.wifi
+          ? { ok: true, message: wifiMessage(found.wifi, urdu),
+              verification: { verified: found.wifi.signal != null,
+                evidence: `${found.via}; SSID ${found.wifi.ssid || "?"} signal ${found.wifi.signal == null ? "unread" : found.wifi.signal + "%"} channel ${found.wifi.channel == null ? "unread" : found.wifi.channel}` } }
+          : { ok: false,
+              message: found.disconnected
+                ? say("Wi-Fi is not connected on this PC right now, so there is no signal to read.", "Is PC par Wi-Fi abhi connected nahi hai, is liye signal nahi parh sakta.")
+                : say("I could not read the Wi-Fi signal from this PC.", "Is PC ka Wi-Fi signal nahi parh saka."),
+              verification: { verified: false, evidence: found.via } };
+        break;
+      }
+      case "ip-info": {
+        const found = await ipInfo(platform);
+        result = found.ip
+          ? { ok: true, message: say(`This PC's IP address is ${found.ip}.`, `Is PC ka IP address ${found.ip} hai.`),
+              verification: { verified: true, evidence: `${found.via}; IPv4 read from the system` } }
+          : { ok: false, message: say("I could not read this PC's IP address.", "Is PC ka IP address nahi parh saka."),
+              verification: { verified: false, evidence: found.via } };
         break;
       }
       case "system-info": {
@@ -394,4 +695,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom };
+module.exports = { classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, learnedHintOp, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage };

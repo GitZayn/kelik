@@ -31,6 +31,8 @@ const { executePlan } = require("./execute.cjs");
 const { cleanUserAgent } = require("./browser-ua.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
+const { createOverlay } = require("./overlay.cjs");
+const { createTaskManager } = require("./task-manager.cjs");
 const { createExtensionBridge } = require("./extension-bridge.cjs");
 const googleRouting = require("./google-routing.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
@@ -258,6 +260,87 @@ function guardDevTools(webContents) {
 
 const SHORTCUT = "CmdOrCtrl+Shift+K";
 function notify(title, body) { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch {} }
+/** Top-center floating pill (Zain 2026-12-17): while Kelik is
+ * using the PC, a dark pill floats at the top-center of the
+ * primary display — mascot + Listening/Working/Paused + Stop.
+ * Hidden when idle/done. Stop cancels ONLY the task the pill
+ * names (clientTaskId/taskId via the shared task manager the
+ * local server also uses), never another parallel task.
+ * Clicking the pill body opens/focuses the Kelik window. */
+const overlayTasks = createTaskManager();
+let overlayPill = null;
+function stopOverlayTask({ taskId, clientTaskId } = {}) {
+  let stopped = null;
+  try {
+    // Per-task only: a named id that is already gone stops
+    // nothing — it must never fall back to another task.
+    stopped = clientTaskId
+      ? overlayTasks.cancelByClientId(clientTaskId, "stop")
+      : taskId != null
+        ? overlayTasks.cancel(taskId, "stop")
+        : overlayTasks.cancelCurrent("stop");
+  } catch {}
+  if (stopped && extensionBridge && typeof extensionBridge.cancelTask === "function") {
+    try { extensionBridge.cancelTask(stopped.id); } catch {}
+  }
+  overlayRefreshAfterTask(stopped ? stopped.id : taskId);
+}
+function getOverlayPill() {
+  if (!overlayPill) {
+    const mascot = [path.join(__dirname, "assets", "avatar", "head.png"),
+      path.join(__dirname, "assets", "avatar", "full.png")].find((f) => existsSync(f));
+    overlayPill = createOverlay({
+      BrowserWindow, screen,
+      mascotUrl: mascot ? pathToFileURL(mascot).href : "",
+      onOpen: () => showWindow(),
+      onStop: stopOverlayTask,
+    });
+  }
+  return overlayPill;
+}
+function overlayShow(state) { try { getOverlayPill().show(state); } catch {} }
+function overlayUpdate(state) { try { getOverlayPill().update(state); } catch {} }
+/** After a task ends/stops: keep the pill for the latest other
+ * running task, else hide it (idle = no pill). */
+function overlayRefreshAfterTask(finishedTaskId) {
+  try {
+    const active = overlayTasks.status()
+      .filter((t) => !t.cancelled && t.id !== finishedTaskId);
+    if (active.length) {
+      const latest = active[active.length - 1];
+      overlayShow({ mode: browserControl.userHasControl() ? "paused" : "working",
+        step: browserControl.userHasControl() ? "You have control" : "",
+        taskId: latest.id, clientTaskId: latest.clientId });
+    } else if (overlayPill) overlayPill.hide();
+  } catch {}
+}
+/** Pill step text is English only: narration in Roman Urdu (or
+ * any non-English line) keeps the previous English step. */
+function englishStep(text) {
+  let step = String(text || "").replace(/\s+/g, " ").trim()
+    .replace(/^(still\s+)?working in:\s*/i, "");
+  if (!step || /[^\x00-\x7F]/.test(step.replace(/[—–…·]/g, ""))) return "";
+  if (/\b(kar|karo|raha|rahi|hai|hain|gaya|gayi|mein|mera|meri|abhi|nahi|chal|khul|likha|bola|diya|liya|wala|wali)\b/i.test(step)) return "";
+  return step.slice(0, 44);
+}
+/** First English step label for a plan ("Opening Notepad"). */
+function planStepLabel(plan) {
+  const kind = String((plan && plan.kind) || "");
+  const target = String((plan && (plan.target || plan.url)) || "")
+    .replace(/^https?:\/\//i, "").replace(/^www\./i, "").split(/[/?#]/)[0].trim();
+  const named = target && /^[\x20-\x7E]+$/.test(target) ? target.slice(0, 32) : "";
+  if (kind === "open-website" || kind === "open-app") return named ? `Opening ${named}` : "Opening a website";
+  if (kind === "play-song") return named ? `Playing ${named}` : "Playing a song";
+  if (kind === "search-web") return "Searching the web";
+  if (kind === "fill-form") return "Filling the form";
+  if (kind === "game" || kind === "play-game") return "Playing the game";
+  if (kind === "create-website") return "Creating your website";
+  if (kind === "pc-terminal") return "Working in the terminal";
+  if (kind === "mouse" || kind === "click") return named ? `Opening ${named}` : "Using the mouse";
+  if (kind === "email" || kind === "gmail-compose") return "Writing the email";
+  return named || "On your PC";
+}
+
 function settingsFile() { return path.join(app.getPath("userData"), "kelik-settings.json"); }
 function loadSettings() {
   try {
@@ -364,6 +447,13 @@ async function setBrowserOwner(owner) {
     try { browserGuest.focus(); } catch {}
   }
   pushBrowserControlState();
+  if (overlayPill && overlayPill.isVisible()) {
+    const cur = overlayPill.currentState();
+    overlayUpdate({ mode: owner === "user" ? "paused" : "working",
+      step: owner === "user" ? "You have control"
+        : (cur.step === "You have control" ? "" : cur.step),
+      taskId: cur.taskId, clientTaskId: cur.clientTaskId });
+  }
   try { const b = getExtensionBridge(); if (b && b.setUserControl) b.setUserControl(owner === "user"); } catch {}
   notify("Kelik Browser", owner === "user"
     ? "You have control. Kelik is paused in the browser."
@@ -401,6 +491,11 @@ function closeKelikBrowserPanel() {
   }
   browserPanel = null; browserGuest = null;
   browserControl.giveControl(null);
+  if (overlayPill && overlayPill.isVisible()
+      && overlayPill.currentState().mode === "paused") {
+    const cur = overlayPill.currentState();
+    overlayUpdate({ mode: "working", step: "", taskId: cur.taskId, clientTaskId: cur.clientTaskId });
+  }
   reflowMainContent(0);
 }
 let lastBrowserUrl = "";
@@ -1517,13 +1612,21 @@ async function exaMcpSearch(query) {
 async function runApprovedPlan(plan) {
   const task = plan.__task || null;
   if (task && task.cancelled()) return task.result();
+  // A plain web search may answer in chat (Exa) without using
+  // the PC; its pill appears below only if it reaches a browser.
+  if (plan.kind !== "search-web") overlayShow({ mode: "working", step: planStepLabel(plan),
+    taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null });
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
   // Every outcome + step is task-logged (redacted).
   const startedAt = Date.now();
   const narratedSteps = [];
   const narrate = (text) => { if (plan.__task && plan.__task.cancelled()) return;
-    narratedSteps.push(String(text || "")); notify("Kelik", text); };
+    narratedSteps.push(String(text || "")); notify("Kelik", text);
+    const step = englishStep(text);
+    if (step) overlayUpdate({ mode: browserControl.userHasControl() ? "paused" : "working",
+      step: browserControl.userHasControl() ? "You have control" : step,
+      taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null }); };
   try {
     const resume = resumeForPlan(plan);
     if (resume) plan = { ...plan, resumeState: resume,
@@ -1577,6 +1680,8 @@ async function runApprovedPlan(plan) {
         verification: { verified: false, evidence: "Google sign-in needs user Chrome extension; pairing card shown, Kelik Browser not attempted" } },
         "chrome", narratedSteps, startedAt);
     }
+    overlayShow({ mode: "working", step: planStepLabel(plan),
+      taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null });
     if (bridge && bridge.status && bridge.status().connected) dockForChrome();
     if (bridge) {
       const account = (() => { try { const a = loadSettings().account || {}; return { name: a.name || "", email: a.email || "" }; } catch { return {}; } })();
@@ -1660,6 +1765,10 @@ async function runApprovedPlan(plan) {
     notify("Kelik could not do that", message);
     getErrorLog().log("desktop", "plan_failed", error, (plan && plan.kind) || "");
     return recordTaskOutcome(plan, { ok: false, message }, "desktop", narratedSteps, startedAt);
+  } finally {
+    // Done/failed/stopped: pill moves to any other running
+    // task, or hides when Kelik is idle again.
+    overlayRefreshAfterTask(task ? task.id : null);
   }
 }
 
@@ -1979,6 +2088,9 @@ if (!gotLock) {
               (s.account || {}).accountsUrl || "").catch(() => {});
           }
         },
+        // Shared with the floating pill: its Stop cancels by
+        // clientTaskId/taskId in this same registry.
+        tasks: overlayTasks,
         chats: chatsMod ? new chatsMod.ChatHistoryStore(path.join(app.getPath("userData"), "kelik-chats.json")) : undefined,
         // Kaam yaad rakhna: reminders + project context, PC-only
         // file. Due reminders fire a desktop notification.
@@ -2139,7 +2251,11 @@ if (!gotLock) {
           saveChatQueue(learningChatsMod.queueLearningChatTurns(loadChatQueue(), turns));
           flushChatQueue(token);
         } : undefined,
-        listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
+        listen: listenMod ? async (language) => {
+          overlayShow({ mode: "listening" });
+          try { return await listenMod.listenOnce({ language }); }
+          finally { overlayRefreshAfterTask(null); }
+        } : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
         // Backend recovery queries (how to/what is/who is) must
         // never be blocked by the knowledge-question gate: a
@@ -2392,12 +2508,20 @@ if (!gotLock) {
               });
               return answer.response === 0;
             },
-            onStep: (step) => notify("Kelik agent", `Step ${step.n}: ${step.message}`.slice(0, 180)),
+            onStep: (step) => { notify("Kelik agent", `Step ${step.n}: ${step.message}`.slice(0, 180));
+              overlayUpdate({ mode: browserControl.userHasControl() ? "paused" : "working",
+                step: browserControl.userHasControl() ? "You have control"
+                  : (englishStep(step.message) || `Step ${step.n}`),
+                taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null }); },
           });
-          const result = await brainMod.runKelikAgent(goal, loadNorm(), host,
-            { signal: task ? task.signal : undefined });
-          if (result.handled) notify(result.ok ? "Kelik finished" : "Kelik agent", result.message.slice(0, 180));
-          return result;
+          overlayShow({ mode: "working", step: "On your PC",
+            taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null });
+          try {
+            const result = await brainMod.runKelikAgent(goal, loadNorm(), host,
+              { signal: task ? task.signal : undefined });
+            if (result.handled) notify(result.ok ? "Kelik finished" : "Kelik agent", result.message.slice(0, 180));
+            return result;
+          } finally { overlayRefreshAfterTask(task ? task.id : null); }
         } : undefined,
       });
       localUrl = await listenLocal(server);
@@ -2427,6 +2551,7 @@ if (!gotLock) {
   });
 
   app.on("before-quit", () => { try { globalShortcut.unregisterAll(); } catch {}
+    if (overlayPill) overlayPill.destroy();
     if (server) server.close();
   });
 }

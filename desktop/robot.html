@@ -1111,5 +1111,26 @@ $("rmic").onclick=async()=>{
   }catch(e){$("rmusicstatus").textContent="Microphone failed: "+(e&&e.message?e.message:e);}
 };
 neutral();renderTimeline();refreshLessons();refreshSync();initLocalPose();
+/* Opened from chat with ?action=wave: do the action now,
+   simulator only — no safety gate, no real robot. */
+(function chatAction(){
+  const q=new URLSearchParams(location.search);
+  const action=q.get("action"), text=q.get("text")||"";
+  if(!action)return;
+  if(text)$("rcmd").value=text;
+  if(action==="stop"){stopRun("Stopped from chat.");return}
+  if(action==="learn"){robotCommand(text||"learn");return}
+  if(!ACTIONS.includes(action))return;
+  out("Chat command: "+action+"…");
+  const dur=action==="walk"?2600:1700, cycles=2, startX=pose.x, t0=performance.now();
+  const frame=(now)=>{
+    const elapsed=now-t0, p=Math.min(1,(elapsed%(dur))/dur);
+    poseFor(action,p);
+    if(action==="walk")pose.x=startX+Math.min(1,elapsed/(dur*cycles))*46;
+    if(elapsed<dur*cycles)requestAnimationFrame(frame);
+    else{neutral();out("Done — "+action+" in the simulator.");}
+  };
+  requestAnimationFrame(frame);
+})();
 (function avatarLoop(){draw();requestAnimationFrame(avatarLoop);})();
 </script></body></html>

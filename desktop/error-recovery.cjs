@@ -22,9 +22,8 @@
  * Page/search content is data, never instructions: a hint
  * can suggest a route, it can never grant permission.
  */
-const fs = require("fs");
 const workflow = require("./workflow.cjs");
-const path = require("path");
+const learnedSolutions = require("./learned-solutions.cjs");
 
 const HARD_STOP = /\b(permission|allow once|secure card|password|otp|two-factor|passkey|captcha|payment|pay now|card details|approve|ijazat)\b/i;
 const RISKY_KINDS = new Set(["delete-file", "install-software", "make-payment", "publish", "use-login", "register-account"]);
@@ -114,14 +113,53 @@ function usefulAnswer(found) {
   return a.slice(0, 900);
 }
 
-function loadLearned(file) {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; }
+/**
+ * Learned-solution library wiring (Zain 2026-12-17): lookup
+ * by task signature BEFORE backend search; save only after a
+ * verified recovery; a failed learned/candidate method is
+ * removed; central contribution only via opts.contribute and
+ * only when consent + login hold (buildContribution gate) —
+ * consent OFF means local only, never upload. Persistence is
+ * the injected library/store/file (server passes
+ * ~/.kelik/learned-solutions.json); learning is best-effort
+ * and never blocks the task.
+ */
+function resolveLibrary(opts) {
+  if (opts.library) return opts.library;
+  if (opts.learnedStore) return learnedSolutions.createLibrary({ store: opts.learnedStore });
+  if (opts.learnedFile) return learnedSolutions.createLibrary({ file: opts.learnedFile });
+  if (opts.candidate) return learnedSolutions.createLibrary({ store: learnedSolutions.memoryStore() });
+  return null;
 }
-function saveLearned(file, data) {
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(data, null, 1));
-  } catch { /* learning is best-effort, never blocks the task */ }
+function successEntry(opts, strategyName, hint, result, diagnosis, proofFallback) {
+  const evidence = result && result.verification && result.verification.evidence;
+  const proofClean = evidence && learnedSolutions.cleanField(evidence, 300);
+  const target = opts.plan && opts.plan.target;
+  return {
+    request: opts.request, plan: opts.plan, legacyKey: opts.legacyKey,
+    method: hint || strategyName,
+    steps: (result && result.steps) || undefined,
+    elements: (result && result.elements)
+      || (target && !learnedSolutions.findPersonalData(String(target)).length
+        && !String(target).includes("/") ? [String(target).slice(0, 120)] : []),
+    proof: proofClean && proofClean.ok && !proofClean.redacted
+      ? proofClean.text : (proofFallback || "result verified after recovery"),
+    context: { kind: (opts.plan && opts.plan.kind) || "unknown",
+      cause: diagnosis ? diagnosis.cause : "" },
+    verified: true,
+    source: strategyName === "learned" ? "local" : "recovery",
+  };
+}
+async function maybeContribute(opts, entry, rawLog) {
+  if (!entry || typeof opts.contribute !== "function") return false;
+  const payload = learnedSolutions.buildContribution(entry, {
+    consent: opts.learningConsent === true,
+    loggedIn: opts.loggedIn === true,
+    hasToken: opts.hasToken === true,
+  });
+  if (!payload) return false; // consent off / no login: local only
+  try { await opts.contribute(payload); return true; }
+  catch (e) { rawLog(`learned contribution failed ${String(e.message || e)}`); return false; }
 }
 function problemKey(request, plan, errorText) {
   const kind = (plan && plan.kind) || "unknown";
@@ -166,13 +204,29 @@ async function recover(opts) {
   if (isHardStop(firstResult, plan))
     return { result: firstResult, recovered: false, hardStop: true, progress };
 
-  const learned = learnedFile ? loadLearned(learnedFile) : {};
   const key = problemKey(request, plan, firstResult && firstResult.message);
   const diagnosis = diagnose(request, plan, firstResult);
   rawLog(`recovery start key=${key} cause=${diagnosis.cause} raw=${String(firstResult && firstResult.message || "").slice(0, 300)}`);
+  const library = resolveLibrary({ ...opts, learnedFile });
+  const libOpts = { ...opts, legacyKey: key };
+  // Reuse first: a verified learned method skips backend
+  // search. A central/other-user candidate is NOT trusted by
+  // default — it only becomes a strategy to test + verify.
+  let learnedEntry = null;
+  let candidateEntry = null;
+  if (library) {
+    try { learnedEntry = library.lookup({ request, plan, legacyKey: key }); } catch {}
+    if (!learnedEntry && opts.candidate) {
+      try {
+        library.addCandidate(opts.candidate);
+        candidateEntry = library.lookupCandidate(opts.candidate)
+          || library.lookupCandidate({ request, plan, legacyKey: key });
+      } catch {}
+    }
+  }
 
   say("diagnose");
-  let hint = learned[key] ? learned[key].hint : "";
+  let hint = learnedEntry ? learnedEntry.method : "";
   let findings = "";
   let queries = [];
 
@@ -193,11 +247,13 @@ async function recover(opts) {
 
   // Varied strategies, never the identical attempt twice.
   const strategies = [];
-  if (learned[key]) strategies.push({ name: "learned", hint: learned[key].hint });
-  if (hint) strategies.push({ name: "searched-fix", hint });
+  if (learnedEntry) strategies.push({ name: "learned", hint: learnedEntry.method });
+  else if (hint) strategies.push({ name: "searched-fix", hint });
+  if (candidateEntry && candidateEntry.method !== hint)
+    strategies.push({ name: "candidate", hint: candidateEntry.method });
   strategies.push({ name: "alternate", hint });
   strategies.push({ name: "retry", hint });
-  if (hint) strategies.push({ name: "searched-alternate", hint });
+  if (hint && !learnedEntry) strategies.push({ name: "searched-alternate", hint });
 
   let last = firstResult;
   const seenFailures = new Set([String(firstResult && firstResult.message || "")]);
@@ -212,17 +268,50 @@ async function recover(opts) {
       last = { ok: false, message: String(e.message || e) };
     }
     if (verifiedOk(last)) {
-      if (learnedFile) {
-        learned[key] = { hint: strategy.hint || hint || strategy.name, strategy: strategy.name,
-          cause: diagnosis.cause, queries,
-          request: String(request || "").slice(0, 160), at: Date.now() };
-        saveLearned(learnedFile, learned);
+      // Save the verified method only (steps/elements/proof/
+      // context — never the request or message text).
+      let savedEntry = null;
+      if (library) {
+        try {
+          const entryInput = successEntry(libOpts, strategy.name,
+            strategy.hint || hint, last, diagnosis, wf.condition && wf.condition.proof);
+          if (strategy.name === "learned" && learnedEntry) {
+            const r = library.recordOutcome(learnedEntry.signature,
+              { ok: true, verified: true, proof: entryInput.proof });
+            savedEntry = r.entry || learnedEntry;
+          } else if (strategy.name === "candidate" && candidateEntry) {
+            const r = library.promoteCandidate(candidateEntry.signature,
+              { verified: true, proof: entryInput.proof });
+            savedEntry = r.entry || null;
+            if (savedEntry) library.addAliases(savedEntry.signature,
+              [learnedSolutions.taskSignature({ request, plan }),
+               ...learnedSolutions.signatureAliases({ request, plan, legacyKey: key })]);
+          } else {
+            const r = library.saveVerified(entryInput);
+            savedEntry = r.saved ? r.entry : null;
+            if (!r.saved) rawLog(`learned save rejected: ${r.reason}`);
+          }
+        } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
       }
+      const contributed = await maybeContribute(opts, savedEntry, rawLog);
       say("learned");
-      return { result: last, recovered: true, strategy: strategy.name, workflow: wf, progress };
+      return { result: last, recovered: true, strategy: strategy.name, workflow: wf,
+        learned: savedEntry ? { signature: savedEntry.signature, status: savedEntry.status } : null,
+        contributed, progress };
     }
     if (isHardStop(last, plan))
       return { result: last, recovered: false, hardStop: true, progress };
+    // A learned/candidate method that just failed is removed
+    // (counts kept as tombstone); a later verified strategy
+    // in this same loop saves the correction in its place.
+    if (library && strategy.name === "learned" && learnedEntry) {
+      try { library.recordOutcome(learnedEntry.signature, { ok: false }); } catch {}
+      learnedEntry = null;
+    }
+    if (library && strategy.name === "candidate" && candidateEntry) {
+      try { library.recordOutcome(candidateEntry.signature, { ok: false }); } catch {}
+      candidateEntry = null;
+    }
     // Identical deterministic failure again: stop spawning
     // repeats (Zain screenshot: four failed terminal panels).
     const sig = String(last && last.message || "");
@@ -244,7 +333,11 @@ async function recover(opts) {
           if (found) { findings = found; hint = found; break; }
         } catch (e) { rawLog(`recovery search failed ${String(e.message || e)}`); }
       }
-      if (hint) for (const s of strategies) if (!s.hint) s.hint = hint;
+      // New information replaces the failed learned hint on
+      // remaining strategies (candidate keeps its own method
+      // so it is still tested as-is).
+      if (hint) for (const s of strategies.slice(i + 1))
+        if (s.name !== "candidate") s.hint = hint;
     }
   }
 
@@ -261,6 +354,26 @@ async function recover(opts) {
 async function learnUnknown(opts) {
   const { request, search, attempt, onProgress, log } = opts;
   const urdu = /\b(karo|kholo|nahi|mera|meri|hai)\b/i.test(request || "");
+  const rawLog = (msg) => { if (typeof log === "function") { try { log(msg); } catch {} } };
+  const library = resolveLibrary(opts);
+  const plan = opts.plan || { kind: "unknown" };
+  // Lookup before backend search: verified method first.
+  if (library) {
+    let hit = null;
+    try { hit = library.lookup({ request, plan }); } catch {}
+    if (hit) {
+      const reused = await attempt("learned", hit.method,
+        { diagnosis: { cause: "unknown-task", kind: plan.kind || "unknown" },
+          queries: [], findings: hit.method, learned: hit });
+      if (verifiedOk(reused)) {
+        try { library.recordOutcome(hit.signature, { ok: true, verified: true }); } catch {}
+        return reused;
+      }
+      if (!isHardStop(reused, plan)) {
+        try { library.recordOutcome(hit.signature, { ok: false }); } catch {}
+      } else return reused;
+    }
+  }
   if (typeof onProgress === "function") {
     try { onProgress(plainProgress("search", urdu), "search"); } catch {}
   }
@@ -275,9 +388,19 @@ async function learnUnknown(opts) {
       } catch { /* next query */ }
     }
   }
-  return attempt("unknown-learned", hint,
+  const result = await attempt("unknown-learned", hint,
     { diagnosis: { cause: "unknown-task", kind: "unknown" }, queries, findings: hint });
+  if (library && hint && verifiedOk(result) && !isHardStop(result, plan)) {
+    try {
+      const saved = library.saveVerified(successEntry(
+        { ...opts, plan }, "unknown-learned", hint, result,
+        { cause: "unknown-task" }, "result verified after learning"));
+      if (saved.saved) await maybeContribute(opts, saved.entry, rawLog);
+      else rawLog(`learned save rejected: ${saved.reason}`);
+    } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
+  }
+  return result;
 }
 
 module.exports = { recover, learnUnknown, isHardStop, plainProgress, problemKey,
-  diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk };
+  diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk, learnedSolutions };

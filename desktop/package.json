@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.71",
+  "version": "3.20.72",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -34,7 +34,10 @@
       "click-finder.cjs",
       "error-log.cjs",
       "error-recovery.cjs",
+      "learned-solutions.cjs",
+      "overlay.cjs",
       "workflow.cjs",
+      "pc-mouse.cjs",
       "guardrails.cjs",
       "assistant-features.cjs",
       "execute.cjs",
@@ -102,7 +105,9 @@
       "!**/*.map",
       "scene3d.cjs",
       "vendor/three.min.js",
-      "vendor/LICENSE-three.txt"
+      "vendor/LICENSE-three.txt",
+      "discovery-engine.cjs",
+      "skills.cjs"
     ],
     "extraResources": [
       {

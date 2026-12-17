@@ -21,10 +21,155 @@ const gameJigsaw = require("./game-jigsaw.cjs");
 const skydive = require("./skydive.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const guardrails = require("./guardrails.cjs");
+// Expert PC workflow, Phase 1 thin path (Zain approved
+// 2026-12-17 "karo lets try"): workflow.cjs decides gates/
+// proofs/limits, pc-mouse.cjs is the real mouse/keyboard.
+// Read-only terminal queries (disk/largest/GPU/Wi-Fi) need
+// NO approval (Zain decision); every other terminal command,
+// guarded element and guarded key needs exact approval first.
+const workflow = require("./workflow.cjs");
+const pcMouse = require("./pc-mouse.cjs");
 let liveModeOn = false;
 const liveOverride = skydive.createOverride();
 const os = require("node:os");
 const path = require("node:path");
+
+/* ---- expert workflow wiring helpers (Phase 1) ---- */
+
+/** Per-task Stop: signal, task.cancelled(), or host
+ *  isStopped(clientTaskId). Stopping one task never stops
+ *  another — the id is passed through untouched. */
+function stoppedNow(plan, deps = {}) {
+  const task = (plan && plan.__task) || deps.task || null;
+  if (deps.signal && deps.signal.aborted) return true;
+  if (task && task.signal && task.signal.aborted) return true;
+  if (task && typeof task.cancelled === "function") {
+    try { if (task.cancelled()) return true; } catch {}
+  }
+  const clientTaskId = deps.clientTaskId || (plan && plan.clientTaskId)
+    || (task && (task.clientTaskId || task.id)) || undefined;
+  if (deps.isStopped === true) return true;
+  if (typeof deps.isStopped === "function") {
+    try { return Boolean(deps.isStopped(clientTaskId)); } catch { return false; }
+  }
+  return false;
+}
+function stoppedResultFor(plan, deps = {}) {
+  const task = (plan && plan.__task) || deps.task || null;
+  return { ok: false, stopped: true, cancelled: true,
+    clientTaskId: deps.clientTaskId || (plan && plan.clientTaskId) || undefined,
+    taskId: task ? task.id : undefined,
+    message: isRomanUrduText(plan && plan.request)
+      ? "Rok diya — ye kaam wahin band, aage kuch nahi kiya. Doosra kaam apni jagah chalta rahega."
+      : "Stopped — that task ended right there and nothing more was done. Other tasks keep running.",
+    verification: { verified: false, evidence: "per-task Stop honoured before acting", attempts: 0 } };
+}
+/** Deps handed to pc-mouse: Stop + approval + language travel
+ *  with every mouse/keyboard step. deps.approved is host-flow
+ *  only (permission card / guardrails exact approval); a
+ *  model-supplied plan.approved is never read here. */
+function pcDepsFor(plan, deps = {}) {
+  const task = (plan && plan.__task) || deps.task || null;
+  return {
+    execFile: deps.execFile,
+    signal: deps.signal || (task && task.signal) || undefined,
+    isStopped: deps.isStopped,
+    clientTaskId: deps.clientTaskId || (plan && plan.clientTaskId)
+      || (task && (task.clientTaskId || task.id)) || undefined,
+    task: task || undefined,
+    approved: Boolean(deps.approved),
+    urdu: isRomanUrduText(plan && plan.request),
+    probeElement: deps.probeElement,
+    readElement: deps.readElement,
+  };
+}
+/** User grabbed mouse/keyboard: pause, never fight. Resume
+ *  re-reads the screen; a changed window/tab means re-plan. */
+function takeoverPause(plan, deps = {}) {
+  if (!deps.inputEvent) return null;
+  const cls = pcMouse.classifyInputEvent(deps.inputEvent, deps.expectedInput || {});
+  if (!cls.takeover) return null;
+  const resume = pcMouse.resumeContext(
+    deps.resumeBefore || { windowTitle: plan.windowTitle || "", url: plan.url || "" },
+    deps.resumeAfter || { windowTitle: deps.currentWindowTitle || "", url: deps.currentUrl || "" });
+  return { ok: false, takeover: true, paused: true, resume,
+    clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined,
+    message: isRomanUrduText(plan.request)
+      ? "Tum ne control le liya, main wahin ruk gaya. Jab kaho ge, screen dobara parh kar wahin se aage karunga."
+      : "You took control, so I paused right there. Say the word and I'll re-read the screen and continue from that step.",
+    verification: { verified: false,
+      evidence: `user input classified as takeover (${cls.reason || cls.who}); resume=${resume.action}, screen re-read required` } };
+}
+function enrichTakeover(result, plan, deps = {}) {
+  if (!result || !(result.takeover || result.paused)) return result;
+  if (!result.resume) {
+    result.resume = pcMouse.resumeContext(
+      deps.resumeBefore || { windowTitle: plan.windowTitle || "", url: plan.url || "" },
+      deps.resumeAfter || { windowTitle: deps.currentWindowTitle || "", url: deps.currentUrl || "" });
+  }
+  if (deps.clientTaskId || plan.clientTaskId)
+    result.clientTaskId = deps.clientTaskId || plan.clientTaskId;
+  return result;
+}
+function permissionResult(gate, message, approvalCard) {
+  return { ok: false, needsPermission: true, askUser: true, gate,
+    approvalCard: approvalCard || workflow.approvalCard(
+      { command: gate.command, key: gate.key,
+        elementName: gate.name, elementType: gate.type }).card,
+    message,
+    verification: { verified: false, attempts: 0,
+      evidence: `workflow gate blocked before acting: ${gate.category} — ${gate.reason || ""}` } };
+}
+/** Window-title aliases for reuse-first open (substring match
+ *  against real open-window titles, longest first). */
+function appAliases(name) {
+  const table = {
+    "google chrome": ["google chrome", "chrome"],
+    chrome: ["chrome"],
+    "file explorer": ["file explorer", "explorer"],
+    explorer: ["file explorer", "explorer"],
+    files: ["file explorer", "explorer"],
+    vscode: ["visual studio code", "vscode"],
+    "visual studio code": ["visual studio code", "vscode"],
+    code: ["visual studio code"],
+    calculator: ["calculator"], calc: ["calculator"],
+    paint: ["paint"], "microsoft paint": ["paint"], "paint 3d": ["paint"],
+    word: ["microsoft word", "word"], excel: ["microsoft excel", "excel"],
+    powerpoint: ["microsoft powerpoint", "powerpoint"],
+    settings: ["settings"], notepad: ["notepad"],
+    terminal: ["windows terminal", "terminal"],
+    powershell: ["powershell", "windows powershell"],
+    cmd: ["command prompt", "cmd"],
+    edge: ["microsoft edge", "edge"], firefox: ["firefox"],
+    spotify: ["spotify"], whatsapp: ["whatsapp"],
+  };
+  return table[name] || [name];
+}
+function normalizeKeyName(raw) {
+  return String(raw || "").trim().toLowerCase()
+    .replace(/\bcontrol\b/g, "ctrl").replace(/\s*\+\s*/g, "+")
+    .replace(/^(ctrl|alt|shift|win|meta)\s+(?=[a-z0-9]|f\d)/, "$1+")
+    .replace(/\s+/g, "");
+}
+/** Enter means different things in different places; the
+ *  context comes from the plan when it carries one, else from
+ *  explicit words in the request. Unknown stays unknown —
+ *  the gate then asks, it never guesses. */
+function keyContextFor(plan) {
+  const carried = plan.context || plan.keyContext || {};
+  const kind = String(carried.kind || carried.elementKind
+    || plan.elementKind || plan.fieldKind || "").toLowerCase();
+  const command = carried.command || plan.command || "";
+  if (kind) return { kind, command };
+  const req = String(plan.request || "").toLowerCase();
+  if (/\b(terminal|powershell|command prompt|cmd)\b/.test(req))
+    return { kind: "terminal", command };
+  if (/\b(send|message|compose|chat)\b/.test(req)) return { kind: "message", command };
+  if (/\b(form|submit)\b/.test(req)) return { kind: "form", command };
+  if (/\b(search|address bar)\b/.test(req)) return { kind: "search", command };
+  if (/\b(notepad|editor|document|likho|write)\b/.test(req)) return { kind: "editor", command };
+  return { kind: "", command };
+}
 
 const APPS = {
   win32: {
@@ -298,7 +443,11 @@ function combinedActionPlan(plan) {
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
-    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req);
+    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req)
+    // "Vercel kholo aur kelik project kholo" (Zain PC): second
+    // kholo is the project click — never open-only already-on.
+    || /\b(?:aur|and|phir|then)\s+(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
+    || /\b(?:aur|and|phir|then)\s+(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
   if (findItem) {
     const name = findItem[1].trim().toLowerCase()
       .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
@@ -995,6 +1144,23 @@ async function executePlanInner(plan, deps = {}) {
       return stepResult(result, plan);
     }
     case "windows-search": {
+      // dxdiag / graphics-driver work is terminal work, never
+      // typed into the Windows search bar (Zain PC: dxdiag was
+      // searched there and nothing ran). Backend search stays
+      // hidden; the learned command executes in the terminal.
+      const learnedOp = pcTerminal.learnedHintOp(plan.recoveryHint);
+      if (/\b(dxdiag|graphics card|gpu|display adapter|netsh|wi-?fi|ipconfig)\b/i.test(`${target} ${plan.request || ""}`)
+          || learnedOp) {
+        const fallback = { "gpu-info": "graphics card konsa hai aur driver kitna purana hai",
+          "wifi-info": "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao",
+          "ip-info": "mera IP address konsa hai" }[learnedOp]
+          || (/wi-?fi|netsh/i.test(`${target} ${plan.request || ""}`)
+            ? "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao"
+            : "graphics card konsa hai aur driver kitna purana hai");
+        return executePlanInner({ ...plan, kind: "pc-terminal",
+          request: plan.request || fallback,
+          target: plan.request || fallback }, deps);
+      }
       // "search windows in search bar" = Windows taskbar search,
       // never Google in the browser. Win+S opens it, then type
       // only the query (no Enter — Zain picks the result).
@@ -1016,8 +1182,26 @@ async function executePlanInner(plan, deps = {}) {
         ? done(`Searching for ${query} in Windows search.`)
         : fail((/\b(mein|karo|dhundo)\b/i.test(plan.request||"") ? "Windows search nahi khul saka." : "Windows search could not open.") + psDetail(r));
     }
+    case "library": {
+      return { ok: true,
+        message: isRomanUrduText(plan.request)
+          ? "Library khol raha hun — bheji aur mili hui tasveerein yahin dikhengi."
+          : "Opening Library — your sent and received images are here.",
+        verification: { verified: true, evidence: "in-app Library tab; chat page opens the gallery, no Chrome/website" } };
+    }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
+      // Library is Kelik's own in-app tab (sent + received
+      // images), never a PC program / Chrome website. The chat
+      // page opens it from the kind:"library" plan; this gate
+      // stops a legacy open-app plan reaching terminal/recovery.
+      if (name === "library" || /^\s*(library\s+(kholo|khol do|open karo|open)|open\s+(the\s+)?library)\s*[.!?]*$/i.test(String(plan.request || ""))) {
+        return { ok: true,
+          message: isRomanUrduText(plan.request)
+            ? "Library khol raha hun — bheji aur mili hui tasveerein yahin dikhengi."
+            : "Opening Library — your sent and received images are here.",
+          verification: { verified: true, evidence: "in-app Library tab plan; no Chrome, website or PC program opened" } };
+      }
       // "open chrome and use chatgpt" arriving as open-app:
       // open the named site in Chrome, never terminal-launch
       // a program called "chrome and use chatgpt".
@@ -1059,12 +1243,19 @@ async function executePlanInner(plan, deps = {}) {
         const o = await openUrl(openExternal, "https://www.youtube.com/"); return o.ok ? done("Opening YouTube in your browser.") : fail(`I could not open your browser (${o.error}).`);
       }
       if (name === "gmail") { const o = await openUrl(openExternal, "https://mail.google.com/"); return o.ok ? done("Opening Gmail in your browser.") : fail(`I could not open your browser (${o.error}).`); }
-      // PC apps launch via the hidden terminal (Zain 2026-12-17).
+      // Existing launch route (fallback + backend launch step):
+      // PC apps via the hidden terminal, Chrome via its launch
+      // guard. Phase 1 wraps this reuse-first with the real
+      // mouse on Windows below — open window first, then
+      // taskbar/desktop icon, then this launch + mouse focus.
+      // Window size/place is never changed (titlebar focus only).
+      const launchExisting = async () => {
       if (name !== "chrome" && name !== "google chrome") {
         const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
-          { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
+          { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
         return r.ok ? { ok: true, message: r.message, verification: r.verification }
-          : fail(r.message);
+          : { ok: false, message: r.message, verification: r.verification,
+              needsPermission: Boolean(r.needsPermission), askUser: Boolean(r.needsPermission) };
       }
       const table = APPS[platform] || {};
       const known = table[name];
@@ -1104,6 +1295,40 @@ async function executePlanInner(plan, deps = {}) {
       guard.launchedAt = Date.now();
       return { ok: true, message: "Opening Chrome.",
         verification: { verified: true, evidence: "chrome launch command succeeded once (launch guard)" } };
+      };
+      if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+      const pausedOpen = takeoverPause(plan, deps);
+      if (pausedOpen) return pausedOpen;
+      if (platform === "win32" && deps.pcMouse !== false) {
+        let launchAttempted = false;
+        const launchOnce = async () => { launchAttempted = true; return launchExisting(); };
+        try {
+          const aliases = appAliases(name);
+          const r = await pcMouse.openAppWithMouse(pcDepsFor(plan, deps), {
+            name: aliases[0] === name ? target.replace(/^the\s+/i, "").trim() || name : aliases[0],
+            aliases: aliases.slice(1),
+            launch: launchOnce,
+            waitMs: deps.pcMouseWaitMs ?? 1200,
+          });
+          // Fallback to the existing route only when the mouse
+          // route could not even try (script machinery failed)
+          // and nothing was launched/clicked yet. Takeover,
+          // Stop, permission and popup-abort never fall through
+          // to a blind second launch.
+          if (!r.ok && !launchAttempted && !r.takeover && !r.stopped
+              && !r.needsPermission && !r.abortedBeforeClick
+              && !r.reused && !r.via) {
+            const fb = await launchExisting();
+            return fb.ok ? { ...fb, verification: fb.verification
+              || { verified: true, evidence: "existing launch route after pc-mouse route could not run" } } : fb;
+          }
+          return enrichTakeover(r, plan, deps);
+        } catch (error) {
+          if (launchAttempted) throw error;
+          return launchExisting();
+        }
+      }
+      return launchExisting();
     }
     case "close-app": {
       // "Kelik, close Chrome" — graceful close (taskkill without
@@ -1133,6 +1358,46 @@ async function executePlanInner(plan, deps = {}) {
       const proc = table[name];
       const label = target.replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/i, "").trim() || name;
       const closedDone = (message) => { chromeGuardOf(deps).launchedAt = 0; return done(message); };
+      if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+      // Unsaved guard (expert workflow): before closing, read
+      // the window title / save dialog. Unsaved work = ask the
+      // user, never force-close, never click Save/Don't Save
+      // ourselves. Host deps.approved means the user already
+      // answered; the close below is still graceful (no /F).
+      if (!deps.approved) {
+        const suppliedTitles = [
+          plan.windowTitle, deps.foregroundTitle, deps.currentWindowTitle,
+          ...(Array.isArray(deps.openWindows) ? deps.openWindows : []),
+        ].map((t) => String((t && t.title) || t || "")).filter(Boolean);
+        for (const title of suppliedTitles) {
+          const guard = workflow.unsavedGuard(title, "close");
+          if (!guard.allowed && (title.toLowerCase().includes(name)
+              || /save/i.test(title)))
+            return { ok: false, askUser: true, needsPermission: true,
+              unsaved: true, message: guard.message,
+              verification: { verified: false, attempts: 0,
+                evidence: `unsaved guard held close of ${label}: title "${title}"` } };
+        }
+        const documentApps = ["notepad", "word", "excel", "powerpoint",
+          "paint", "vscode", "visual studio code", "code", "wordpad"];
+        if (platform === "win32" && deps.pcMouse !== false
+            && documentApps.includes(name)) {
+          const state = await pcMouse.unsavedState(pcDepsFor(plan, deps),
+            appAliases(name)).catch(() => null);
+          if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+          if (state && state.unsaved) {
+            const title = (state.saveDialog && state.saveDialog.title)
+              || (state.window && state.window.title) || label;
+            const guard = workflow.unsavedGuard(
+              /save|unsaved|\*\s*$|•\s*$/i.test(title) ? title : `${title} (unsaved)`,
+              "close");
+            return { ok: false, askUser: true, needsPermission: true,
+              unsaved: true, message: guard.message,
+              verification: { verified: false, attempts: 0,
+                evidence: `unsaved guard held close of ${label}: "${title}" on screen, nothing closed` } };
+          }
+        }
+      }
       if (platform === "win32") {
         const image = proc || (/^[a-z0-9][a-z0-9 ._-]*$/i.test(name) ? `${name.replace(/\s+/g, "")}.exe` : null);
         if (!image) return fail("That app name has characters Kelik will not pass to Windows. Say the plain app name.");
@@ -1198,8 +1463,15 @@ async function executePlanInner(plan, deps = {}) {
       return done(`Moved ${path.basename(file)} to the Recycle Bin. You can restore it from there.`);
     }
     case "pc-terminal": {
+      if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+      // Read-only PC facts (disk space, largest files, GPU/
+      // driver, Wi-Fi signal, IP) run with NO approval — Zain
+      // decision 2026-12-17. Dangerous terminal work (delete/
+      // install/close) still needs the host permission flow:
+      // pc-terminal returns needsPermission and runs nothing
+      // until deps.approved (host only) is set.
       const r = await pcTerminal.runPcTask(plan.request || target,
-        { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
+        { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
       if (r.handoff === "delete-file")
         return executePlanInner({ ...plan, kind: "delete-file" }, deps);
       if (r.handoff === "install")
@@ -1216,6 +1488,18 @@ async function executePlanInner(plan, deps = {}) {
       // the app normally, reply naturally via reply-style
       // ("Chrome khul gaya hai, dekho." / "Chrome is open."),
       // and never pop a dialog with raw shell/CLIXML output.
+      // Known-safe learned commands answer in chat from the
+      // terminal (dxdiag GUI / netsh Wi-Fi), never a raw dialog.
+      if (/^dxdiag(\.exe)?$/i.test(command)
+          || (pcTerminal.learnedHintOp(command) === "gpu-info" && /dxdiag|videocontroller/i.test(command))
+          || /^netsh(\.exe)?\s+wlan\s+show\s+interfaces$/i.test(command)) {
+        const wifi = /netsh/i.test(command);
+        const ask = wifi
+          ? "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao"
+          : "graphics card konsa hai aur driver kitna purana hai";
+        return executePlanInner({ ...plan, kind: "pc-terminal",
+          request: ask, target: ask, recoveryHint: command }, deps);
+      }
       const launch = appLaunchFromCommand(command, platform);
       if (launch && launch.url) {
         const root = stepBrowser.namedSiteUrl(launch.url);
@@ -1229,6 +1513,25 @@ async function executePlanInner(plan, deps = {}) {
         return executePlanInner(
           { kind: "open-app", request: plan.request, target: label }, deps);
       }
+      if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+      // One gate for every terminal command (expert workflow):
+      // strict read-only allow-list runs with NO approval
+      // (Zain decision — disk/largest/GPU/Wi-Fi class queries);
+      // anything else — mutating, chained, or unrecognized —
+      // needs exact approval first and NEVER runs unapproved.
+      // deps.approved is the host permission flow (card yes /
+      // guardrails exact-action approval); plan.approved, a
+      // model-supplied flag, counts for nothing.
+      const cmdGate = workflow.inputGate(
+        { kind: "run-command", command });
+      if (cmdGate.required && !deps.approved) {
+        return permissionResult(cmdGate,
+          isRomanUrduText(plan.request)
+            ? `Ye command chalane se pehle tumhari ijazat chahiye: ${command} — card par Allow karo to chala dunga. Abhi kuch nahi chalaya.`
+            : `This command needs your permission first: ${command} — allow it on the card and I'll run it. Nothing has run yet.`,
+          workflow.approvalCard({ kind: "run-command",
+            category: cmdGate.category, command }).card);
+      }
       const shellFile = platform === "win32" ? "powershell.exe" : "/bin/sh";
       const args = platform === "win32" ? ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", psEncoded(command)] : ["-c", command];
       const r = await run(execFile, shellFile, args, 60000);
@@ -1238,7 +1541,13 @@ async function executePlanInner(plan, deps = {}) {
       const detail = out || (r.ok ? "(no output)"
         : cleanCommandOutput(r.error) || "That command failed, with no message from Windows.");
       await showMessage("Command finished", command, detail);
-      return r.ok ? done("Command finished. I showed you the output.") : fail("That command failed. I showed you the error.");
+      return r.ok
+        ? { ok: true, message: "Command finished. I showed you the output.",
+            verification: { verified: true,
+              evidence: cmdGate.readOnly
+                ? `read-only allow-list command ran without approval (Zain decision): ${command}`
+                : `approved terminal command ran after exact approval: ${command}` } }
+        : fail("That command failed. I showed you the error.");
     }
     case "install-software": {
       if (platform === "win32") {
@@ -1625,7 +1934,7 @@ async function executePlanInner(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
-      if (/skip\s+(ad|ads|add)/.test(want) && deps.browserPage
+      if (/(skip\s+(ad|ads|add)|ad\s+(ko\s+)?skip)/.test(want) && deps.browserPage
         && typeof deps.browserPage.snapshot === "function") {
         if (typeof deps.browserPage.ensureOpen === "function")
           await deps.browserPage.ensureOpen().catch((e) => {
@@ -1754,6 +2063,36 @@ async function executePlanInner(plan, deps = {}) {
       }
       if (named && !bareClick && !/\b(centre|center|middle|top left|top right|bottom left|bottom right)\b/.test(want)) {
         const label = namedLabel;
+        // Named PC click (expert workflow Phase 1): taskbar/
+        // desktop icon or PC window — real mouse via pc-mouse,
+        // element gate before the click and a just-before-click
+        // recheck inside glideAndClick (popup race aborts, even
+        // with approval). Browser-named clicks stay below.
+        const pcLabel = label
+          .replace(/\s+(icon|button|window)$/, "")
+          .replace(/\s+(on|in)\s+(the\s+)?(desktop|taskbar|pc|computer|start menu)$/, "")
+          .replace(/^(desktop|taskbar|pc|computer)\s+(par|pe|on)\s+/, "")
+          .replace(/\s+(par|pe)$/, "")
+          .replace(/\s+(icon|button|window)$/, "").trim() || label;
+        if (plan.destination === "pc" || deps.pcClick
+            || pcMouse.isPcClickRequest(plan.request, label)) {
+          if (platform !== "win32")
+            return fail("PC mouse clicks work on Windows for now. Nothing was clicked.");
+          if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+          const pausedPc = takeoverPause(plan, deps);
+          if (pausedPc) return pausedPc;
+          const labelGate = workflow.inputGate({ kind: "click",
+            element: { name: pcLabel, controlType: "Button" } });
+          if (labelGate.required && !deps.approved)
+            return permissionResult(labelGate,
+              `"${pcLabel}" par click karne se pehle tumhari ijazat chahiye — ye sirf isi ek click ke liye hogi. Abhi kuch click nahi kiya.`,
+              workflow.approvalCard({ kind: "click",
+                category: labelGate.category,
+                elementName: pcLabel, elementType: "Button" }).card);
+          const clickedPc = await pcMouse.clickNamedOnPc(
+            pcDepsFor(plan, deps), pcLabel);
+          return enrichTakeover(clickedPc, plan, deps);
+        }
         if (deps.browserPage && typeof deps.browserPage.clickText === "function") {
           if ((await openSiteFirst(plan, openExternal, deps)) === false) return fail(SITE_OPEN_FAILED);
           // Never dead-end: open the side browser if closed; reopen
@@ -1898,22 +2237,63 @@ async function executePlanInner(plan, deps = {}) {
     case "keyboard": {
       if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
       if (/\b(password|card number|cvv|otp|pin code)\b/i.test(target)) return fail("Kelik never types passwords or codes. Nothing was typed.");
+      if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+      const pausedKeys = takeoverPause(plan, deps);
+      if (pausedKeys) return pausedKeys;
       const raw = target.replace(/^type\s+/i, "").trim();
+      const context = keyContextFor(plan);
+      // Keys the plan carries (plan.key / plan.keys) and
+      // "press <key>" all pass the ONE input gate first:
+      // Enter in a form/message = submit/send, Delete/Ctrl+X/
+      // Ctrl+S/Alt+F4 guarded, unknown shortcut/context asks.
+      // Every key is gated before ANY key is pressed.
+      const KNOWN_KEYS = new Set(["enter", "return", "tab", "escape", "esc",
+        "backspace", "delete", "space", "home", "end", "pageup", "pagedown",
+        "arrowup", "arrowdown", "arrowleft", "arrowright",
+        "ctrl+c", "ctrl+v", "ctrl+a", "ctrl+l", "ctrl+s", "ctrl+x",
+        "ctrl+z", "ctrl+f", "ctrl+enter", "alt+tab", "alt+f4", "f2"]);
+      const carried = Array.isArray(plan.keys) ? plan.keys
+        : plan.key ? [plan.key] : [];
+      const press = /^press\s+(.+)$/i.exec(plan.request || "")
+        || /^press\s+(.+)$/i.exec(raw);
+      let keys = carried.map(normalizeKeyName).filter(Boolean);
+      if (!keys.length && press) {
+        const candidate = normalizeKeyName(
+          press[1].replace(/\s+(in|on|inside|to)\b.*$/i, ""));
+        if (KNOWN_KEYS.has(candidate) || candidate.includes("+")
+            || /^f([1-9]|1[0-2])$/.test(candidate)) keys = [candidate];
+      }
+      if (!keys.length && KNOWN_KEYS.has(normalizeKeyName(raw)))
+        keys = [normalizeKeyName(raw)];
+      if (keys.length) {
+        for (const key of keys) {
+          const gate = workflow.inputGate({ kind: "key", key, context });
+          if (gate.required && !deps.approved)
+            return permissionResult(gate,
+              `"${key}" dabane se pehle tumhari ijazat chahiye — ${gate.reason} Abhi koi key nahi dabi.`,
+              workflow.approvalCard({ kind: "key",
+                category: gate.category, key }).card);
+        }
+        for (const key of keys) {
+          if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
+          const pressed = await pcMouse.pressKey(
+            pcDepsFor(plan, deps), key, context);
+          if (!pressed.ok) return enrichTakeover(pressed, plan, deps);
+        }
+        return { ok: true,
+          message: keys.length === 1 ? `Pressed ${keys[0]}.`
+            : `Pressed ${keys.join(", ")}.`,
+          verification: { verified: true,
+            evidence: `key(s) ${keys.join(", ")} pressed on the real keyboard after input-gate check (context: ${context.kind || "ordinary"})` } };
+      }
       if (!raw) return fail("Tell me exactly what to type.");
-      // "press enter" must press Enter, not type the word enter.
-      const KEYS = { enter: "{ENTER}", tab: "{TAB}", escape: "{ESC}", esc: "{ESC}",
-        backspace: "{BACKSPACE}", delete: "{DELETE}", space: " ",
-        "ctrl+c": "^c", "ctrl+v": "^v", "ctrl+a": "^a", "ctrl+l": "^l", "alt+tab": "%{TAB}" };
-      const press = /^press\s+(.+)$/i.exec(plan.request || "") || /^press\s+(.+)$/i.exec(raw);
-      const keyName = press ? press[1].trim().toLowerCase() : (KEYS[raw.toLowerCase()] ? raw.toLowerCase() : "");
-      const text = keyName && KEYS[keyName]
-        ? KEYS[keyName]
-        : raw.replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
-      const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${text}')`;
-      const r = await runPowerShell(execFile, script, 15000);
-      return r.ok
-        ? done(keyName && KEYS[keyName] ? `Pressed ${keyName}.` : "Typed it for you.")
-        : fail(`Kelik could not type that. Nothing was typed.${psDetail(r)}`);
+      // Real keyboard, char by char, visible (pc-mouse).
+      // Secret text is refused inside typeText too; takeover
+      // pauses mid-type and nothing is re-typed as a fallback.
+      const typed = await pcMouse.typeText(pcDepsFor(plan, deps), raw);
+      if (!typed.ok) return enrichTakeover(typed, plan, deps);
+      return { ok: true, message: "Typed it for you.",
+        verification: typed.verification };
     }
     case "edit-website": {
       // Repo layout: ../dist/agent; packaged layout: ./kelik/dist/agent.
@@ -2028,11 +2408,11 @@ async function executePlan(plan, deps = {}) {
   // Parallel tasks: this plan's own signal; cancelled tasks
   // (Stop/timeout) never act again. Other tasks untouched.
   const task = plan.__task || deps.task || null;
-  if (task) deps = { ...deps, task, signal: task.signal };
-  if (deps.signal && deps.signal.aborted)
-    return { ok: false, cancelled: true, taskId: task ? task.id : undefined,
-      message: "Ye kaam rok diya hai — doosra kaam apni tab mein chalta rahega.",
-      verification: { verified: false, evidence: "task cancelled before execution", attempts: 0 } };
+  if (task) deps = { ...deps, task, signal: deps.signal || task.signal };
+  // Per-task Stop (signal / task.cancelled / host
+  // isStopped(clientTaskId)): this task never acts again,
+  // other parallel tasks are untouched.
+  if (stoppedNow(plan, deps)) return stoppedResultFor(plan, deps);
   // Scope lock: honest next-update reply, no snapshot, no retry.
   const scopeBlocked = pcScopeBlockedReply(plan, deps.platform || process.platform);
   if (scopeBlocked) {
@@ -2048,11 +2428,22 @@ async function executePlan(plan, deps = {}) {
   const actionLog = deps.actionLog === false ? null
     : (deps.actionLog || guardrails.createActionLog({
         file: path.join(deps.home || os.homedir(), ".kelik", "action-log.jsonl") }));
+  // Hard limits from the expert workflow: max tries/step is
+  // enforced in workflow.runStep/error-recovery; here the
+  // task time budget (150s, games 600s) bounds nested steps.
+  // The budget travels in deps so recursive plans share it;
+  // on limit: stop and report, never background-retry.
+  if (!deps.budget && deps.budget !== false) {
+    deps = { ...deps, budget: guardrails.createBudget({
+      maxMs: String(plan.kind || "").startsWith("play-game")
+        ? workflow.HARD_LIMITS.gameTimeoutMs
+        : workflow.HARD_LIMITS.taskTimeoutMs }) };
+  }
   if (deps.budget) {
     const b = deps.budget.step();
     if (!b.ok) { if (actionLog) actionLog.log(plan, { ok: false, reason: b.reason });
       return { ok: false, budgetExceeded: true, message: b.message,
-        verification: { verified: false, evidence: `budget ${b.reason}`, attempts: 0 } }; }
+        verification: { verified: false, evidence: `budget ${b.reason}; hard limits maxTriesPerStep=${workflow.HARD_LIMITS.maxTriesPerStep}, onLimit=${workflow.HARD_LIMITS.onLimit}`, attempts: 0 } }; }
   }
   const draftGated = ["gmail-compose", "facebook-post"].includes(plan.kind)
     && String(plan.source || "user").toLowerCase() === "user";
@@ -2063,7 +2454,40 @@ async function executePlan(plan, deps = {}) {
     && String(plan.source || "user").toLowerCase() === "user"
     && /^(?:start|start-process|open|launch)\s+(?:""\s+|''\s+)?(?:google\s+)?(chrome|notepad|calculator|paint|mspaint|word|winword|excel|powerpoint|powerpnt|edge|msedge|firefox|spotify|whatsapp|settings)(?:\.exe)?$/i
       .test(String(plan.target || "").trim().replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, ""));
-  if (!draftGated && !appLaunchGated) {
+  // Host permission flow: deps.approved (permission card yes
+  // in the host) counts as exact approval for the workflow
+  // gates inside (terminal/element/key). It never bypasses a
+  // hard block — payment and sensitive-field typing stay
+  // blocked, and page-sourced guarded work stays blocked.
+  // A model-supplied plan.approved is never read.
+  const hostApproved = Boolean(deps.approved)
+    && String(plan.source || "user").toLowerCase() === "user"
+    && ["run-command", "pc-terminal", "keyboard", "mouse",
+        "close-app", "open-app", "open-and-type"].includes(plan.kind)
+    && guardrails.classifyAction(
+        { kind: plan.kind, target: plan.target,
+          label: plan.label || plan.target, request: plan.request,
+          source: plan.source, field: plan.field }).level !== "block"
+    && guardrails.classifyAction(
+        { kind: plan.kind, target: plan.target,
+          label: plan.label || plan.target, request: plan.request,
+          source: plan.source, field: plan.field }).level !== "user-step";
+  // Read-only terminal queries need NO approval (Zain
+  // decision): the workflow commandGate allow-list decides,
+  // so netsh/Get-PSDrive/Get-CimInstance-class commands are
+  // not stopped by the broader guardrails command category.
+  // dxdiag/netsh forms reroute inside to the GPU/Wi-Fi fact
+  // queries, also approval-free. Everything else terminal
+  // stays gated here AND at the inner commandGate.
+  const runCommandText = plan.kind === "run-command"
+    ? String(plan.target || "").trim()
+        .replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim() : "";
+  const readOnlyCommand = Boolean(runCommandText)
+    && String(plan.source || "user").toLowerCase() === "user"
+    && (workflow.commandGate(runCommandText).required === false
+      || /^dxdiag(\.exe)?$/i.test(runCommandText)
+      || /^netsh(\.exe)?\s+wlan\s+show\s+interfaces$/i.test(runCommandText));
+  if (!draftGated && !appLaunchGated && !hostApproved && !readOnlyCommand) {
     const gate = await guardrails.guardAction(
       { kind: plan.kind, target: plan.target, label: plan.label || plan.target,
         request: plan.request, source: plan.source, field: plan.field,
@@ -2078,15 +2502,39 @@ async function executePlan(plan, deps = {}) {
         askUser: true, guardCategory: gate.category, message: gate.message,
         verification: { verified: false, evidence: `guardrail ${gate.category} blocked before execution`, attempts: 0 } };
     }
+    // Exact-action approval just obtained (token consumed or
+    // approval dialog yes): the workflow gates inside
+    // (command/element/key) count it via deps.approved, so
+    // the user is never asked twice for the same action.
+    if (gate.approvedOnce) deps = { ...deps, approved: true };
   }
   const expect = expectationFor(plan);
   const before = await actionSnapshot(plan, deps);
   let result = null;
   const attempt = async () => {
+    let inner = executePlanInner(plan, deps);
+    // Host isStopped(clientTaskId) races the attempt too, not
+    // only the AbortSignal: Stop wins immediately for THIS
+    // task; pc-mouse scripts are killed by their own poll.
+    if (typeof deps.isStopped === "function") {
+      inner = Promise.race([inner, new Promise((resolve) => {
+        const poll = setInterval(() => {
+          if (stoppedNow(plan, deps)) {
+            clearInterval(poll);
+            resolve({ ok: false, cancelled: true, stopped: true,
+              clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined,
+              message: "Stop kaha gaya, foran band kar diya." });
+          }
+        }, 100);
+        inner.then(() => clearInterval(poll), () => clearInterval(poll));
+      })]);
+    }
     const raced = await guardrails.raceStop(
-      executePlanInner(plan, deps), deps.signal || (task && task.signal));
+      inner, deps.signal || (task && task.signal));
     result = raced && raced.cancelled
-      ? { ok: false, cancelled: true, message: raced.message || "Stop kaha gaya, foran band kar diya." }
+      ? { ok: false, cancelled: true, stopped: true,
+          clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined,
+          message: raced.message || "Stop kaha gaya, foran band kar diya." }
       : raced;
     if (actionLog) actionLog.log(plan, result || {});
   };
@@ -2132,4 +2580,4 @@ async function executePlan(plan, deps = {}) {
 }
 
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst };
+module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };

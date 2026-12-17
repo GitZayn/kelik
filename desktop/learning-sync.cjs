@@ -114,7 +114,7 @@ async function flushQueue(sync, token, fetchImpl) {
         method: "POST", headers,
         body: JSON.stringify({ signals: batch.map((q) => ({
           kind: q.kind, text: q.text, meant: q.meant || undefined,
-          intent: q.intent, ok: true, modelVersion: "kelik-3.20.71",
+          intent: q.intent, ok: true, modelVersion: "kelik-3.20.72",
         })) }),
       });
       const data = await res.json().catch(() => ({}));

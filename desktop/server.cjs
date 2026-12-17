@@ -27,7 +27,18 @@ const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
 const guardrails = require("./guardrails.cjs");
+// Secret-word workflow functions (set/change/evaluate) live
+// in workflow.cjs; require defensively so an older workflow
+// build still works through the local fallback below, which
+// mirrors the same rules. Either way plain secret words are
+// never stored, logged, shown, or put in chat history.
+let workflow = null;
+try { workflow = require("./workflow.cjs"); } catch { workflow = null; }
+const nodeCrypto = require("node:crypto");
 const assistant = require("./assistant-features.cjs");
+const discovery = require("./discovery-engine.cjs");
+const skillsModule = require("./skills.cjs");
+const learnedSolutions = require("./learned-solutions.cjs");
 const twoPlayer = require("./two-player-games.cjs");
 const scene3d = require("./scene3d.cjs");
 let lastScenePrompt = null; // follow-ups: "classroom", "banao"
@@ -61,6 +72,217 @@ function readBody(req, done, limit = 262144) {
   req.on("end", () => done(body));
 }
 
+
+/* ---------- Secret words for guarded voice/chat approval ----------
+ * Zain approved 2026-12-17. Set/change only in Settings;
+ * stored HASHED locally only (scrypt + salt). When set, a
+ * normal spoken/typed yes cannot approve a guarded (pending
+ * permission) plan: Kelik repeats the exact action and waits
+ * for the secret yes-word. Wrong word / silence / unclear =
+ * no, max 3 attempts, then it stops. Delete/payment also
+ * need the file name / amount repeated. The on-screen Allow
+ * once / Deny buttons are unchanged. Not set = the existing
+ * approval flow is unchanged. */
+const SECRET_WORD_MAX_ATTEMPTS = 3;
+const SECRET_YES_RE = /\b(haan|han|yes|yeah|yep|approve|approved|allow|ok|okay|sure|ji|kar do|kardo|go ahead)\b/i;
+const SECRET_NO_RE = /\b(nahi|nahin|na|no|nope|deny|mat karo|ruk|ruko|stop|cancel|band karo|naa)\b/i;
+const wfFn = (name) => (workflow && typeof workflow[name] === "function" ? workflow[name] : null);
+
+function secretHashShape(h) {
+  return Boolean(h && typeof h === "object" && h.algo === "scrypt"
+    && typeof h.salt === "string" && /^[0-9a-f]{16,64}$/i.test(h.salt)
+    && typeof h.hash === "string" && /^[0-9a-f]{64}$/i.test(h.hash));
+}
+function storedSecretWords(settings) {
+  const sw = settings && settings.secretWords;
+  return sw && secretHashShape(sw.yes) && secretHashShape(sw.no)
+    ? { yes: sw.yes, no: sw.no } : null;
+}
+function hashSecretWordLocal(word, salt = nodeCrypto.randomBytes(16).toString("hex")) {
+  const clean = String(word || "").trim().toLowerCase();
+  if (clean.length < 3) throw new Error("secret word too short");
+  return { algo: "scrypt", salt, hash: nodeCrypto.scryptSync(clean, salt, 32).toString("hex") };
+}
+function verifySecretWordLocal(word, stored) {
+  if (!secretHashShape(stored)) return false;
+  try {
+    const got = nodeCrypto.scryptSync(String(word || "").trim().toLowerCase(), stored.salt, 32);
+    const want = Buffer.from(stored.hash, "hex");
+    return got.length === want.length && nodeCrypto.timingSafeEqual(got, want);
+  } catch { return false; }
+}
+function verifySecretWord(word, stored) {
+  const fn = wfFn("verifySecretWord");
+  return fn ? Boolean(fn(word, stored)) : verifySecretWordLocal(word, stored);
+}
+// Workflow reasons are Roman Urdu; Settings UI is English.
+const SECRET_REASON_EN = {
+  "Secret words sirf Settings mein set honge, chat/voice se kabhi nahi.":
+    "Secret words can only be set in Settings, never by chat or voice.",
+  "Secret word sirf Settings mein badlega, chat/voice se kabhi nahi.":
+    "Secret words can only be changed in Settings, never by chat or voice.",
+  "Dono secret words kam se kam 3 harf ke hon.":
+    "Both secret words must be at least 3 characters.",
+  "Yes-word aur no-word ek nahi ho sakte.":
+    "The secret yes-word and no-word cannot be the same.",
+  "Secret word aam haan/na nahi ho sakta — koi apna khaas lafz rakho.":
+    "A secret word cannot be a normal yes/no — choose your own special word.",
+  "Pehle current secret word ya secure card se tasdeeq karo.":
+    "Enter one of your current secret words first to change them.",
+};
+function secretResultEn(result) {
+  if (!result || result.ok) return result;
+  return { ...result, reason: SECRET_REASON_EN[result.reason]
+    || "Those secret words could not be saved. Check them and try again." };
+}
+function setSecretWordsLocal({ yesWord = "", noWord = "", via = "" } = {}) {
+  if (via !== "settings")
+    return { ok: false, reason: "Secret words can only be set in Settings, never by chat or voice." };
+  const yes = String(yesWord).trim().toLowerCase();
+  const no = String(noWord).trim().toLowerCase();
+  if (yes.length < 3 || no.length < 3)
+    return { ok: false, reason: "Both secret words must be at least 3 characters." };
+  if (yes === no)
+    return { ok: false, reason: "The secret yes-word and no-word cannot be the same." };
+  if (SECRET_YES_RE.test(yes) || SECRET_NO_RE.test(no)
+      || SECRET_NO_RE.test(yes) || SECRET_YES_RE.test(no))
+    return { ok: false, reason: "A secret word cannot be a normal yes/no — choose your own special word." };
+  const hash = wfFn("hashSecretWord") || hashSecretWordLocal;
+  return { ok: true, stored: { yes: hash(yes), no: hash(no) } };
+}
+function setSecretWords(args) {
+  const fn = wfFn("setSecretWords");
+  return secretResultEn(fn ? fn(args) : setSecretWordsLocal(args));
+}
+function changeSecretWords(args) {
+  const fn = wfFn("changeSecretWords");
+  if (fn) return secretResultEn(fn(args));
+  if (!args || args.via !== "settings")
+    return { ok: false, reason: "Secret words can only be changed in Settings, never by chat or voice." };
+  const currentOk = args.stored
+    && (verifySecretWord(args.currentWord || "", args.stored.yes)
+      || verifySecretWord(args.currentWord || "", args.stored.no));
+  if (!currentOk && !args.secureCardVerified)
+    return { ok: false, reason: "Enter one of your current secret words first to change them." };
+  return setSecretWordsLocal({ yesWord: args.newYesWord, noWord: args.newNoWord, via: "settings" });
+}
+function secretWordsInTranscript(transcript, stored) {
+  const words = String(transcript || "").toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return {
+    words,
+    yes: Boolean(stored) && words.some((w) => verifySecretWord(w, stored.yes)),
+    no: Boolean(stored) && words.some((w) => verifySecretWord(w, stored.no)),
+    redacted: words.map((w) => (stored
+      && (verifySecretWord(w, stored.yes) || verifySecretWord(w, stored.no)))
+      ? "[secret]" : w).join(" "),
+  };
+}
+/** Exact-action fields for the workflow approval functions. */
+function planSecretAction(plan) {
+  const kind = String((plan && plan.kind) || "");
+  const hay = `${(plan && plan.target) || ""} ${(plan && plan.request) || ""}`;
+  // Exact action = what the user actually asked (plan
+  // summaries can be generic, e.g. "Got it, doing that now.").
+  const action = { kind, text: String((plan && (plan.request || plan.summary)) || hay).slice(0, 300) };
+  if (/delete/.test(kind)) {
+    const file = hay.match(/([A-Za-z0-9][\w-]*\.[a-z0-9]{2,5})\b/i);
+    action.file = file ? file[1] : String((plan && (plan.target || plan.request)) || "").trim();
+  }
+  if (/payment|pay|checkout/.test(kind)) {
+    const withCurrency = hay.match(/(?:£|\$|€|rs\.?|pkr)\s*(\d[\d,]*(?:\.\d+)?)/i)
+      || hay.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:£|\$|€|rs\.?|pkr|rupees?|pounds?|dollars?)/i);
+    const numbers = hay.match(/\d[\d,]*(?:\.\d+)?/g) || [];
+    if (withCurrency) action.amount = withCurrency[1];
+    else if (numbers.length) action.amount = numbers[numbers.length - 1];
+    const currency = hay.match(/£|\$|€|\brs\.?\b|\bpkr\b/i);
+    if (currency) action.currency = currency[0];
+  }
+  return action;
+}
+function secretApprovalPrompt(plan, attemptsLeft) {
+  const action = planSecretAction(plan);
+  const urdu = /\b(karo|kar do|kholo|chalao|mera|meri|nahi|haan|bharo|mita|hata)\b/i
+    .test(String((plan && plan.request) || ""));
+  const repeat = /delete/.test(action.kind) && action.file
+    ? (urdu ? ` Sath mein file ka naam "${action.file}" bhi dohrao.`
+            : ` Also repeat the file name "${action.file}".`)
+    : (/payment|pay|checkout/.test(action.kind) && action.amount
+      ? (urdu ? ` Sath mein raqam "${action.amount}" bhi dohrao.`
+              : ` Also repeat the amount "${action.amount}".`)
+      : "");
+  const tries = typeof attemptsLeft === "number"
+    ? (urdu ? ` ${attemptsLeft} koshish baqi hai.` : ` ${attemptsLeft} ${attemptsLeft === 1 ? "try" : "tries"} left.`)
+    : "";
+  return urdu
+    ? `Ijazat chahiye: ${action.text} Aam haan kaafi nahi — apna secret yes-word kaho, ya secret no-word kaho. Ghalat lafz ya khamoshi = na.${repeat}${tries}`
+    : `Approval needed: ${action.text} A normal yes is not enough — say your secret yes-word, or your secret no-word. A wrong word or silence counts as no.${repeat}${tries}`;
+}
+function evaluateSecretApprovalLocal({ action = {}, transcript = "", confidence = null,
+    stored = null, attemptsUsed = 0 } = {}) {
+  const maxAttempts = SECRET_WORD_MAX_ATTEMPTS;
+  const attemptsLeft = Math.max(0, maxAttempts - attemptsUsed - 1);
+  const seen = secretWordsInTranscript(transcript, stored);
+  const finish = (approved, reason, extra = {}) => ({ approved,
+    decision: approved ? "yes" : "no", reason, attemptsLeft,
+    stopped: !approved && attemptsLeft === 0,
+    logEntry: { kind: "voice-approval", transcript: seen.redacted,
+      decision: approved ? "yes" : "no", reason,
+      secretWordUsed: approved || seen.redacted.includes("[secret]") },
+    ...extra });
+  if (!stored) return finish(false, "Secret words are not set in Settings.");
+  if (attemptsUsed >= maxAttempts)
+    return { approved: false, decision: "no", stopped: true, attemptsLeft: 0,
+      reason: "Secret word tries are finished — stopped, nothing will happen.",
+      logEntry: { kind: "voice-approval", transcript: seen.redacted,
+        decision: "no", reason: "attempts exhausted" } };
+  if (!String(transcript || "").trim()) return finish(false, "Silence counts as no.");
+  if (confidence != null && Number(confidence) < 0.7)
+    return finish(false, "That was not clear enough — unclear counts as no.");
+  if (seen.no) return finish(false, "Secret no-word heard — nothing will happen.");
+  if (!seen.yes)
+    return finish(false, "A normal yes/no is not enough — the secret yes-word is needed. Wrong or missing word counts as no.");
+  const kind = String(action.kind || "").toLowerCase();
+  if (/delete|payment|pay|checkout/.test(kind) || action.amount) {
+    const norm = (x) => String(x).toLowerCase().replace(/[,\s]+/g, " ").trim();
+    const t = norm(seen.redacted);
+    const fileStem = action.file ? norm(action.file).replace(/\.[a-z0-9]+$/, "") : "";
+    const amountDigits = action.amount ? String(action.amount).replace(/[^0-9]/g, "") : "";
+    const repeated = (fileStem && t.includes(fileStem))
+      || (amountDigits && t.replace(/[^0-9]/g, " ").split(" ").includes(amountDigits));
+    if (!repeated)
+      return finish(false, /delete/.test(kind)
+        ? "Secret word heard, but for delete also repeat the file name."
+        : "Secret word heard, but for payment also repeat the amount.",
+        { needsRepeat: true });
+  }
+  return finish(true, "Approved with the secret yes-word, for this exact action only.");
+}
+function evaluateSecretApproval(args) {
+  const fn = wfFn("evaluateSecretVoiceApproval");
+  return fn ? fn(args) : evaluateSecretApprovalLocal(args);
+}
+/**
+ * Is this reply an approval attempt for the pending guarded
+ * plan, or a fresh command that supersedes it? Stop/cancel
+ * always passes through. A fresh longer command passes
+ * through (existing behaviour); anything yes/no-like, any
+ * reply containing a secret word, silence, or a short reply
+ * is an approval attempt and is judged by the secret word.
+ */
+function isSecretApprovalAttempt(text, stored) {
+  const t = String(text == null ? "" : text).trim();
+  if (!t) return true; // silence = no
+  if (/^(stop|cancel|band karo|rehne do|ruko|ruk jao)\b/i.test(t)) return false;
+  const seen = secretWordsInTranscript(t, stored);
+  if (seen.yes || seen.no) return true;
+  if (/^(yes|yeah|yep|allow|approve|approved|okay|ok|sure|go ahead|do it|haan|han|ji|theek hai|kar do|karo|allow karo|no|nope|deny|don'?t|do not|not now|never|nahi|nahin|na|mat karo)\b/i.test(t))
+    return true;
+  const words = t.split(/\s+/).filter(Boolean);
+  const commandVerb = /^(open|kholo|khol|play|chalao|lagao|search|dhundo|delete|close|band|download|install|type|likho|scroll|subscribe|create|banao|publish|send|bhej|call|message|go|show|tell|batao|check|read|write|make|build|start|launch)$/i;
+  return words.length <= 3 && !commandVerb.test(words[0] || "");
+}
+
 /**
  * The saved model API key lives only in the local settings
  * file. The settings API never returns it — only whether one
@@ -75,6 +297,9 @@ function redactSettings(settings) {
     if (key) copy.model.apiKeyHint = "••••" + String(key).slice(-4);
   }
   if (copy.connectors) for (const c of Object.values(copy.connectors)) { if (c) { delete c.accessToken; delete c.refreshToken; } }
+  // Secret words: only set / not set — never plain, never hash.
+  copy.voiceApproval = { wordsSet: Boolean(storedSecretWords(copy)) };
+  delete copy.secretWords;
   const azureKey = copy.voice && copy.voice.azureKey;
   if (copy.voice) {
     delete copy.voice.azureKey;
@@ -119,6 +344,30 @@ function mergeApiKey(current, incoming) {
   next.voice = next.voice && typeof next.voice === "object" ? next.voice : {};
   if (incoming.voice && incoming.voice.azureKey === "__REMOVE__") delete next.voice.azureKey;
   else if (!next.voice.azureKey && stored.voice && stored.voice.azureKey) next.voice.azureKey = stored.voice.azureKey;
+  // Secret words are server-owned: new plain words typed in
+  // Settings are hashed here before storing (change needs a
+  // current word); blank keeps stored hashes; hash objects
+  // or the redacted { set } shape from a page/backup are
+  // ignored, so a save cannot plant or wipe them. Plain
+  // words never survive into the stored settings.
+  next.secretWords = storedSecretWords(stored) || undefined;
+  const sw = incoming.secretWords && typeof incoming.secretWords === "object"
+    ? incoming.secretWords : null;
+  const newYes = sw && typeof sw.yesWord === "string" ? sw.yesWord.trim() : "";
+  const newNo = sw && typeof sw.noWord === "string" ? sw.noWord.trim() : "";
+  if (newYes || newNo) {
+    const fail = (reason) => { const e = new Error(reason); e.secretWordError = true; throw e; };
+    if (!newYes || !newNo)
+      fail("Enter both secret words — a secret yes-word and a secret no-word.");
+    const result = next.secretWords
+      ? changeSecretWords({ via: "settings", stored: next.secretWords,
+          currentWord: typeof sw.currentWord === "string" ? sw.currentWord : "",
+          newYesWord: newYes, newNoWord: newNo })
+      : setSecretWords({ via: "settings", yesWord: newYes, noWord: newNo });
+    if (!result.ok) fail(result.reason);
+    next.secretWords = result.stored;
+  }
+  if (!next.secretWords) delete next.secretWords;
   return next;
 }
 
@@ -232,6 +481,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   // action asked in chat A) and parallel chats overwrote
   // each other's state.
   const sessions = new Map(); // chatId -> voice session (LRU, capped)
+  // Secret-word approval tries per chat, bound to the exact
+  // pending plan; reset on approve/deny/stop/new plan.
+  const secretAttempts = new Map(); // chatId -> { planKey, used }
+  const loadStoredSecretWords = () => {
+    try { return options.settings ? storedSecretWords(options.settings.load()) : null; }
+    catch { return null; }
+  };
   let lastChatId = null;
   function sessionFor(chatId) {
     const key = chatId || "default";
@@ -261,6 +517,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   // is its own task in its own fresh Kelik tab; cancelling one
   // never touches the other. No shared-tab interleaving.
   const tasks = options.tasks || createTaskManager();
+  // Skill Learning (3.20.72): verified task -> named skill,
+  // learned-solutions library integration, consent-only share.
+  const skillLibrary = learnedSolutions.createLibrary({});
+  const skills = options.skills || skillsModule.createSkills({ library: skillLibrary });
+  let pendingSkillApproval = null; // {cmd, text} rename/delete yes/no
   // Hearing engine (Whisper) install state for progress polling.
   const engineState = { installing: false, percent: 0, error: "" };
   // Error log: real error to the log file (options.onError),
@@ -386,6 +647,59 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       res.end(options.studioCreateHtml(version || "", brief));
       return;
     }
+    if (req.url.startsWith("/api/skills")) {
+      try {
+        if (req.method === "GET" && req.url === "/api/skills") { json(res, 200, { skills: skills.list() }); return; }
+        if (req.method === "POST") {
+          readBody(req, async (body) => {
+            try {
+              const d = JSON.parse(body || "{}");
+              if (req.url === "/api/skills/rename") { json(res, 200, skills.rename(d.name, d.newName, { approved: d.approved === true })); return; }
+              if (req.url === "/api/skills/delete") { json(res, 200, skills.remove(d.name, { approved: d.approved === true })); return; }
+              if (req.url === "/api/skills/run") {
+                const r = skills.runPlan(d.name || d.id || "");
+                if (!r) { json(res, 404, { ok: false, error: "Skill not found." }); return; }
+                if (r.needsPermission && d.approved !== true) { json(res, 200, { ok: false, needsPermission: true, skill: r.skill }); return; }
+                if (typeof onApproved !== "function") { json(res, 200, { ok: false, error: "Kelik desktop app is needed to run a skill." }); return; }
+                const plan = r.plan;
+                if (plan.scope) { try { plan.__approvalToken = guardrails.issueApproval(plan); } catch {} }
+                const execution = await Promise.resolve().then(() => onApproved(plan)).catch((e) => ({ ok: false, message: cleanUserError(e) }));
+                const rec = skills.recordRun(r.skill.id, { ok: Boolean(execution && execution.ok), verified: Boolean(execution && execution.ok) });
+                json(res, 200, { ok: Boolean(execution && execution.ok), execution, skill: rec.skill || r.skill }); return;
+              }
+              json(res, 404, { error: "unknown skills route" });
+            } catch (e) { json(res, 400, { error: String(e && e.message || e) }); }
+          });
+          return;
+        }
+        json(res, 404, { error: "unknown skills route" }); return;
+      } catch (e) { json(res, 400, { error: String(e && e.message || e) }); return; }
+    }
+    if (req.url.startsWith("/api/research")) {
+      try {
+        if (req.method === "GET" && req.url === "/api/research/stats") { json(res, 200, discovery.stats()); return; }
+        if (req.method === "GET" && req.url === "/api/research/patterns") { json(res, 200, { patterns: discovery.patterns() }); return; }
+        if (req.method === "GET" && req.url === "/api/research/hypotheses") { json(res, 200, { hypotheses: discovery.hypotheses() }); return; }
+        if (req.method === "GET" && req.url === "/api/research/graph") { json(res, 200, discovery.graph()); return; }
+        if (req.method === "GET" && req.url.startsWith("/api/research/search")) {
+          const q = new URL(req.url, "http://127.0.0.1").searchParams.get("q") || "";
+          json(res, 200, { query: q, results: discovery.search(q) }); return;
+        }
+        if (req.method === "POST") {
+          readBody(req, (body) => {
+            try {
+              const d = JSON.parse(body || "{}");
+              if (req.url === "/api/research/import") { json(res, 200, discovery.importFile(d.filename || "pasted.txt", d.content || "", d.collection)); return; }
+              if (req.url === "/api/research/experiment") { json(res, 200, discovery.experiment(d.kind, d)); return; }
+              if (req.url === "/api/research/report") { json(res, 200, discovery.report(d.question)); return; }
+              json(res, 404, { error: "unknown research route" });
+            } catch (e) { json(res, 400, { error: String(e && e.message || e) }); }
+          }, 10 * 1024 * 1024);
+          return;
+        }
+        json(res, 404, { error: "unknown research route" }); return;
+      } catch (e) { json(res, 400, { error: String(e && e.message || e) }); return; }
+    }
     if (req.method === "POST" && req.url === "/api/studio/save") {
       readBody(req, async (body) => { let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
         if (typeof options.studioSave !== "function") { json(res, 200, { ok: false, error: "Studio save is not available in this build." }); return; }
@@ -401,7 +715,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     // Robot Simulator (/robot): local offline pose detection,
     // simulated humanoid, opt-in learning sync for robot
     // lessons. Watch & Learn / video search are NOT here.
-    if (req.url === "/robot" || req.url.startsWith("/vendor/") || req.url.startsWith("/assets/avatar/") ||
+    if (req.url === "/robot" || req.url.startsWith("/robot?") || req.url.startsWith("/vendor/") || req.url.startsWith("/assets/avatar/") ||
         req.url === "/pose-action.cjs" || req.url === "/pose-retarget.cjs" || req.url === "/music-beat.cjs" || req.url === "/motion-curves.json" ||
         req.url.startsWith("/api/robot/")) {
       if (!options._robotHandler) {
@@ -542,8 +856,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             try { options.onSettingsSaved(saved, m ? decodeURIComponent(m[1]) : null); } catch {}
           }
           json(res, 200, redactSettings(saved));
-        } catch {
-          json(res, 400, { error: "Settings could not be saved." });
+        } catch (e) {
+          json(res, 400, { error: e && e.secretWordError
+            ? String(e.message) : "Settings could not be saved." });
         }
       });
       return;
@@ -929,6 +1244,100 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           data.chatId = resolveChatId(data.chatId || null, isAnswer);
           if (data.chatId) lastChatId = data.chatId;
           const session = sessionFor(data.chatId);
+          // Secret-word gate (guarded voice/chat approval):
+          // intercept BEFORE anything records, notes, learns
+          // from, or sends this text anywhere, so a spoken
+          // secret word never reaches chat history, learning,
+          // screen notes, or a model. Only when secret words
+          // are set and a guarded plan is pending; otherwise
+          // (and for the Allow/Deny buttons) flow is unchanged.
+          const pendingPlan = session && session.pending && session.pending.scope
+            ? session.pending : null;
+          const storedSecrets = !data.answer
+            && typeof data.text === "string" ? loadStoredSecretWords() : null;
+          // A secret word spoken with nothing pending (or in
+          // a stop/fresh command) is still a secret: redact
+          // it before recording, notes, learning or search.
+          if (storedSecrets && !(pendingPlan
+              && isSecretApprovalAttempt(data.text, storedSecrets))) {
+            const seen = secretWordsInTranscript(data.text, storedSecrets);
+            if (seen.yes || seen.no) {
+              data.text = seen.redacted;
+              data.originalText = seen.redacted;
+            }
+          }
+          if (pendingPlan && storedSecrets) {
+            const planKey = `${pendingPlan.kind}|${pendingPlan.target || ""}|${pendingPlan.request || ""}`;
+            if (isSecretApprovalAttempt(data.text, storedSecrets)) {
+              const prior = secretAttempts.get(data.chatId || "default");
+              const attemptsUsed = prior && prior.planKey === planKey ? prior.used : 0;
+              const verdict = evaluateSecretApproval({
+                action: planSecretAction(pendingPlan),
+                transcript: data.text,
+                confidence: typeof data.confidence === "number" ? data.confidence : null,
+                stored: storedSecrets, attemptsUsed,
+              });
+              const redactedSaid = (verdict.logEntry && verdict.logEntry.transcript)
+                || secretWordsInTranscript(data.text, storedSecrets).redacted || "[secret]";
+              if (verdict.approved) {
+                secretAttempts.delete(data.chatId || "default");
+                // Approve through the normal permission path;
+                // only the redacted transcript is ever recorded.
+                data.answer = "once";
+                data.originalText = redactedSaid;
+                data.text = undefined;
+              } else {
+                const seen = secretWordsInTranscript(data.text, storedSecrets);
+                let reply; let needsPermission = true; let card = null;
+                if (seen.no) {
+                  secretAttempts.delete(data.chatId || "default");
+                  const denied = voice.answerVoicePermission(
+                    session, "deny", "once", Date.now(), "[secret]");
+                  saveSession(data.chatId, denied.session);
+                  reply = denied.reply; needsPermission = false;
+                } else if (verdict.stopped || verdict.attemptsLeft === 0) {
+                  secretAttempts.delete(data.chatId || "default");
+                  session.pending = undefined;
+                  saveSession(data.chatId, session);
+                  reply = `That was not the secret word, and the tries are finished — I have stopped and will not do it. Nothing was done. The action was: ${pendingPlan.summary}`;
+                  needsPermission = false;
+                } else {
+                  secretAttempts.set(data.chatId || "default",
+                    { planKey, used: attemptsUsed + 1 });
+                  reply = (verdict.needsRepeat
+                    ? (/delete/.test(pendingPlan.kind)
+                      ? "Secret word heard, but for delete also repeat the file name. "
+                      : "Secret word heard, but for payment also repeat the amount. ")
+                    : "")
+                    + secretApprovalPrompt(pendingPlan, verdict.attemptsLeft);
+                  card = typeof voice.pendingPermissionCard === "function"
+                    ? voice.pendingPermissionCard(session) : null;
+                  if (card) card += "\nVoice/chat approval needs your secret yes-word.";
+                }
+                let chatId = data.chatId || null;
+                if (options.chats) {
+                  try { chatId = options.chats.append(chatId, redactedSaid, reply).id; } catch {}
+                }
+                json(res, 200, {
+                  reply, chatId, execution: null,
+                  needsPermission, readyToRun: false,
+                  plan: { kind: pendingPlan.kind, request: "[secret approval]",
+                    summary: pendingPlan.summary },
+                  card, tasks: tasks.status(),
+                  secretApproval: { approved: false,
+                    attemptsLeft: verdict.attemptsLeft,
+                    stopped: !needsPermission,
+                    needsRepeat: Boolean(verdict.needsRepeat) },
+                });
+                return;
+              }
+            } else {
+              // Fresh command supersedes the pending plan
+              // (existing behaviour); its tries do not carry.
+              secretAttempts.delete(data.chatId || "default");
+            }
+          }
+
           // Duplicate guard: same command already running in
           // this chat (including timed-out but still settling
           // in the background) is not started a second time.
@@ -980,12 +1389,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             } catch {}
             return goal;
           };
-          const recordChat = (reply, intent, outcome) => {
+          const recordChat = (reply, intent, outcome, kelikPreview) => {
             const said = typeof data.originalText === "string" && data.originalText ? data.originalText : data.text;
             if (typeof said !== "string" || !said.trim()) return data.chatId || null;
             let chatId = data.chatId || null;
             if (options.chats) {
-              try { chatId = options.chats.append(data.chatId || null, said.trim(), String(reply || "")).id; } catch {}
+              try { chatId = options.chats.append(data.chatId || null, said.trim(), String(reply || ""), Date.now(), undefined, kelikPreview).id; } catch {}
             }
             // Central chat learning: the host queues/uploads
             // ONLY with the Settings consent toggle on + login,
@@ -1043,6 +1452,70 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
             } catch (e) { logError("game_failed", e, "/api/voice"); }
           }
+          // Skill Learning: list/run/rename/delete skills.
+          // Rename/delete ask first; a plain yes approves only
+          // that exact pending skill action.
+          if (typeof data.text === "string" && data.text.trim()) {
+            try {
+              const txt = data.text.trim();
+              if (pendingSkillApproval && /^(yes|haan|ha|ok|theek hai|kar do|kardo)\b/i.test(txt)) {
+                const pend = pendingSkillApproval; pendingSkillApproval = null;
+                const rr = skillsModule.handleSkillCommand(skills, pend.text, { approved: true });
+                const reply = (rr && rr.reply) || "Ho gaya.";
+                json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "skills", action: rr && rr.action, request: txt, summary: reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+              if (pendingSkillApproval && /^(no|nahi|na|mat karo|rehne do)\b/i.test(txt)) {
+                pendingSkillApproval = null;
+                const reply = /nahi|mat|rehne/.test(txt) ? "Theek hai, nahi kiya." : "Okay, I did not do it.";
+                json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "skills", request: txt, summary: reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+              const sr2 = skillsModule.handleSkillCommand(skills, txt);
+              if (sr2 && sr2.action === "run") {
+                if (sr2.needsPermission) {
+                  const reply = /chalao|meri/.test(txt)
+                    ? `Skill "${sr2.skill.name}" mein khatarnak step hai, is liye pehle ijazat chahiye. Skills tab se Run dabao aur confirm karo.`
+                    : `Skill "${sr2.skill.name}" has a risky step, so it needs approval first. Run it from the Skills tab and confirm.`;
+                  json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: true, readyToRun: false, plan: { kind: "skills", action: "run-approval", request: txt, summary: reply }, card: reply });
+                  if (task) tasks.finish(task); return;
+                }
+                if (typeof onApproved !== "function") {
+                  const reply = "Skill chalane ke liye Kelik desktop app chahiye.";
+                  json(res, 200, { reply, chatId: recordChat(reply), execution: { ok: false, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "skills", action: "run", request: txt, summary: reply }, card: null });
+                  if (task) tasks.finish(task); return;
+                }
+                const plan = sr2.plan; plan.__task = task;
+                const execution = await withTimeout(Promise.resolve().then(() => onApproved(plan)), 150000, "Skill")
+                  .catch((e) => ({ ok: false, message: cleanUserError(e) }));
+                const rec = skills.recordRun(sr2.skill.id, { ok: Boolean(execution && execution.ok), verified: Boolean(execution && execution.ok) });
+                const urdu = /chalao|meri/.test(txt);
+                const reply = execution && execution.ok
+                  ? (urdu ? `Skill "${sr2.skill.name}" chal gayi aur saboot se check bhi ho gayi. ${execution.message || ""}`.trim()
+                          : `Skill "${sr2.skill.name}" ran and was verified. ${execution.message || ""}`.trim())
+                  : (urdu ? `Skill "${sr2.skill.name}" nahi chali, fail mark kar di hai. Agli dafa ye kaam ho jaye to Kelik dobara seekh lega. ${execution && execution.message || ""}`.trim()
+                          : `Skill "${sr2.skill.name}" failed and is marked failed. Kelik will relearn it from the next verified run. ${execution && execution.message || ""}`.trim());
+                json(res, 200, { reply, chatId: recordChat(reply), execution, skill: rec.skill || sr2.skill, needsPermission: false, readyToRun: false, plan: { kind: "skills", action: "run", request: txt, summary: reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+              if (sr2 && sr2.reply) {
+                if (sr2.needsApproval) pendingSkillApproval = { cmd: sr2.cmd, text: txt };
+                json(res, 200, { reply: sr2.reply, chatId: recordChat(sr2.reply), execution: null, needsPermission: Boolean(sr2.needsApproval), readyToRun: false, plan: { kind: "skills", action: sr2.action, request: txt, summary: sr2.reply }, card: sr2.needsApproval ? sr2.reply : null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch (e) { logError("skills_failed", e, "/api/voice"); }
+          }
+          // Mini Discovery Engine (Research): import/search/
+          // patterns/hypotheses/report from chat, sources always.
+          if (typeof data.text === "string" && data.text.trim()) {
+            try {
+              const rr = discovery.handleResearchCommand(data.text.trim());
+              if (rr && rr.reply) {
+                json(res, 200, { reply: rr.reply, chatId: recordChat(rr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "research", action: rr.action, request: data.text.trim(), summary: rr.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch (e) { logError("research_failed", e, "/api/voice"); }
+          }
           // Muse-like assistant features: schedules/reminders,
           // email+calendar (connected token or honest draft/.ics),
           // file creation, background jobs, video. Self-checked.
@@ -1055,7 +1528,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 calendarToken: conn.calendar && conn.calendar.accessToken,
               });
               if (r && r.reply) {
-                json(res, 200, { reply: r.reply, chatId: recordChat(r.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: r.kind || "assistant", request: data.text.trim(), summary: r.reply }, card: null });
+                json(res, 200, { reply: r.reply, fileDownload: r.download || null, chatId: recordChat(r.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: r.kind || "assistant", request: data.text.trim(), summary: r.reply }, card: null });
                 if (task) tasks.finish(task); return;
               }
             } catch (e) { logError("assistant_failed", e, "/api/voice"); }
@@ -1185,6 +1658,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               && /\b(banao|bana do|create|make|generate|mein|main|par|pe|design karo|chahiye)\b/i.test(data.text)) {
             let reply;
             let canvaOk = false;
+            let canvaImage = null; // poster preview shown IN this chat
+            let canvaPreview = undefined;
             try {
               if (!options.mcpStorePath || !options.mcpClient
                   || typeof options.mcpClient.canvaDesignAnswer !== "function") {
@@ -1205,16 +1680,42 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                           fsx.writeFileSync(options.mcpStorePath, JSON.stringify(list), { mode: 0o600 }); }
                       } catch {}
                     },
-                  }), 240000, "Canva design");
+                  }), 360000, "Canva design");
                 reply = made.reply;
                 canvaOk = Boolean(made.ok);
+                // Show the poster here, in chat (Zain: "canva
+                // thori kholna hai, edr chat main chayea"): the
+                // signed thumbnail expires in minutes, so fetch
+                // the bytes now and hand the bubble a data URL;
+                // a small copy is saved with the chat/Library.
+                if (made.ok && made.thumbnailUrl) {
+                  canvaImage = made.thumbnailUrl;
+                  try {
+                    const ctl = new AbortController();
+                    const timer = setTimeout(() => ctl.abort(), 20000);
+                    const imgRes = await fetch(made.thumbnailUrl,
+                      { signal: ctl.signal, redirect: "follow" });
+                    clearTimeout(timer);
+                    const mime = String(imgRes.headers.get("content-type") || "")
+                      .split(";")[0].trim().toLowerCase();
+                    if (imgRes.ok && /^image\/(png|jpeg|webp|gif)$/.test(mime)) {
+                      const buf = Buffer.from(await imgRes.arrayBuffer());
+                      if (buf.length && buf.length <= 3000000) {
+                        canvaImage = `data:${mime};base64,${buf.toString("base64")}`;
+                        if (canvaImage.length <= 400000)
+                          canvaPreview = { name: "canva-poster", mimeType: mime, dataUrl: canvaImage };
+                      }
+                    }
+                  } catch { /* signed URL still renders in the bubble */ }
+                }
               }
             } catch (e) {
               reply = "Canva poster nahi bana: " + cleanUserMessage(String((e && e.message) || e)) +
                 " Random tasveer nahi banai.";
             }
             if (task.cancelled()) reply = "Rok diya — Canva poster nahi banaya.";
-            json(res, 200, { reply, chatId: recordChat(reply, "canva-design", canvaOk ? "done" : "failed"),
+            json(res, 200, { reply, chatId: recordChat(reply, "canva-design", canvaOk ? "done" : "failed", canvaPreview),
+              imageDataUrl: canvaImage,
               execution: { ok: canvaOk, message: reply }, needsPermission: false,
               readyToRun: canvaOk, cancelled: Boolean(task.cancelled()),
               plan: { kind: "canva-design", request: data.text.trim(), summary: reply }, card: null });
@@ -1276,7 +1777,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // brain cannot persist corrections or read screen notes.
           // Sending them to the brain first meant learning was
           // listed in Settings but never changed behaviour.
-          const originalText = typeof data.text === "string" ? data.text : "";
+          // A secret-approved turn arrives with text cleared
+          // and originalText already redacted ("[secret] …"):
+          // keep that, never resurrect the plain secret word.
+          const originalText = typeof data.originalText === "string" && data.originalText
+            ? data.originalText
+            : (typeof data.text === "string" ? data.text : "");
           data.originalText = originalText;
           if (typeof data.text === "string" && typeof options.screenNote === "function") {
             try { options.screenNote(data.text); } catch {}
@@ -1293,7 +1799,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (typeof data.text === "string" && typeof options.applyLearned === "function") {
             try { data.text = options.applyLearned(data.text); } catch {}
           }
-          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
+          // Bare song name after a song / "which song?" is a
+          // local play-song follow-up, never the model brain
+          // (Zain PC: brain asked which song, then ignored the
+          // name-only answer and asked again).
+          const songFollowUp = typeof data.text === "string" && data.text.trim()
+            && typeof voice.songNameFollowUp === "function"
+            ? voice.songNameFollowUp(session, data.text.trim(), chatTurns) : null;
+          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !songFollowUp && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             const agentPromise = Promise.resolve().then(() => options.runAgent(goalWithContext(data.text.trim()), task));
             try {
               const agent = await withTimeout(agentPromise, 75000, "Agent brain");
@@ -1353,7 +1866,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   data.answer === "deny" ? "deny" : "allow",
                   data.answer === "session" ? "session" : data.answer === "always" ? "always" : "once",
                 )
-              : voice.handleVoiceUtterance(session, String(data.text ?? ""));
+              : voice.handleVoiceUtterance(session, String(data.text ?? ""), Date.now(), chatTurns);
           saveSession(data.chatId, turn.session);
           if (turn.plan && turn.plan.kind === "stop") {
             // Spoken/typed stop cancels the running work, not
@@ -1470,6 +1983,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   maxAttempts: Math.max(1, 3 - (retryInfo && retryInfo.retried ? 2 : 1)),
                   request: originalText, plan: executedPlan, firstResult: execution,
                   learnedFile: path.join(os.homedir(), ".kelik", "learned-solutions.json"),
+                  // Learned solutions: local reuse always; central
+                  // contribution only with learning consent ON
+                  // (shareSignals) + login, via host hook when the
+                  // central endpoint exists. No hook = never upload.
+                  learningConsent: (() => { try { const st = options.settings ? options.settings.load() : null; return Boolean(st && st.learning && st.learning.shareSignals === true); } catch { return false; } })(),
+                  loggedIn: (() => { try { const st = options.settings ? options.settings.load() : null; return Boolean(st && st.account && (st.account.email || st.account.loggedIn)); } catch { return false; } })(),
+                  contribute: typeof options.contributeSolution === "function" ? options.contributeSolution : undefined,
                   log: (m) => logError("recovery", new Error(m), "/api/voice"),
                   search: typeof options.webAnswer === "function"
                     ? (q) => options.webAnswer(q, task.signal) : null,
@@ -1479,6 +1999,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     // findings name an official URL and the task
                     // is opening/clicking something, go straight
                     // to that site instead of repeating the fail.
+                    // Search-then-execute (Zain: dxdiag was typed
+                    // into the Windows search bar and stopped):
+                    // backend search stays hidden, and a hint
+                    // naming a known safe terminal command
+                    // (dxdiag / netsh wlan / ipconfig) EXECUTES
+                    // in the terminal — never Windows search,
+                    // never an arbitrary command from a page.
+                    if (hint && pcTerminal.learnedHintOp(hint)
+                        && ["pc-terminal", "unknown", "question", "windows-search", "mouse", "keyboard"].includes(executedPlan.kind)) {
+                      p = { ...executedPlan, kind: "pc-terminal",
+                        request: originalText, target: originalText, recoveryHint: hint };
+                    }
                     const foundUrl = hint && (String(hint).match(/https?:\/\/[^\s)]+/) || [])[0];
                     if (foundUrl && ["open-app", "mouse", "search-web", "unknown"].includes(executedPlan.kind)
                         && /open|kholo|use|chalao|website|site/i.test(originalText)) {
@@ -1550,6 +2082,22 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               else if (web && web.answer) reply = web.answer;
             } catch {}
           }
+          // Skill Learning: a verified completed task becomes
+          // a named skill (no personal data). Reply says so.
+          if (execution && execution.ok && executedPlan && !executedPlan.__skillId) {
+            try {
+              const sv = skills.saveFromVerifiedTask({
+                request: originalText, plan: executedPlan,
+                execution: { ok: true, verified: true, message: execution.message || reply },
+              });
+              if (sv.saved) {
+                const urdu = /\b(karo|kholo|chalao|mera|meri|batao)\b/i.test(originalText);
+                reply += urdu
+                  ? ` Ye kaam skill "${sv.skill.name}" ke naam se save kar liya hai — agli dafa bolo: skill chalao ${sv.skill.name}.`
+                  : ` Saved as skill "${sv.skill.name}" — next time say: run skill ${sv.skill.name}.`;
+              }
+            } catch (e) { logError("skill_save_failed", e, "/api/voice"); }
+          }
           if (typeof options.noteCommand === "function" && originalText.trim()) {
             try { const m = String(req.headers.cookie || "").match(/kelik_account_session=([^;]+)/);
               // Heard = what the user actually said (before learned
@@ -1575,10 +2123,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             if (!secureCardRequest)
               reply += " Login page par password field confirm nahi hua, is liye card abhi nahi diya — login page khol kar dobara bolo.";
           }
+          let shownReply = cleanUserMessage(reply);
+          let shownCard = voice.pendingPermissionCard(sessionFor(data.chatId));
+          if (turn.needsPermission && turn.plan && loadStoredSecretWords()) {
+            shownReply = shownReply
+              .replace(/\s*Say yes to allow[^.]*\./g, "")
+              .replace(/\s*Say yes[^.]*\./g, "")
+              + " " + secretApprovalPrompt(turn.plan);
+            if (shownCard) shownCard += "\nVoice/chat approval needs your secret yes-word.";
+          }
           json(res, 200, {
             secureCardRequest,
-            reply: cleanUserMessage(reply),
-            chatId: recordChat(cleanUserMessage(reply), executedPlan ? executedPlan.kind : "", execution ? (execution.ok ? "done" : "failed") : "replied"),
+            reply: shownReply,
+            chatId: recordChat(shownReply, executedPlan ? executedPlan.kind : "", execution ? (execution.ok ? "done" : "failed") : "replied"),
             execution,
             needsPermission: turn.needsPermission,
             readyToRun: turn.readyToRun,
@@ -1587,7 +2144,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             taskId: task.id, cancelled: Boolean(execution && execution.cancelled),
             timedOut: Boolean(execution && execution.timedOut),
             tasks: tasks.status(),
-            card: voice.pendingPermissionCard(sessionFor(data.chatId)),
+            card: shownCard,
           });
           // Timed-out action: finish only when the background
           // work settles (scheduled in runOnce), keeping the
@@ -1626,4 +2183,7 @@ function listenLocal(server) {
   });
 }
 
-module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey, mergeSettingsSave: mergeApiKey, localApiGuard, isLoopbackHost };
+module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey, mergeSettingsSave: mergeApiKey, localApiGuard, isLoopbackHost,
+  storedSecretWords, setSecretWords, changeSecretWords, verifySecretWord,
+  evaluateSecretApproval, secretApprovalPrompt, planSecretAction,
+  isSecretApprovalAttempt, SECRET_WORD_MAX_ATTEMPTS };

@@ -647,7 +647,12 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       message: `The site didn't open — the tab is still on ${snap && snap.url ? snap.url : "the previous page"}, so I didn't click or type anything there.` };
   }
   const seen = new Map();
-  for (let i = 0; i < maxSteps; i++) {
+  // Ad countdown/unskippable waits are time passing, not work
+  // steps: they must not eat the step budget (a 30s ad used to
+  // exhaust play-song's 30 steps, then retry reloaded the ad).
+  // Bounded instead by adWaits + deadline; hard iteration cap.
+  let stepsUsed = 0;
+  for (let i = 0; stepsUsed < maxSteps && i < maxSteps + 120; i++) {
     // New command / Stop cancels THIS task at the next step;
     // persistent retry belongs to the current task only.
     if (taskCancelled(adapter)) return cancelledStepResult(run, decisions, ctx);
@@ -660,6 +665,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       action: decision.type, label: decision.label || "",
       reason: decision.reason || "" };
     decisions.push(record);
+    if (!(decision.type === "wait" && decision.ad)) stepsUsed++;
     await run.decide(record);
     if (decision.type === "done")
       return { ok: true, snap, decisions, ctx, message: decision.message || "" };
@@ -797,7 +803,7 @@ function youtubeAdState(snap) {
   const skip = findElement(snap,
     [/^skip( ad| ads)?$/, /^skip intro$/], { clickable: true });
   const countdownEl = els.find((e) => /^skip (ads? )?in \d+/i.test(String(e.name ?? e.text ?? "").trim()));
-  const cdText = text.match(/\bskip (?:ads? )?in (\d{1,2})\b/i);
+  const cdText = text.match(/\b(?:skip (?:ads? )?in|video will begin in|ad ends in) (\d{1,2})\b/i);
   const countdownSeconds = blocker && blocker.skipInSeconds != null
     ? blocker.skipInSeconds
     : countdownEl ? Number(String(countdownEl.name ?? countdownEl.text).match(/\d+/)[0])
@@ -811,8 +817,13 @@ function youtubeAdState(snap) {
   const showing = Boolean((blocker && blocker.showing) || skip
     || countdownSeconds != null || textAd);
   return { showing, overlay, overlayClose, skip,
-    skipAvailable: Boolean(skip && countdownSeconds == null
-      && !(blocker && blocker.skipAvailable === false && !skip)),
+    // Semantic blocker says Skip is on screen even when the
+    // element slice missed the button itself: the label finder
+    // then clicks it directly in the DOM (Zain PC fail).
+    blockerSkipAvailable: Boolean(blocker && blocker.skipAvailable),
+    blockerOverlayClose: Boolean(blocker && blocker.overlayClose),
+    skipAvailable: Boolean((skip || (blocker && blocker.skipAvailable))
+      && countdownSeconds == null),
     countdownSeconds, mute, unmute,
     muted: snap && snap.video && snap.video.muted != null
       ? Boolean(snap.video.muted)
@@ -864,11 +875,11 @@ function unexpectedScreenDecision(snap, ctx) {
   // itself offers is clicked — never an adblock bypass.
   const ad = youtubeAdState(snap);
   if (!ad.overlay) ctx.overlayClosed = false;
-  if (ad.overlay && ad.overlayClose && !ctx.overlayClosed)
-    return { type: "click", element: ad.overlayClose, label: "Close ad",
+  if (ad.overlay && (ad.overlayClose || ad.blockerOverlayClose) && !ctx.overlayClosed)
+    return { type: "click", element: ad.overlayClose || null, label: "Close ad",
       ctx: { overlayClosed: true },
       reason: "Video par ad ka overlay hai, uska Close button click kar raha hun." };
-  if (ad.showing && ad.skipAvailable && ad.skip) {
+  if (ad.showing && ad.skipAvailable && (ad.skip || ad.blockerSkipAvailable)) {
     // One click, then WAIT for ad to clear — repeated clicks
     // + scrollIntoView scrolled page and held skip (Zain PC).
     if ((ctx.skipClicks || 0) >= 1 && (ctx.skipWaits || 0) < 3)
@@ -876,7 +887,12 @@ function unexpectedScreenDecision(snap, ctx) {
         reason: "Skip click kar diya, ad clear honay ka wait kar raha hun — scroll ya hold nahi karunga." };
     if ((ctx.skipClicks || 0) >= 3)
       return { type: "wait", ad: true, reason: "Skip teen dafa try kiya, ab ad khatam honay ka wait hai." };
-    return { type: "click", element: ad.skip, label: "Skip ad",
+    // Varied retry: first click by snapshot element, a repeat
+    // click goes through the label finder (fresh DOM search) —
+    // never the identical route that already failed to clear it.
+    return { type: "click",
+      element: (ctx.skipClicks || 0) >= 1 ? null : (ad.skip || null),
+      label: "Skip ad",
       ctx: { skipClicks: (ctx.skipClicks || 0) + 1, skipWaits: 0 },
       reason: "Ad chal raha hai aur Skip button dikh raha hai, ek click kar raha hun." };
   }
@@ -887,8 +903,8 @@ function unexpectedScreenDecision(snap, ctx) {
     // Countdown / unskippable: mute the ad (only if sound is
     // on and we have not muted already); unmuted again below
     // once the ad clears — user's own mute is never touched.
-    if (ad.mute && ad.muted === false && !ctx.adMuted)
-      return { type: "click", element: ad.mute, label: "Mute",
+    if ((ad.mute || ad.muted === false) && ad.muted === false && !ctx.adMuted)
+      return { type: "click", element: ad.mute || null, label: "Mute",
         ctx: { adMuted: true },
         reason: ad.countdownSeconds != null
           ? `Ad hai, Skip ${ad.countdownSeconds} second mein ayega — tab tak ad ki awaz band kar raha hun.`
@@ -903,8 +919,8 @@ function unexpectedScreenDecision(snap, ctx) {
           ? `Ad chal raha hai, takreeban ${ad.remainingSeconds} second bache hain — khatam honay ka wait hai, video abhi confirm nahi karunga.`
           : "Ad chal raha hai, Skip nahi dikha — khatam honay ka wait kar raha hun, video abhi confirm nahi karunga." };
   }
-  if (!ad.showing && ctx.adMuted && ad.unmute)
-    return { type: "click", element: ad.unmute, label: "Unmute",
+  if (!ad.showing && ctx.adMuted && (ad.unmute || ad.muted === true))
+    return { type: "click", element: ad.unmute || null, label: "Unmute",
       ctx: { adMuted: false },
       reason: "Ad khatam ho gaya, awaz wapas on kar raha hun." };
   const popup = findElement(snap,
@@ -1991,10 +2007,28 @@ async function skipAdStepByStep(adapter) {
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
     // Ad itself also "plays" with a Pause button — done only
     // once the ad is verifiably gone from the screen.
-    if (!youtubeAdState(snap).showing && (playing || (pause && !(snap.video && snap.video.paused === true))))
-      return { type: "done", reason: "Ad nahi hai, video chal raha hai — screen se confirm.",
+    if (!youtubeAdState(snap).showing && (playing || (pause && !(snap.video && snap.video.paused === true)))) {
+      // Playing means time advancing, not one paused=false read
+      // (buffering right after an ad reads paused=false frozen).
+      const t = snap.video && typeof snap.video.currentTime === "number"
+        ? snap.video.currentTime : null;
+      if (t != null && playing) {
+        if (ctx.playTimeAt == null || t < ctx.playTimeAt) {
+          ctx.playTimeAt = t;
+          return { type: "wait", reason: "Ad gaya, video ka time aage barh raha hai ya nahi confirm kar raha hun." };
+        }
+        if (t <= ctx.playTimeAt && (ctx.playFrozenWaits || 0) < 4) {
+          ctx.playFrozenWaits = (ctx.playFrozenWaits || 0) + 1;
+          return { type: "wait", reason: "Video ka time ruka dikh raha hai, phir parh kar confirm karunga." };
+        }
+        if (t <= ctx.playTimeAt)
+          return { type: "fail", reason: "Ad gaya lekin video ka time aage nahi barha.",
+            message: "The ad is gone but the video time is not advancing, so I won't claim it's playing. Press Play if it hasn't started." };
+      }
+      return { type: "done", reason: "Ad nahi hai, video chal raha hai aur time aage barha — screen se confirm.",
         message: ctx.sawAd ? "Ad skipped — your video is playing now."
           : "No ad was showing — your video is playing now." };
+    }
     if (play)
       return { type: "click", element: play, label: "Play",
         reason: "Video ruka hua hai, Play click kar raha hun." };
