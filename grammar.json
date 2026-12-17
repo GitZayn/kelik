@@ -1,6 +1,6 @@
 {
   "specVersion": "3.20",
-  "compilerVersion": "3.20.65",
+  "compilerVersion": "3.20.69",
   "language": "Kelik",
   "commands": [
     {
@@ -7929,6 +7929,7 @@
             "Store",
             "Restaurant",
             "HealthAndBeautyBusiness",
+            "ExerciseGym",
             "HomeAndConstructionBusiness",
             "AutomotiveBusiness",
             "EducationalOrganization",
@@ -9949,6 +9950,7 @@
     "Store",
     "Restaurant",
     "HealthAndBeautyBusiness",
+    "ExerciseGym",
     "HomeAndConstructionBusiness",
     "AutomotiveBusiness",
     "EducationalOrganization",
@@ -10030,6 +10032,7 @@
         "Store",
         "Restaurant",
         "HealthAndBeautyBusiness",
+        "ExerciseGym",
         "HomeAndConstructionBusiness",
         "AutomotiveBusiness",
         "EducationalOrganization",

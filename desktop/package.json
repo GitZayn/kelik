@@ -1,89 +1,102 @@
 {
+  "name": "kelik-desktop",
+  "version": "3.20.69",
+  "private": true,
+  "type": "module",
+  "main": "main.cjs",
+  "description": "Kelik desktop app \u2014 tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
   "author": "Zee Developers",
+  "homepage": "https://kelik.zee-developers.co.uk",
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^24.13.3"
+  },
   "build": {
     "appId": "uk.co.zee-developers.kelik",
-    "appImage": {
-      "artifactName": "Kelik-${version}-${arch}.${ext}"
-    },
-    "artifactName": "Kelik-${version}-${os}-${arch}.${ext}",
+    "productName": "Kelik",
     "asar": true,
     "directories": {
       "output": "release"
     },
-    "dmg": {
-      "artifactName": "Kelik-${version}-${arch}.${ext}"
-    },
     "files": [
-      "main.cjs",
-      "preload.cjs",
-      "server.cjs",
-      "package.json",
-      "assets/icon.png",
-      "execute.cjs",
       "agent-host.cjs",
       "browser-control.cjs",
       "browser-ua.cjs",
-      "click-finder.cjs",
-      "form-filler.cjs",
-      "step-browser.cjs",
-      "extension-bridge.cjs",
+      "business-app.cjs",
       "captcha.cjs",
-      "secure-password.cjs",
-      "google-routing.cjs",
+      "click-finder.cjs",
       "error-log.cjs",
+      "error-recovery.cjs",
+      "execute.cjs",
+      "extension-bridge.cjs",
+      "form-filler.cjs",
+      "game-2048.cjs",
+      "game-jigsaw.cjs",
+      "game-words-adapter.cjs",
+      "game-words.cjs",
+      "google-routing.cjs",
+      "learning-sync.cjs",
+      "main.cjs",
+      "music-beat.cjs",
+      "pc-terminal.cjs",
+      "pose-action.cjs",
+      "pose-retarget.cjs",
+      "preload.cjs",
+      "robot-server.cjs",
+      "robot-sim.cjs",
+      "secure-password.cjs",
+      "server.cjs",
+      "skydive.cjs",
+      "step-browser.cjs",
       "task-log.cjs",
       "task-manager.cjs",
+      "robot.html",
+      "motion-curves.json",
+      "assets/avatar/3d/ATTRIBUTION.md",
+      "assets/avatar/3d/LICENSE-ROCKETBOX.md",
+      "assets/avatar/3d/kelik-anims.glb",
+      "assets/avatar/3d/kelik-man.glb",
+      "assets/avatar/README.md",
+      "assets/avatar/arm_left_forearm.png",
+      "assets/avatar/arm_left_upper.png",
+      "assets/avatar/arm_right_forearm.png",
+      "assets/avatar/arm_right_upper.png",
+      "assets/avatar/full.png",
+      "assets/avatar/head.png",
+      "assets/avatar/kurta_lower.png",
+      "assets/avatar/leg_left_shin.png",
+      "assets/avatar/leg_left_thigh.png",
+      "assets/avatar/leg_right_shin.png",
+      "assets/avatar/leg_right_thigh.png",
+      "assets/avatar/manifest.json",
+      "assets/avatar/torso_upper.png",
+      "assets/icon.png",
+      "assets/words-wow-ATTRIBUTION.md",
+      "assets/words-wow.txt",
+      "vendor/avatar3d.js",
+      "vendor/mediapipe/LICENSE-mediapipe.txt",
+      "vendor/mediapipe/NOTICE.txt",
+      "vendor/mediapipe/face_landmarker.task",
+      "vendor/mediapipe/pose_landmarker_lite.task",
+      "vendor/mediapipe/vision_bundle.mjs",
+      "vendor/mediapipe/wasm/vision_wasm_internal.js",
+      "vendor/mediapipe/wasm/vision_wasm_internal.wasm",
       {
-        "filter": [
-          "**/*.js",
-          "*.js"
-        ],
         "from": "../dist",
-        "to": "kelik/dist"
+        "to": "kelik/dist",
+        "filter": [
+          "**/*.js"
+        ]
       },
-      "!**/*.map",
-      "business-app.cjs"
+      "!**/*.map"
     ],
-    "linux": {
-      "category": "Utility",
-      "description": "Tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
-      "executableName": "Kelik",
-      "icon": "assets/icon.png",
-      "synopsis": "Kelik Voice desktop app",
-      "target": [
-        "AppImage"
-      ]
-    },
-    "mac": {
-      "category": "public.app-category.productivity",
-      "extendInfo": {
-        "NSMicrophoneUsageDescription": "Kelik listens only when you tap the microphone button, so you can speak English commands."
-      },
-      "icon": "assets/icon.png",
-      "target": [
-        "dmg"
-      ]
-    },
-    "nsis": {
-      "artifactName": "Kelik-Setup-${version}.${ext}",
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "deleteAppDataOnUninstall": false,
-      "guid": "uk.co.zee-developers.kelik",
-      "include": "build/installer.nsh",
-      "oneClick": true,
-      "perMachine": false,
-      "runAfterFinish": true,
-      "shortcutName": "Kelik"
-    },
-    "productName": "Kelik",
-    "win": {
-      "executableName": "Kelik",
-      "icon": "assets/icon.png",
-      "target": [
-        "nsis"
-      ]
-    },
     "extraResources": [
       {
         "from": "../extension",
@@ -92,28 +105,39 @@
           "**/*"
         ]
       }
-    ]
-  },
-  "description": "Kelik desktop app \u2014 tap the microphone, speak English, Kelik answers out loud and asks permission before using your PC.",
-  "devDependencies": {
-    "electron": "^33.2.1",
-    "electron-builder": "^24.13.3"
-  },
-  "homepage": "https://kelik.zee-developers.co.uk",
-  "license": "SEE LICENSE IN LICENSE",
-  "main": "main.cjs",
-  "name": "kelik-desktop",
-  "private": true,
-  "scripts": {
-    "dist": "node make-icon.cjs && electron-builder",
-    "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage",
-    "dist:mac": "node make-icon.cjs && electron-builder --mac dmg",
-    "dist:win": "node make-icon.cjs && electron-builder --win nsis",
-    "icon": "node make-icon.cjs",
-    "pack": "node make-icon.cjs && electron-builder --dir",
-    "prestart": "node make-icon.cjs",
-    "start": "electron ."
-  },
-  "type": "module",
-  "version": "3.20.65"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "guid": "uk.co.zee-developers.kelik",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "Kelik-Setup-${version}.${ext}",
+      "shortcutName": "Kelik"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "assets/icon.png",
+      "category": "public.app-category.utilities",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Kelik uses your microphone so you can talk to it by voice.",
+        "NSCameraUsageDescription": "Kelik uses your camera only when you turn camera mode on."
+      }
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Utility"
+    }
+  }
 }

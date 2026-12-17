@@ -20,7 +20,7 @@
 export const SPEC_VERSION = "3.20";
 
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export const COMPILER_VERSION = "3.20.65";
+export const COMPILER_VERSION = "3.20.69";
 
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export const TARGETS: string[] = ["html", "canvas"];
@@ -116,6 +116,7 @@ export const BUSINESS_TYPES: string[] = [
   "Store",
   "Restaurant",
   "HealthAndBeautyBusiness",
+  "ExerciseGym",
   "HomeAndConstructionBusiness",
   "AutomotiveBusiness",
   "EducationalOrganization",
