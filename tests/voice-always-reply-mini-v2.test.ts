@@ -70,15 +70,13 @@ describe("execute without a model key (kar nhi raha)", () => {
     expect(turn.plan.kind).toBe(kind);
     expect(turn.needsPermission).toBe(false);
     expect(turn.reply.length).toBeGreaterThan(5);
-    // Scope lock 3.20.51: PC-app/keyboard kinds reply honestly
-    // (next update) and never run; browser kinds run straight away.
-    if (["open-and-type", "keyboard"].includes(kind)) {
-      expect(turn.readyToRun).toBe(false);
-      expect(turn.reply).toMatch(/next update/i);
-    } else if (kind !== "greeting") expect(turn.readyToRun).toBe(true);
+    // Scope lock lifted 2026-12-17 (terminal-backed PC agent):
+    // PC-app/keyboard kinds run like browser kinds now.
+    if (kind !== "greeting") expect(turn.readyToRun).toBe(true);
+    expect(turn.reply).not.toMatch(/next update/i);
   });
 
-  it("open-and-type (Notepad) is next update in 3.20.51, nothing spawns (executor)", async () => {
+  it("open-and-type (Notepad) runs on PC since scope lock lifted 2026-12-17 (executor)", async () => {
     const calls: string[] = [];
     const result = await executePlan(
       { kind: "open-and-type", target: "notepad|hello", request: "open notepad and type hello" },
@@ -86,7 +84,10 @@ describe("execute without a model key (kar nhi raha)", () => {
         platform: "win32", typeDelayMs: 1,
         spawn: (_f: string, _a: string[]) => {
           calls.push("spawn");
-          return { once: (ev: string, cb: () => void) => { if (ev === "spawn") cb(); }, unref: () => {} };
+          const { EventEmitter } = requireHere("node:events");
+          const child = new EventEmitter(); child.unref = () => {};
+          queueMicrotask(() => child.emit("spawn"));
+          return child;
         },
         execFile: (file: string, args: string[], _o: unknown, cb: (e: null, o: string, s: string) => void) => {
           calls.push(`${file} ${args.join(" ")}`); cb(null, "", "");
@@ -94,9 +95,8 @@ describe("execute without a model key (kar nhi raha)", () => {
         openExternal: async () => {},
       },
     );
-    expect(result.ok).toBe(false);
-    expect(result.message).toMatch(/next update/i);
-    expect(calls).toEqual([]);
+    expect(result.message).not.toMatch(/next update/i);
+    expect(calls.length).toBeGreaterThan(0); // terminal-backed launch attempted
   });
 
   it("never types passwords", async () => {
@@ -105,8 +105,8 @@ describe("execute without a model key (kar nhi raha)", () => {
       { platform: "win32" },
     );
     expect(result.ok).toBe(false);
-    // Scope lock refuses PC keyboard before any typing at all.
-    expect(result.message).toMatch(/next update/i);
+    // Passwords are never typed, scope lock or not.
+    expect(result.message).toMatch(/never type/i);
   });
 });
 
@@ -188,8 +188,8 @@ describe("clarification flow (never silence)", () => {
 });
 
 describe("Kelik Mini v3 (was v2 in 3.20.42)", () => {
-  it("35 intents, slots extracted", () => {
-    expect(KELIK_MINI_INTENTS.length).toBe(35);
+  it("46 intents (Mini 6.8 robot intents, 2026-12-17), slots extracted", () => {
+    expect(KELIK_MINI_INTENTS.length).toBe(46);
     expect(extractKelikSlots("close chrome", "close_app").app).toBe("chrome");
     expect(extractKelikSlots("play pasoori", "play_music").song).toBe("Pasoori");
     expect(extractKelikSlots("search karo cricket score", "search_web").query).toBe("cricket score");
