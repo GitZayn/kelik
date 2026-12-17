@@ -1,20 +1,20 @@
 # Kelik knowledge test report — PASS
 
-Generated: 2026-12-15T19:11:39.827Z by `node scripts/knowledge-eval.mjs`
+Generated: 2026-12-17T07:13:49.391Z by `node scripts/knowledge-eval.mjs`
 
 | | |
 |---|---|
 | Decision | **PASS** — knowledge gate green, release may proceed (other RELEASE.md checks still apply) |
-| Kelik version | 3.20.52 |
-| KB / corpus version | 3.20.52 (16 docs, 250 chunks) |
+| Kelik version | 3.20.69 |
+| KB / corpus version | 3.20.69 (16 docs, 254 chunks) |
 | Questions | 169 total (149 answerable, 20 no-answer) — **158 pass / 11 fail** |
 | Retrieval accuracy | top1 93.3% · top3 98.7% · **top5 99.3%** |
 | Source verification | **95.3%** citation doc+section+version match expected (doc 94.6%, section-keyword 53.7%, version 98%) |
 | Hallucination resistance | refused 100% of no-answer; fabricated citations 0 |
 | Old-vs-new doc conflict | **PASS** — retrieval pinned to current version (2.0.0 in test), stale/unversioned excluded and flagged |
 | Regression (old Zain questions) | 6/6 pass |
-| Latency | avg 19.567ms · p95 35.054ms per question (index build 25.1ms once) |
-| Dist freshness | built 2026-12-15T19:11:32.692Z |
+| Latency | avg 29.808ms · p95 78.572ms per question (index build 96ms once) |
+| Dist freshness | built 2026-12-17T07:13:28.582Z |
 
 ## Release gate (4 checks)
 
@@ -75,7 +75,7 @@ Generated: 2026-12-15T19:11:39.827Z by `node scripts/knowledge-eval.mjs`
 - `studio-builder-006` [missing-terms:AST printer] How does Kelik Studio save visual edits to a page? — expected: docs/BUILDER.md; top hits: docs/BUILDER.md, docs/BUILDER.md, docs/SPEC.md
 - `studio-builder-010` [missing-terms:H1|alt] What does Kelik engine QA check before deploy? — expected: docs/ENGINE.md; top hits: docs/ENGINE.md, docs/ENGINE.md, docs/ENGINE.md
 - `studio-builder-017` [missing-terms:does not authenticate] What does Kelik Studio role simulator do and not do? — expected: docs/BUILDER.md; top hits: docs/BUILDER.md, docs/BUILDER.md, docs/SPEC.md
-- `connectors-006` [missing-terms:Gmail read] What Gmail scope does the Kelik connector ask for? — expected: docs/CONNECTORS.md; top hits: docs/CONNECTORS.md, docs/CONNECTORS.md, README.md
+- `connectors-006` [missing-terms:Gmail read] What Gmail scope does the Kelik connector ask for? — expected: docs/CONNECTORS.md; top hits: docs/CONNECTORS.md, docs/CONNECTORS.md, docs/CONNECTORS.md
 - `connectors-007` [missing-terms:public_profile] What Facebook scope does the Kelik connector ask for? — expected: docs/CONNECTORS.md; top hits: docs/CONNECTORS.md, docs/CONNECTORS.md, README.md
 - `mini-012` [missing-terms:beats the shipped model] When is a new Kelik Mini candidate published from central learning? — expected: docs/KELIK-MINI.md, docs/TUTORIAL.md; top hits: docs/KELIK-MINI.md, docs/KELIK-MINI.md, docs/KELIK-MINI.md
 

@@ -45,7 +45,7 @@ SEED = 42
 # Aligned with the shipped weights/metrics version (model/kelik-mini-metrics.json).
 # Bump this only together with shipping new weights + metrics; a candidate
 # retrain must not silently claim a new version.
-MODEL_VERSION = "6.7.0"
+MODEL_VERSION = "6.8.0"
 EMBED_DIM = 64
 HIDDEN_DIM = 128
 EPOCHS = 60  # early stopping: 60 epochs beat 170 on real external held-out (80.2% vs 78.4%)
@@ -398,6 +398,19 @@ TEMPLATES: dict[str, list[str]] = {
         "i feel a bit low today", "dil udaas hai thoda",
         "what do you think about that", "tum kya kehte ho is bare mein",
     ],
+    # Robot commands (v6.8, own templates EN+Roman Urdu; full dataset
+    # + held-out families in model/candidate-v68/).
+    "robot_wave": ["wave karo", "haath hilao", "hath hilao", "wave your hand", "wave hello"],
+    "robot_raise_hand": ["haath uthao", "hath uthao", "raise your hand", "haath upar karo"],
+    "robot_nod": ["sar hilao", "nod karo", "nod your head", "haan mein sar hilao"],
+    "robot_walk": ["aage chalo", "walk karo", "walk forward", "chalna shuru karo"],
+    "robot_step": ["ek qadam uthao", "step lo", "take a step", "qadam badhao"],
+    "robot_turn": ["ghoom jao", "turn karo", "turn around", "mur jao"],
+    "robot_look": ["idhar udhar dekho", "look around", "meri taraf dekho", "upar dekho"],
+    "robot_sit": ["baith jao", "sit down", "baitho", "neeche baith jao"],
+    "robot_stand": ["khare ho jao", "stand up", "khara ho", "stand karo"],
+    "robot_stop": ["ruk jao", "stop karo", "bas ruk jao", "wahin ruk jao"],
+    "robot_learn": ["video se seekho", "dekh kar seekho", "watch and learn", "camera se seekho"],
     "unknown_noise": [
         "owner on a lan has leased", "gannett bowling alone",
         "kennedy also e", "galileo and loan", "it all in loan",
@@ -428,6 +441,9 @@ INTENT_DOMAINS = {
                    "stop_listening"],
     "conversation": ["greeting_help", "conversation_chat", "fix_problem",
                      "unknown_noise"],
+    "robot": ["robot_wave", "robot_raise_hand", "robot_nod", "robot_walk",
+              "robot_step", "robot_turn", "robot_look", "robot_sit",
+              "robot_stand", "robot_stop", "robot_learn"],
 }
 DOMAIN_OF = {intent: domain for domain, intents in INTENT_DOMAINS.items()
              for intent in intents}

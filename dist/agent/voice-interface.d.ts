@@ -18,6 +18,11 @@
 import { type LearnedCorrection } from "./learning.js";
 export { alternatePlanFor, applyLearned, applyLearnedRoute, isReplayRequest, learnCorrection, learnedRouteFor, parseCorrection, runWithAlternateRetry, shouldRetryAlternate, workflowToRepeat, type LearnedCorrection, } from "./learning.js";
 export { transferGuidance, transferReply } from "./transfer-learning.js";
+export { parse2048Command, scoreBoardDetection } from "./game-2048.js";
+import { type RouteDecision } from "./decision-router.js";
+export { routeDecision, routeLogLine, type RouteDecision, type RouteSurface } from "./decision-router.js";
+export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
+export { parseWordGameCommand } from "./game-words.js";
 export { parsePaintCommand } from "./painting.js";
 export { parseWorkCommand, runWorkCommand, parseReminder, summarizeFileText, summarizePdf, WorkMemoryStore } from "./work-memory.js";
 export { parseLeadsCommand, leadsPlan, runLeadsResearch, formatLeadsReport, loadLeadsMemory, saveLeadsMemory, setLeadStatus, canSend } from "./leads-research.js";
@@ -25,7 +30,7 @@ export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "conversation" | "question" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "pc-terminal" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "play-game" | "live-mode" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -50,6 +55,8 @@ export interface VoiceActionPlan {
      * opens Chrome itself.
      */
     destination?: "chrome" | "kelik-browser";
+    /** Decision routing: where this runs + why (Zain 2026-12-17). */
+    route?: RouteDecision;
 }
 /** Chrome named as a place ("in my chrome", "mere chrome pe",
  * "chrome mein …"), or named at all alongside another action. */
