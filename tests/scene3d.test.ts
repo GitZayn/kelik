@@ -56,3 +56,42 @@ describe("school/classroom + follow-ups (Zain screenshot 2026-12-17)", () => {
     expect(html).toContain("__kelikSceneReady");
   });
 });
+
+describe("car/road + requested objects (Zain screenshot 2026-12-17)", () => {
+  it("car in road is road template with car+road requested, never nature", () => {
+    const c = S.parseScene("Car in road");
+    expect(c.template).toBe("road");
+    expect(c.requested.map((r: any) => r.kind)).toEqual(expect.arrayContaining(["car", "road"]));
+    const r = S.handleCommand("3d car in road scene banao");
+    expect(r.scene.template).toBe("road");
+    expect(r.scene.html).toContain("function car(");
+    expect(r.scene.html).toContain("function roadStrip(");
+    expect(r.scene.html).toContain("__kelikSceneVerified");
+  });
+  it("objects/colors/count/place parsed per object, no leaking", () => {
+    const c = S.parseScene("3d scene with 2 trees and a blue house on the left");
+    const tree = c.requested.find((r: any) => r.kind === "tree");
+    const house = c.requested.find((r: any) => r.kind === "house");
+    expect(tree.count).toBe(2); expect(tree.color).toBeNull();
+    expect(house.count).toBe(1); expect(house.color).toBe(0x2878ff); expect(house.place).toBe("left");
+    const u = S.parseScene("3d paanch phool aur ek billi banao");
+    expect(u.requested.find((r: any) => r.kind === "flower").count).toBe(5);
+    expect(u.requested.find((r: any) => r.kind === "cat").count).toBe(1);
+    const car = S.parseScene("3d red car on road banao");
+    expect(car.requested.find((r: any) => r.kind === "car").color).toBe(0xe63946);
+    expect(car.requested.find((r: any) => r.kind === "road").color).toBeNull();
+    expect(S.parseScene("3d traffic with 3 cars").requested.find((r: any) => r.kind === "car").count).toBe(3);
+    expect(S.parseScene("3d do gariyan sarak par").requested.find((r: any) => r.kind === "car").count).toBe(2);
+  });
+  it("many prompts verify before showing", () => {
+    const prompts = ["3d car in road", "3d yellow bus and traffic light", "3d elephant and boat banao",
+      "3d scene with a rainbow and 3 stars", "3d neeli gari sarak par banao", "3d truck on highway",
+      "3d horse and 2 trees", "3d cake and balloons".replace(" balloons", " ball"), "3d plane and sun"];
+    for (const p of prompts) {
+      const r = S.handleCommand(p);
+      expect(r, p).not.toBeNull();
+      expect(r.kind, p).toBe("scene3d");
+      expect(S.verifyScene(S.parseScene(p), r.scene.html).ok, p).toBe(true);
+    }
+  });
+});

@@ -147,7 +147,7 @@ async function kelikClickByLabel(want) {
   ].join(",");
 
   var scanned = 0;
-  var MAX_SCAN = 2500;
+  var MAX_SCAN = 9000;
   var collect = function (root, out, depth) {
     if (depth > 6 || scanned > MAX_SCAN) return out;
     try {
@@ -244,6 +244,19 @@ async function kelikClickByLabel(want) {
       var href = String(e.href || (e.getAttribute && e.getAttribute("href")) || "");
       if (/youtube\.com\/?($|[?#])/.test(href) || e.id === "logo") best = Math.max(best, 92);
     }
+    // Exact card/project/repo (Zain PC: kelik project visible
+    // but click failed; open vercel landed About/Pricing):
+    // href slug segment + heading exact beats nav/footer text.
+    try {
+      var href2 = String(e.href || (e.getAttribute && e.getAttribute("href")) || "");
+      var slug = W.replace(/ /g, "-");
+      if (href2 && new RegExp("/" + slug + "([/?#]|$)").test(href2.toLowerCase())) best = Math.max(best, 118);
+      var head = e.querySelector && e.querySelector("h1,h2,h3,h4,[class*='title' i]");
+      if (head && norm(head.innerText || head.textContent) === W) best = Math.max(best, 116);
+      var chrome = e.closest && e.closest("header,footer,nav,[role='navigation'],[role='banner'],[role='contentinfo']");
+      if (chrome && !/^(about|pricing|sign in|log in|home|docs|features|products|solutions|resources|contact)$/.test(W)) best -= 35;
+      if (e.closest && e.closest("main,[role='main']")) best += 8;
+    } catch (err) {}
     if (best < 0) return -1;
     if (!renderable(e)) return -1;
     if (inViewport(e)) best += 10;
@@ -339,6 +352,28 @@ async function kelikClickByLabel(want) {
   } catch (e) { stateAfter = "gone"; }
   var verified = before.url !== after.url || before.title !== after.title
     || before.hash !== after.hash || stateBefore !== stateAfter;
+  // Retry varied, never blind: keyboard Enter on the exact
+  // focused element, then the link's own href (same site).
+  if (!verified) {
+    try {
+      target.focus && target.focus();
+      ["keydown","keyup"].forEach(function (type) {
+        target.dispatchEvent(new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+      });
+    } catch (e) {}
+    await wait(700);
+    after = snapFn ? snapFn() : after;
+    verified = before.url !== after.url || before.title !== after.title || before.hash !== after.hash;
+  }
+  if (!verified) {
+    var link = (target.closest && target.closest("a[href]")) || (el.closest && el.closest("a[href]"));
+    if (link && link.href && new URL(link.href).origin === location.origin) {
+      location.href = link.href;
+      await wait(700);
+      after = snapFn ? snapFn() : after;
+      verified = before.url !== after.url;
+    }
+  }
   try { window.__kelikLastClick = { want: W, found: true, label: label, verified: verified }; } catch (e) {}
   return { clicked: true, verified: verified, found: true, label: label, cursorMoved: true };
 }

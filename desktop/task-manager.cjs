@@ -35,7 +35,7 @@ function createTaskManager() {
     };
   }
 
-  function begin(label, chatId, key) {
+  function begin(label, chatId, key, clientId) {
     seq += 1;
     const controller = new AbortController();
     const task = {
@@ -44,6 +44,7 @@ function createTaskManager() {
       // this chat's task, never another chat's running work.
       chatId: chatId || null,
       key: key || "",
+      clientId: clientId || null,
       label: String(label || "").slice(0, 120),
       controller,
       signal: controller.signal,
@@ -99,13 +100,21 @@ function createTaskManager() {
     return null;
   }
 
+  function cancelByClientId(clientId, reason) {
+    if (!clientId) return null;
+    for (const t of active.values()) {
+      if (t.clientId === clientId && !t.controller.signal.aborted) return cancel(t.id, reason || "stop");
+    }
+    return null;
+  }
+
   function finish(task) {
     if (task) active.delete(task.id);
   }
 
   function status() {
     return [...active.values()].map((t) => ({
-      id: t.id, label: t.label, chatId: t.chatId, startedAt: t.startedAt,
+      id: t.id, label: t.label, chatId: t.chatId, clientId: t.clientId, startedAt: t.startedAt,
       cancelled: t.controller.signal.aborted, cancelReason: t.cancelReason || undefined,
     }));
   }
@@ -114,6 +123,7 @@ function createTaskManager() {
     begin,
     cancel,
     cancelCurrent,
+    cancelByClientId,
     cancelOthers,
     findRunning,
     finish,

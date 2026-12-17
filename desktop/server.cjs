@@ -617,7 +617,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         // queued/in-flight Chrome extension commands, so it
         // cannot act after the user said stop.
         const stopped = typeof d.taskId === "number"
-          ? tasks.cancel(d.taskId, "stop") : tasks.cancelCurrent("stop", d.chatId || null);
+          ? tasks.cancel(d.taskId, "stop")
+          : d.clientTaskId && typeof tasks.cancelByClientId === "function"
+            ? tasks.cancelByClientId(String(d.clientTaskId), "stop")
+            : tasks.cancelCurrent("stop", d.chatId || null);
         if (stopped && options.extensionBridge
             && typeof options.extensionBridge.cancelTask === "function") {
           try { options.extensionBridge.cancelTask(stopped.id); } catch {}
@@ -789,7 +792,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const question = String(data.text || "").slice(0, 500);
           const token = accountToken();
           data.chatId = resolveChatId(data.chatId || null, false);
-          task = tasks.begin("image: " + question, data.chatId);
+          task = tasks.begin("image: " + question, data.chatId, "", data.clientTaskId || null);
           const result = await withTimeout(
             options.describeImage(data.image || {}, question, token, task.signal), 90000, "Image reading");
           if (task.cancelled()) {
@@ -837,7 +840,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const data = JSON.parse(body || "{}");
           const prompt = String(data.prompt || "").trim().slice(0, 300);
           if (prompt.length < 3) { json(res, 200, { ok: false, reply: "Tell me what to paint." }); return; }
-          task = tasks.begin("paint: " + prompt, data.chatId || null);
+          task = tasks.begin("paint: " + prompt, data.chatId || null, "", data.clientTaskId || null);
           const made = await withTimeout(
             options.paintImage(prompt, accountToken(), task.signal), 150000, "Painting image");
           if (task.cancelled()) {
@@ -949,7 +952,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // Previous tasks keep running in their own tabs.
           // Permission answers continue THIS chat's task.
           task = isAnswer ? (tasks.current(data.chatId) || tasks.begin("permission-answer", data.chatId))
-            : tasks.begin(typeof data.text === "string" ? data.text : "command", data.chatId, dupKey);
+            : tasks.begin(typeof data.text === "string" ? data.text : "command", data.chatId, dupKey, data.clientTaskId || null);
           data.__task = task;
           // Conversation context: THIS chat's turns only.
           let chatTurns = [];
@@ -1338,6 +1341,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const runOnce = async (plan) => {
                 if (task.cancelled()) return task.result();
                 plan.__task = task;
+                if (data.tabChoice === "same" || data.tabChoice === "new") plan.__tabChoice = data.tabChoice;
                 // Harness approval token: issued here, in code,
                 // only because the voice permission flow already
                 // got the user's yes for this scoped plan (readyToRun

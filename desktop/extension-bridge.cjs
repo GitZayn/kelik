@@ -295,7 +295,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.4");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.5");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -512,7 +512,8 @@ function createExtensionBridge(options = {}) {
       const cur = await snapshot(cmd).catch(() => null);
       const wantHost = (() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
       const curPath = (() => { try { return new URL(cur.url).pathname; } catch { return "/"; } })();
-      if (cur && wantHost && hostMatches(cur.url,wantHost)
+      const marketingPath = /^\/(about|pricing|docs|features|products|solutions|resources|blog|contact|enterprise|customers)(\/|$)/i.test(curPath);
+      if (cur && wantHost && hostMatches(cur.url,wantHost) && !marketingPath
           && (!cmd.freshTab || curPath !== "/"))
         return { ok: true, verified: true, layer: "structure", reused: true, page: cur,
           message: `Already on ${cur.title || cmd.url} in your Chrome — working on this tab, no reload.` };
@@ -679,7 +680,7 @@ function createExtensionBridge(options = {}) {
     }
     // Zain rule: Kelik works in its OWN tab (Kelik group);
     // user tabs untouched unless explicitly "current/this tab".
-    const explicitCurrentTab = Boolean(plan.resumeState)
+    const explicitCurrentTab = Boolean(plan.resumeState) || plan.__tabChoice === "same"
       || /\b(current|this|isi|is) tab\b/i.test(String(plan.request || ""));
     // One task at a time: this plan's task signal cancels every
     // step when a newer command arrives. First site-open of a

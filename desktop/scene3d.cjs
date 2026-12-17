@@ -17,7 +17,87 @@ const TEMPLATES = {
   night:    { label: "Night",    sky: 0x0b1026, fog: 0x141b3d, ground: 0x2e4a3a, base: 0x3e2f4f, accent: 0xffd166, roof: 0x5e60ce, wall: 0xe8e6ff },
   school:   { label: "School",   sky: 0xbfe3ff, fog: 0xd8f0ff, ground: 0x7ec850, base: 0x8a5a3b, accent: 0xffb703, roof: 0x4361ee, wall: 0xfff3d6 },
   classroom:{ label: "Classroom",sky: 0xf3e5d8, fog: 0xf3e5d8, ground: 0xb08968, base: 0x6f4e37, accent: 0x2a9d8f, roof: 0x9c6644, wall: 0xf7ead9 },
+  road:     { label: "Road",     sky: 0xbfe3ff, fog: 0xd8f0ff, ground: 0x7ec850, base: 0x8a5a3b, accent: 0xef476f, roof: 0x4361ee, wall: 0xfff3d6 },
 };
+const CAR_COLORS = { red:0xe63946, laal:0xe63946, blue:0x2878ff, neela:0x2878ff, neeli:0x2878ff,
+  green:0x2a9d8f, hara:0x2a9d8f, yellow:0xffb703, peela:0xffb703, peeli:0xffb703,
+  orange:0xff8500, narangi:0xff8500, black:0x22252a, kala:0x22252a, white:0xf8f9fa, safed:0xf8f9fa,
+  pink:0xff8fab, gulabi:0xff8fab, purple:0x7b2cbf, jamni:0x7b2cbf };
+/* Requested objects: kind + count + colour + place, EN/Roman Urdu.
+   Jo manga hai wahi banna chahiye — verifyScene() dikhane se pehle
+   har requested object ki maujoodgi check karta hai. */
+const OBJECT_WORDS = [
+  ["traffic-light", /\b(traffic light|signal)\b/],
+  ["car", /\b(cars?|gari|gaari|gariyan|gaariyan|vehicle|vehicles)\b/],
+  ["bus", /\b(bus|buses)\b/], ["truck", /\b(trucks?|lorry|lorries)\b/],
+  ["road", /\b(roads?|sarak|sadak|highway|motorway)\b/],
+  ["house", /\b(houses?|home|ghar|cottage|building|buildings)\b/],
+  ["tree", /\b(trees?|darakht|darakhton)\b/],
+  ["pond", /\b(pond|talab)\b/], ["lake", /\b(lake|jheel)\b/],
+  ["mountain", /\b(mountains?|pahad|pahar|hills?)\b/],
+  ["lamp", /\b(lamps?|lanterns?|street ?lights?)\b/],
+  ["bridge", /\b(bridges?|pul)\b/], ["train", /\b(trains?)\b/],
+  ["cat", /\b(cats?|billi|kitten)\b/], ["dog", /\b(dogs?|kutta|puppy)\b/],
+  ["rabbit", /\b(rabbits?|bunny|khargosh)\b/],
+  ["flower", /\b(flowers?|phool|gulab|roses?|tulips?)\b/],
+  ["boat", /\b(boats?|kashti|ship)\b/], ["plane", /\b(planes?|airplane|jahaz|jet)\b/],
+  ["sun", /\b(sun|sooraj|suraj)\b/], ["moon", /\b(moon|chand)\b/],
+  ["star", /\b(stars?|sitare|sitaray)\b/], ["rainbow", /\b(rainbow|dhanak)\b/],
+  ["bird", /\b(birds?|chirya|parinda)\b/], ["elephant", /\b(elephants?|hathi)\b/],
+  ["horse", /\b(horses?|ghora|ghoda)\b/], ["fish", /\b(fish|machli|machhli)\b/],
+  ["chair", /\b(chairs?|kursi)\b/], ["table", /\b(tables?|mez)\b/],
+  ["ball", /\b(balls?|gend)\b/], ["cake", /\b(cakes?)\b/],
+  ["book", /\b(books?|kitab|kitabein)\b/], ["snowman", /\b(snowman|barf ka aadmi)\b/],
+  ["stall", /\b(stalls?|thela)\b/],
+];
+const NUM_WORDS = { ek:1, one:1, a:1, an:1, do:2, two:2, teen:3, three:3, char:4, chaar:4, four:4,
+  panch:5, paanch:5, five:5, chhe:6, six:6, saat:7, seven:7, aath:8, eight:8, nau:9, nine:9, das:10, ten:10 };
+function parseRequested(raw) {
+  const t = String(raw || "").replace(/\b3d\b/g, " ");
+  const out = [];
+  for (const [kind, re] of OBJECT_WORDS) {
+    const m = re.exec(t);
+    if (!m) continue;
+    /* Sirf apna hissa: "2 trees and a blue house" mein 2 sirf trees ka. */
+    const before = t.slice(Math.max(0, m.index - 42), m.index).split(/,|\b(?:and|aur)\b/).pop();
+    const after = t.slice(m.index, m.index + 42).split(/,|\b(?:and|aur)\b/)[0];
+    let count = 1;
+    const nearBefore = before.trim().split(/\s+/).slice(-3).join(" ");
+    const numM = /\b(\d+)\b[^,]*$/.exec(nearBefore);
+    const wordM = /\b(ek|one|do|two|teen|three|char|chaar|four|panch|paanch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten)\b[^,]*$/.exec(nearBefore);
+    if (numM) count = Math.min(12, parseInt(numM[1], 10) || 1);
+    else if (wordM) count = NUM_WORDS[wordM[1]] || 1;
+    else if (/\b(cars|trees|houses|flowers|stars|books|chairs|birds|vehicles|gariyan|gaariyan)\b/.test(m[0])) count = 3;
+    let color = null;
+    for (const w of Object.keys(CAR_COLORS)) {
+      if (new RegExp("\\b" + w + "\\b[^,]*$").test(before.trim().split(/\s+/).slice(-2).join(" ")) || new RegExp("^[^,]*\\b" + w + "\\b").test(after.slice(m[0].length))) { color = CAR_COLORS[w]; break; }
+    }
+    let place = "center";
+    const ctx = before + " " + after;
+    if (/\b(on the road|road par|road pe|sarak par)\b/.test(ctx) && (kind === "car" || kind === "bus" || kind === "truck")) place = "road";
+    else if (/\b(left|bayen|baayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-left" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-left" : "left";
+    else if (/\b(right|dayen|daayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-right" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-right" : "right";
+    else if (/\b(front|samne|aage)\b/.test(ctx)) place = "front";
+    else if (/\b(back|peeche|pichhe|behind)\b/.test(ctx)) place = "back";
+    else if (kind === "car" || kind === "bus" || kind === "truck") place = "road";
+    out.push({ kind, count, color, place });
+  }
+  return out;
+}
+/* Dikhane se pehle check: har requested kind ka builder runtime mein
+   hai ya nahi. Missing ho to caller generic top-up ke sath rebuild
+   karta hai; phir bhi na ho to scene nahi dikhta, sach batata hai. */
+function verifyScene(cfg, html) {
+  const missing = [];
+  for (const r of cfg.requested || []) {
+    const marker = r.kind === "car" || r.kind === "bus" || r.kind === "truck" ? "function car("
+      : r.kind === "road" ? "function roadStrip("
+      : r.kind === "traffic-light" ? "function trafficLight("
+      : "genericObject";
+    if (!html.includes(marker) || !html.includes(JSON.stringify(r.kind))) missing.push(r.kind);
+  }
+  return { ok: missing.length === 0, missing };
+}
 const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const urdu = (t) => /\b(bana|banao|karo|chahiye|meri|mera|chhoti|choti|ghar|dukan|bazaar|raat|bagh|kamra|ki|ka|ke|ek)\b/i.test(t || "");
 
@@ -25,6 +105,7 @@ function parseScene(prompt) {
   const t = String(prompt || "").toLowerCase();
   let template = "nature";
   if (/\b(class ?room|classroom|jammat|darja)\b/.test(t)) template = "classroom";
+  else if (/\b(car|cars|gari|gaari|vehicle|vehicles|road|roads|sarak|sadak|highway|motorway|traffic|bus|truck|lorry|van|motorcycle|bike|driving|drive)\b/.test(t)) template = "road";
   else if (/\b(school|madrasa|college|university|playground)\b/.test(t)) template = "school";
   else if (/\b(night|raat|stars?|sitare|moon|chand|observatory|galaxy|space)\b/.test(t)) template = "night";
   else if (/\b(interior|room|kamra|living|bedroom|kitchen|study|fireplace|sofa|library|andar)\b/.test(t)) template = "interior";
@@ -42,13 +123,22 @@ function parseScene(prompt) {
     cat: has(/\b(cat|billi|kitten|dog|kutta|bunny|rabbit|khargosh)\b/),
     snow: has(/\b(snow|barf|winter|sardi)\b/),
     flowers: has(/\b(flower|flowers|phool|gulab|rose|tulip)\b/) || template === "nature",
+    car: has(/\b(car|cars|gari|gaari|vehicle|vehicles|bus|truck|lorry|van|motorcycle|bike)\b/) || template === "road",
+    road: has(/\b(road|roads|sarak|sadak|highway|motorway|street|gali|traffic)\b/) || template === "road",
+    traffic: has(/\b(traffic|cars|vehicles|gariyan|gaariyan)\b/),
+    bus: has(/\b(bus)\b/),
+    truck: has(/\b(truck|lorry)\b/),
   };
+  const colorWord = Object.keys(CAR_COLORS).find((w) => new RegExp("\\b" + w + "\\b").test(t));
+  const requested = parseRequested(t);
+  const carReq = requested.find((r) => r.kind === "car" || r.kind === "bus" || r.kind === "truck");
+  const carColor = (carReq && carReq.color) || (colorWord ? CAR_COLORS[colorWord] : 0xe63946);
   let title = String(prompt || "My 3D scene")
     .replace(/^(please\s+)?(make|create|build|banao|bana do|bana)\s+(me\s+)?(a\s+|ek\s+)?/i, "")
     .replace(/\b(3d|three\.?js|scene|diorama|bana do|banao|bana|dikhao|wali|wala|ko|ki|ka|ek|mein|main)\b/gi, "").replace(/\s+/g, " ").trim();
   if (!title || title.length < 3) title = TEMPLATES[template].label + " diorama";
   title = title.charAt(0).toUpperCase() + title.slice(1, 60);
-  return { prompt: String(prompt || ""), template, title, objects, palette: TEMPLATES[template] };
+  return { prompt: String(prompt || ""), template, title, objects, requested, carColor, palette: TEMPLATES[template] };
 }
 
 /* Runtime JS embedded in the generated HTML. Uses global THREE. */
@@ -72,6 +162,7 @@ sun.shadow.camera.left=-12;sun.shadow.camera.right=12;sun.shadow.camera.top=12;s
 scene.add(sun);
 var world=new THREE.Group();scene.add(world);
 var anim=[];
+var REG={};function reg(k,n){REG[k]=(REG[k]||0)+(n||1)}window.__kelikSceneObjects=REG;
 function mat(c,r){return new THREE.MeshStandardMaterial({color:c,roughness:r==null?.85:r,metalness:.02})}
 function add(geo,c,x,y,z,parent){var m=new THREE.Mesh(geo,mat(c));m.position.set(x||0,y||0,z||0);m.castShadow=true;m.receiveShadow=true;(parent||world).add(m);return m}
 function box(w,h,d,c,x,y,z,p){return add(new THREE.BoxGeometry(w,h,d),c,x,y,z,p)}
@@ -81,12 +172,12 @@ function cone(r,h,c,x,y,z,p,seg){return add(new THREE.ConeGeometry(r,h,seg||24),
 /* toybox base */
 cyl(6.4,6.9,1.1,CFG.palette.base,0,-.55,0,world,48);
 cyl(6.4,6.4,.28,CFG.objects.snow?0xf4f8ff:CFG.palette.ground,0,.1,0,world,48);
-function tree(x,z,s,pine){var g=new THREE.Group();g.position.set(x,.2,z);world.add(g);
+function tree(x,z,s,pine){reg("tree");var g=new THREE.Group();g.position.set(x,.2,z);world.add(g);
  cyl(.13*s,.18*s,1.1*s,0x7a4a2b,0,.55*s,0,g);
  if(pine){cone(1.05*s,2.3*s,0x2e7d4f,0,2*s,0,g);cone(.75*s,1.7*s,0x35965f,0,2.9*s,0,g)}
  else{sph(1.05*s,0x3fae5a,0,1.9*s,0,g);sph(.7*s,0x57c46e,.65*s,1.45*s,.25*s,g);sph(.62*s,0x2f9e4f,-.62*s,1.5*s,-.2*s,g)}
  anim.push({o:g,k:"sway",p:Math.random()*6});return g}
-function house(x,z,ry,wall,roof,big){var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
+function house(x,z,ry,wall,roof,big){reg("house");var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
  var w=big?3.2:2.3,h=big?2.3:1.8,d=big?2.7:2.1;
  box(w,h,d,wall,0,h/2,0,g);
  var r=cone(Math.max(w,d)*.78,1.25,roof,0,h+.6,0,g,4);r.rotation.y=Math.PI/4;r.scale.z=d/w;
@@ -96,25 +187,109 @@ function house(x,z,ry,wall,roof,big){var g=new THREE.Group();g.position.set(x,.2
  box(.34,.8,.34,0xb08968,w*.32,h+1.05,-d*.2,g);
  if(CFG.template==="market"){var aw=box(w*.92,.09,1,CFG.palette.accent,0,1.32,d/2+.48,g);aw.rotation.x=-.28}
  return g}
-function lamp(x,z){var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
+function lamp(x,z){reg("lamp");var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
  cyl(.06,.08,1.7,0x374151,0,.85,0,g);var bulb=sph(.24,0xffd166,0,1.85,0,g);
  bulb.material.emissive=new THREE.Color(0xffaa33);bulb.material.emissiveIntensity=1.4;
  var pl=new THREE.PointLight(0xffc266,CFG.template==="night"?14:5,7);pl.position.set(0,1.9,0);g.add(pl);
  anim.push({o:bulb,k:"glow",p:Math.random()*6});return g}
-function critter(x,z){var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
+function critter(x,z){reg("cat");var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
  sph(.42,0xffffff,0,.42,0,g);sph(.3,0xffffff,0,.92,.08,g);
  cone(.13,.3,0xffc2d4,-.17,1.22,0,g);cone(.13,.3,0xffc2d4,.17,1.22,0,g);
  sph(.05,0x222222,-.11,.97,.34,g);sph(.05,0x222222,.11,.97,.34,g);
  sph(.045,0xff8fab,0,.88,.37,g);
  var tail=cyl(.05,.05,.55,0xffffff,.38,.55,-.3,g);tail.rotation.z=-.8;
  anim.push({o:g,k:"bob",p:0});return g}
-function stall(x,z,ry,c){var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry;world.add(g);
+function stall(x,z,ry,c){reg("stall");var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry;world.add(g);
  box(1.9,.85,1,0xa9744f,0,.43,0,g);
  [-.85,.85].forEach(function(px){cyl(.05,.05,1.7,0x7a4a2b,px,.85,.42,g);cyl(.05,.05,1.7,0x7a4a2b,px,.85,-.42,g)});
  var top=box(2.2,.1,1.35,c,0,1.78,0,g);top.rotation.x=.12;
  for(var i=0;i<5;i++)sph(.16,[0xff5964,0xffd166,0x6ee7a0,0xff9f68,0xc39bff][i],-.65+i*.33,1.02,.18,g);
  return g}
-if(CFG.template==="classroom"){
+function car(x,z,ry,color,kind){reg(kind==="bus"?"bus":kind==="truck"?"truck":"car");reg("vehicle");
+ var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
+ var L=kind==="bus"?3.4:kind==="truck"?3.1:2.5,W=1.15;
+ if(kind==="truck"){box(1.05,.95,W,color,L/2-.55,.78,0,g);box(1.7,1.25,W,0xf8f9fa,-.55,.95,0,g);
+  box(.07,.5,.95,0xbfe8ff,L/2-.01,1.02,0,g)}
+ else if(kind==="bus"){box(L,1.25,W,color,0,.95,0,g);box(L*.92,.48,W+.04,0xbfe8ff,0,1.28,0,g);
+  box(.07,.62,.95,0xbfe8ff,L/2+.01,1.1,0,g)}
+ else{box(L,.55,W,color,0,.58,0,g);box(L*.52,.52,W*.88,color,-.08,1.08,0,g);
+  box(L*.46,.4,W*.92,0xbfe8ff,-.08,1.12,0,g);box(.5,.16,W*.9,color,L/2-.28,.82,0,g)}
+ var wheels=[];
+ [[L/2-.48,W/2],[L/2-.48,-W/2],[-L/2+.48,W/2],[-L/2+.48,-W/2]].forEach(function(p){
+  var wh=cyl(.34,.34,.22,0x1f2430,p[0],.34,p[1],g,24);wh.rotation.x=Math.PI/2;wheels.push(wh);
+  var hub=cyl(.15,.15,.24,0xd7dde8,p[0],.34,p[1],g,18);hub.rotation.x=Math.PI/2;wheels.push(hub)});
+ [-.34,.34].forEach(function(off){var hl=sph(.11,0xfff3b0,L/2+.02,.62,off,g);
+  hl.material.emissive=new THREE.Color(0xffdf8a);hl.material.emissiveIntensity=1.2;
+  box(.06,.14,.22,0xff2e4d,-L/2-.02,.62,off,g)});
+ box(.12,.16,W*.92,0x374151,L/2+.03,.34,0,g);box(.12,.16,W*.92,0x374151,-L/2-.03,.34,0,g);
+ g.userData.wheels=wheels;return g}
+function roadStrip(z){reg("road");var g=new THREE.Group();g.position.set(0,.24,z||.7);world.add(g);
+ box(12.6,.09,3.1,0x333943,0,.05,0,g);
+ box(12.6,.12,.42,0xd8d3c3,0,.06,1.78,g);box(12.6,.12,.42,0xd8d3c3,0,.06,-1.78,g);
+ for(var i=0;i<9;i++)box(.72,.035,.16,0xffffff,-5.2+i*1.3,.115,0,g);
+ box(12.6,.03,.1,0xffd166,0,.11,1.38,g);box(12.6,.03,.1,0xffd166,0,.11,-1.38,g);
+ for(var c=0;c<5;c++)box(.42,.035,2.5,0xffffff,3.55+c*.0,.12,0,g).position.x=3.1+c*.55;
+ return g}
+function trafficLight(x,z){reg("traffic-light");var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
+ cyl(.06,.08,2.3,0x374151,0,1.15,0,g);box(.42,1.05,.3,0x22252a,0,2.55,0,g);
+ [[0xff2e4d,2.88],[0xffb703,2.55],[0x2ee66b,2.22]].forEach(function(L){
+  var b=sph(.13,L[0],0,L[1],.17,g);b.material.emissive=new THREE.Color(L[0]);b.material.emissiveIntensity=L[0]===0x2ee66b?1.6:.35});
+ return g}
+function genericObject(kind,x,z,color){var c=color||0xef476f;
+ if(kind==="tree")return tree(x,z,.9);
+ if(kind==="house")return house(x,z,0,CFG.palette.wall,color||CFG.palette.roof);
+ if(kind==="lamp")return lamp(x,z);
+ if(kind==="cat"||kind==="dog"||kind==="rabbit"){reg(kind);return critter(x,z)}
+ if(kind==="car"||kind==="bus"||kind==="truck")return car(x,z,0,color||CFG.carColor,kind);
+ if(kind==="road")return roadStrip(z);
+ if(kind==="traffic-light")return trafficLight(x,z);
+ reg(kind);var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
+ if(kind==="flower"){cyl(.035,.035,.55,0x2e7d4f,0,.28,0,g);sph(.17,c,0,.66,0,g);sph(.09,0xffd166,0,.78,0,g)}
+ else if(kind==="pond"||kind==="lake"){var p=cyl(1.25,1.25,.09,0x4cc9f0,0,.06,0,g,36);p.material.roughness=.15}
+ else if(kind==="mountain"){cone(1.5,2.4,0x8d99ae,0,1.2,0,g);cone(.6,.95,0xffffff,0,2.15,0,g)}
+ else if(kind==="bridge"){box(2.6,.2,.9,0xa9744f,0,.55,0,g);box(2.6,.1,.08,0x7a4a2b,0,.95,.42,g);box(2.6,.1,.08,0x7a4a2b,0,.95,-.42,g)}
+ else if(kind==="train"){box(2.2,.85,.95,c,0,.75,0,g);box(.8,.7,.9,0xffd166,1.45,.85,0,g);
+  [-.8,0,.8,1.45].forEach(function(wx){var wh=cyl(.24,.24,.12,0x222222,wx,.25,.5,g,20);wh.rotation.x=Math.PI/2})}
+ else if(kind==="boat"){box(1.9,.45,.8,c,0,.35,0,g);cyl(.05,.05,1.5,0x7a4a2b,0,1.1,0,g);
+  var sail=cone(.62,1.25,0xffffff,.32,1.25,0,g,3);sail.scale.z=.18}
+ else if(kind==="plane"){var body=cyl(.32,.38,2.3,c,0,.9,0,g,20);body.rotation.z=Math.PI/2;
+  box(.7,.08,2.3,0xdbeafe,-.1,.95,0,g);box(.45,.65,.08,c,-1.15,1.25,0,g);sph(.3,0xbfe8ff,1.05,.95,0,g)}
+ else if(kind==="sun"){var sn=sph(.75,0xffd166,0,3.6,0,g);sn.material.emissive=new THREE.Color(0xffaa33);sn.material.emissiveIntensity=1.2}
+ else if(kind==="moon"){var mn=sph(.6,0xfff3b0,0,3.5,0,g);mn.material.emissive=new THREE.Color(0xffdf8a);mn.material.emissiveIntensity=.8}
+ else if(kind==="star"){var st=sph(.22,0xfff3b0,0,3.2,0,g);st.material.emissive=new THREE.Color(0xffdf8a);st.material.emissiveIntensity=1.4}
+ else if(kind==="rainbow"){var cols=[0xef476f,0xffb703,0x57c46e,0x4cc9f0,0x7b2cbf];
+  for(var ri=0;ri<5;ri++){var tor=add(new THREE.TorusGeometry(2.5-ri*.22,.11,10,36,Math.PI),cols[ri],0,.3,0,g)}}
+ else if(kind==="bird"){sph(.34,c,0,1.5,0,g);sph(.22,0xffffff,.3,1.72,0,g);cone(.11,.3,0xffb703,.58,1.7,0,g).rotation.z=-Math.PI/2;
+  var w1=box(.75,.07,.34,c,-.15,1.72,.38,g);w1.rotation.x=.5;var w2=box(.75,.07,.34,c,-.15,1.72,-.38,g);w2.rotation.x=-.5}
+ else if(kind==="elephant"){sph(.75,0x9db4c8,0,.85,0,g);sph(.5,0x9db4c8,.78,1.05,0,g);
+  cyl(.13,.09,.85,0x9db4c8,1.22,.65,0,g);sph(.34,0xb8cadd,.55,1.12,.42,g);
+  [[-.45,.35],[.45,.35],[-.45,-.35],[.45,-.35]].forEach(function(p){cyl(.16,.18,.75,0x8aa6bd,p[0],.38,p[1],g)})}
+ else if(kind==="horse"){box(1.35,.65,.55,c,0,1,0,g);box(.42,.75,.42,c,.78,1.35,0,g);
+  [[-.5,.2],[.5,.2],[-.5,-.2],[.5,-.2]].forEach(function(p){cyl(.09,.07,.85,0x7a4a2b,p[0],.43,p[1],g)})}
+ else if(kind==="fish"){sph(.42,c,0,.55,0,g).scale.x=1.5;cone(.32,.6,c,-.72,.55,0,g,3).rotation.z=Math.PI/2;sph(.06,0x222222,.42,.68,.3,g)}
+ else if(kind==="chair"){box(.7,.12,.7,c,0,.65,0,g);box(.7,.95,.12,c,0,1.15,-.3,g);
+  [[-.28,.28],[.28,.28],[-.28,-.28],[.28,-.28]].forEach(function(p){cyl(.05,.05,.65,0x7a4a2b,p[0],.32,p[1],g)})}
+ else if(kind==="table"){box(1.5,.13,1,0xa9744f,0,.95,0,g);
+  [[-.62,.4],[.62,.4],[-.62,-.4],[.62,-.4]].forEach(function(p){cyl(.06,.06,.9,0x7a4a2b,p[0],.45,p[1],g)})}
+ else if(kind==="ball"){sph(.48,c,0,.5,0,g)}
+ else if(kind==="cake"){cyl(.75,.8,.55,0xfff3d6,0,.35,0,g,28);cyl(.55,.58,.45,c,0,.85,0,g,28);
+  cyl(.05,.05,.45,0xffffff,0,1.3,0,g);sph(.1,0xffd166,0,1.6,0,g)}
+ else if(kind==="book"){box(.85,1.1,.18,c,0,.65,0,g);box(.75,1,.05,0xffffff,.04,.65,.1,g)}
+ else if(kind==="snowman"){sph(.62,0xffffff,0,.55,0,g);sph(.42,0xffffff,0,1.45,0,g);
+  cone(.1,.42,0xff8500,0,1.42,.48,g).rotation.x=Math.PI/2;sph(.05,0x222222,-.14,1.58,.38,g);sph(.05,0x222222,.14,1.58,.38,g)}
+ else if(kind==="stall")return stall(x,z,0,c);
+ else{sph(.5,c,0,.7,0,g)}
+ anim.push({o:g,k:"bob",p:Math.random()*6});return g}
+if(CFG.template==="road"){
+ roadStrip(.7);
+ house(-3.9,-3.1,.18,0xfff3d6,0xc0392b,true);house(3.9,-3.2,-.18,0xdbeafe,0x4361ee);
+ tree(-5,-1.5,.9);tree(5.2,-1.4,.85,true);tree(-4.6,3.6,.8);tree(4.8,3.7,.75);
+ lamp(-2.6,-1.35);lamp(2.6,2.75);trafficLight(3.15,-1.35);
+ var mainCar=car(0,.05,0,CFG.carColor,CFG.objects.bus?"bus":CFG.objects.truck?"truck":"car");
+ anim.push({o:mainCar,k:"drive",p:0,baseX:0,lane:.05,dir:1});
+ if(CFG.objects.traffic){var car2=car(-1.2,1.45,Math.PI,0x2878ff,"car");
+  anim.push({o:car2,k:"drive",p:2.4,baseX:-1.2,lane:1.45,dir:-1})}
+}else if(CFG.template==="classroom"){
  box(10,.3,7.6,0xc9a06c,0,.1,0);box(10,4.8,.3,CFG.palette.wall,0,2.5,-3.8);box(.3,4.8,7.6,0xead9bd,-5,2.5,0);
  /* blackboard + whiteboard */
  box(4.6,2.1,.12,0x14532d,-1.4,2.9,-3.6);box(4.8,.14,.16,0x8a5a3b,-1.4,1.82,-3.58);
@@ -223,6 +398,26 @@ if(CFG.template==="classroom"){
   var snow=new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:.13}));scene.add(snow);
   anim.push({o:snow,k:"snow",p:0})}
 }
+/* Requested-object top-up: jo manga hai, utna lazmi. Template ne
+   pehle se bana diya ho to duplicate nahi; kam ho to yahan pura. */
+(function(){
+ var spots={center:[0,3.4],left:[-3.6,2.8],right:[3.6,2.8],front:[0,3.8],back:[0,-3.6],
+  "front-left":[-3.4,3.4],"front-right":[3.4,3.4],"back-left":[-3.6,-3.2],"back-right":[3.6,-3.2],road:[0,.05]};
+ (CFG.requested||[]).forEach(function(req){
+  var have=REG[req.kind]||0, need=Math.max(0,(req.count||1)-have);
+  for(var i=0;i<need;i++){
+   var base=spots[req.place]||[0,3.4];
+   var off=(have+i)*1.35;
+   var x=base[0]+((have+i)%3-1)*1.35, z=base[1]+Math.floor((have+i)/3)*1.2;
+   if(req.kind==="car"||req.kind==="bus"||req.kind==="truck"){
+     if(!(REG.road>0))roadStrip(.7);
+     var cc=car(x==0&&have===0?0:Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,(have+i)%2?Math.PI:0,req.color||CFG.carColor,req.kind);
+     anim.push({o:cc,k:"drive",p:(have+i)*1.7,baseX:cc.position.x,lane:cc.position.z,dir:(have+i)%2?-1:1});
+   }else genericObject(req.kind,x,z,req.color);
+  }
+ });
+ window.__kelikSceneVerified=(CFG.requested||[]).every(function(r){return (REG[r.kind]||0)>=(r.count||1)});
+})();
 var dragging=false,lx=0,ly=0,auto=true;
 addEventListener("pointerdown",function(e){dragging=true;auto=false;lx=e.clientX;ly=e.clientY});
 addEventListener("pointerup",function(){dragging=false});
@@ -239,6 +434,9 @@ function tick(){requestAnimationFrame(tick);var t=clockT.getElapsedTime();
   if(a.k==="fire"){a.o.scale.set(1+Math.sin(t*9)*.12,1+Math.sin(t*11)*.18,1);a.o.rotation.y=t*2}
   if(a.k==="ripple")a.o.scale.set(1+Math.sin(t*1.8)*.025,1,1+Math.cos(t*1.8)*.025);
   if(a.k==="train")a.o.position.x=-1.8+Math.sin(t*.45)*1.7;
+  if(a.k==="drive"){var ph=Math.sin(t*.5+a.p);a.o.position.x=a.baseX+ph*2.6*a.dir;
+   a.o.rotation.y=(a.dir>0?0:Math.PI)+(Math.cos(t*.5+a.p)<0?Math.PI:0);
+   (a.o.userData.wheels||[]).forEach(function(w){w.rotation.y=t*3*a.dir})}
   if(a.k==="snow")a.o.position.y=-(t*.55%3);
  });
  cam();renderer.render(scene,camera)}
@@ -266,9 +464,10 @@ function buildSceneHtml(prompt, opts = {}) {
 function isSceneRequest(text) {
   const t = String(text || "");
   if (/\b(3d|three\.?js|diorama)\b/i.test(t) &&
-    /\b(make|create|build|generate|bana|banao|bana do|dikhao|show|chahiye|wala|wali)\b/i.test(t)) return true;
+    /\b(make|create|build|generate|bana|banao|bana do|dikhao|show|chahiye|wala|wali|scene|with)\b/i.test(t)) return true;
   // "school ki 3d scene", "ek 3d school", "3d classroom bana do"
-  if (/\b3d\b/i.test(t) && /\b(school|class ?room|ghar|house|market|bazaar|town|sheher|garden|bagh|room|kamra|night|raat)\b/i.test(t)) return true;
+  if (/\b3d\b/i.test(t) && /\b(school|class ?room|ghar|house|market|bazaar|town|sheher|garden|bagh|room|kamra|night|raat|car|cars|gari|gaari|road|sarak|vehicle|traffic|bus|truck|elephant|hathi|boat|kashti|plane|jahaz)\b/i.test(t)) return true;
+  if (/\b3d\b/i.test(t) && parseRequested(t.toLowerCase()).length) return true;
   return false;
 }
 /* Follow-ups in a scene chat: "school ka class room", "classroom",
@@ -285,18 +484,31 @@ function resolveScenePrompt(text, lastPrompt) {
     return "3d classroom scene banao";
   if (/\b(school|playground)\b/i.test(low) && low.split(/\s+/).length <= 6)
     return "3d school scene banao";
+  if (/\b(car|gari|gaari|road|sarak|traffic)\b/i.test(low) && low.split(/\s+/).length <= 6)
+    return "3d " + low + " scene banao";
   return null;
 }
 function handleCommand(text, opts = {}) {
   const prompt = resolveScenePrompt(text, opts.lastScenePrompt || (opts.context && opts.context.lastScenePrompt));
   if (!prompt) return null;
   const cfg = parseScene(prompt);
-  const html = buildSceneHtml(prompt, opts);
+  let html = buildSceneHtml(prompt, opts);
+  let check = verifyScene(cfg, html);
+  if (!check.ok) { /* missing object: generic top-up ke sath rebuild */
+    html = buildSceneHtml(prompt, opts);
+    check = verifyScene(cfg, html);
+  }
+  if (!check.ok) {
+    return { reply: urdu(text)
+      ? "Yar ye scene sahi nahi ban rahi thi (" + check.missing.join(", ") + " missing tha), is liye ghalat scene nahi dikha raha. Dobara bolo, main theek karke banaunga."
+      : "That scene was missing " + check.missing.join(", ") + ", so I am not showing a wrong scene. Ask again and I will rebuild it properly.",
+      kind: "scene3d-error", scene: null };
+  }
   const reply = urdu(text) || urdu(prompt)
     ? "Bana di hai yar — " + cfg.title + " ki 3D scene khul gayi hai. Drag karke ghumao, zoom bhi hota hai. Download HTML dabao to file offline bhi chalegi."
     : "Your 3D scene is ready — " + cfg.title + ". Drag to look around. Download HTML saves one file that also works offline.";
   return { reply, kind: "scene3d", scene: { title: cfg.title, template: cfg.template, prompt, html } };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { handleCommand, buildSceneHtml, parseScene, isSceneRequest, resolveScenePrompt, TEMPLATES };
+  module.exports = { handleCommand, buildSceneHtml, parseScene, parseRequested, verifyScene, isSceneRequest, resolveScenePrompt, TEMPLATES };
 }

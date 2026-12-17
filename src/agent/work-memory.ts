@@ -303,6 +303,11 @@ export function parseWorkCommand(raw: string, now: number = Date.now()): WorkCom
   const original = String(raw ?? "").trim().replace(/^(hey |hi |hello )?(kelik)[, ]*/i, "");
   const text = original.toLowerCase();
   const romanUrdu = RU_HINT.test(text);
+  // Action priority (Zain PC 3.20.71): "Vercel kholo aur kelik
+  // project kholo, agla step deployments dekho" is a browser
+  // command, never a saved project note.
+  if (/\b(open|kholo|khol do|click|search|dhundo|find|play|chalao)\b[^.]*\b(vercel|github|youtube|chrome|browser|project|repo|page|site|deployments?)\b/i.test(text)
+      || /\b(vercel|github|youtube|chrome|browser|project|repo)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(text)) return null;
 
   // Project resume: "kahan chora tha", "where did we leave off"
   if (/\b(kahan chora|kahan chorha|kahan tak pohnche|where did (we|i) leave|where were we|resume( the)? project|project (resume|continue) karo|kaam wahi se|wahi se shuru)\b/i.test(text)) {

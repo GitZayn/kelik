@@ -705,6 +705,17 @@
       if (want === "youtube" && (/youtube\.com\/?($|[?#])/.test(el.href || "") || el.id === "logo")) {
         score = Math.max(score, 92);
       }
+      // Exact card/project/repo beats nav/footer (Zain PC:
+      // kelik project visible, click failed / About-Pricing).
+      try {
+        const slug = want.replace(/ /g, "-");
+        if (el.href && new RegExp("/" + slug + "([/?#]|$)").test(String(el.href).toLowerCase())) score = Math.max(score, 118);
+        const head = el.querySelector && el.querySelector("h1,h2,h3,h4");
+        if (head && norm(head.innerText || head.textContent) === want) score = Math.max(score, 116);
+        if (el.closest && el.closest("header,footer,nav,[role='navigation'],[role='banner'],[role='contentinfo']")
+            && !/^(about|pricing|sign in|log in|home|docs|features|products|solutions|resources|contact)$/.test(want)) score -= 35;
+        if (el.closest && el.closest("main,[role='main']")) score += 8;
+      } catch (e) {}
       const r = el.getBoundingClientRect();
       if (score >= 0 && r.width > innerWidth * 0.6 && r.height > 120) score -= 25;
       if (score > bestScore) { bestScore = score; best = el; }

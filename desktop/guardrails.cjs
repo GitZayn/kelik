@@ -73,7 +73,7 @@ function classifyAction(action = {}) {
       && ((action.field && isSensitiveField(action.field))
         || isSensitiveField({ label: `${label} ${action.target || ""}` })))
     return { level: "user-step", category: "sensitive-field",
-      reason: "Password, OTP aur card field mein Kelik likh hi nahi sakta — ye step tumhara hai." };
+      reason: "Password, OTP aur card field mein Kelik likh hi nahi sakta — I will never type passwords, OTPs or card details. Ye step tumhara hai." };
   if (kind === "click" && CAPTCHA_RE.test(label))
     return { level: "user-step", category: "captcha",
       reason: "Captcha tumhara step hai — solve karke continue kehna." };

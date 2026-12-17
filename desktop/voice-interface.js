@@ -270,7 +270,8 @@ export function parseCombinedSiteAction(text) {
     // "Already on Vercel"): opening is step one, then click the
     // named project/repo/item by its visible text.
     const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(t)
-        || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(t);
+        || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(t)
+        || /\b(?:aur|and|phir|then)\s+(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(t);
     if (findItem) {
         const name = findItem[1].trim().toLowerCase()
             .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
@@ -534,6 +535,45 @@ function targetOf(kind, text) {
     return undefined;
 }
 /** Map a Kelik Mini intent+slots to an executable voice plan. */
+/**
+ * Explicit action command (Zain PC 3.20.71): "Vercel kholo aur
+ * kelik project kholo" was saved as a project note, and an
+ * English open/click prompt got a physics-pipe analogy / robot
+ * turn. An action verb aimed at a site/page/control executes
+ * in the browser — analogy, memory/note and robot routes must
+ * never swallow it. Robot only when robot/avatar/simulator is
+ * explicitly named (or a bare body command); memory only on an
+ * explicit remember/note ask with no action clause.
+ */
+export function isExplicitActionCommand(raw) {
+    const t = String(raw ?? "").trim().toLowerCase();
+    if (!t || isNegatedCommand(t) || isHowToQuestion(t))
+        return false;
+    if (/^(remember|yaad rakho|yaad kar lo|note kar lo|note karo)\b/.test(t)
+        && !/\b(open|kholo|khol do|click|search|dhundo|play|chalao)\b/.test(t))
+        return false;
+    const site = "(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm|chrome|browser|website|site|page|project|repo|dashboard|deployments?)";
+    if (new RegExp(`\\b(open|kholo|khol do|khol kar|khol ke|launch|go to|visit)\\b[^.]*\\b${site}\\b`).test(t))
+        return true;
+    if (new RegExp(`\\b${site}\\b[^.]*\\b(kholo|khol do|open karo|open kar do)\\b`).test(t))
+        return true;
+    if (/\b(click|dabao)\b[^.]*\b(button|link|project|repo|card|deployments?|settings|sign in|login)\b/.test(t))
+        return true;
+    if (/\b(find|dhundo|dhund|look for|search|check|dekho|dekhna)\b[^.]*\b(project|repo|deployments?|vercel|github|page|site)\b/.test(t)
+        && /\b(open|kholo|khol do|click|aur|and|phir|then)\b/.test(t))
+        return true;
+    if (/\b(turn on|turn off|scroll|type|likho|play|chalao|subscribe|skip ad)\b/.test(t)
+        && /\b(open|kholo|chrome|browser|youtube|vercel|github|page|site|video|song|gaana)\b/.test(t))
+        return true;
+    return false;
+}
+export function isExplicitRobotCommand(raw) {
+    const t = String(raw ?? "").trim().toLowerCase();
+    if (/\b(robot|avatar|simulator|banda)\b/.test(t))
+        return true;
+    // Bare body commands with no site/page/action target.
+    return /^(hath hilao|haath hilao|wave( karo)?|nod( karo)?|turn( karo| around)?|ghoom( jao|o)?|sar hilao)$/.test(t);
+}
 export function planFromMini(request, intent, slots) {
     // Mini must never turn a negated or how-to sentence into
     // the action it mentions ("don't play…", "how to pay…").
@@ -548,6 +588,8 @@ export function planFromMini(request, intent, slots) {
         const blocked = pcScopeBlockedReply(plan);
         return blocked ? { ...plan, summary: blocked } : plan;
     };
+    if (intent.startsWith("robot_") && !isExplicitRobotCommand(request))
+        return null;
     switch (intent) {
         case "open_app": {
             const combined = parseCombinedPlayQuery(request);
@@ -743,6 +785,8 @@ export function isEverydayCommand(raw) {
     // Kelik/coding docs + self-knowledge + remember-that answer
     // locally from the bundled corpus / settings, never the brain
     // (the brain would guess where the corpus says no-guess).
+    if (isExplicitActionCommand(raw))
+        return true;
     if (parseRememberCommand(raw) || knowledgeRoute(raw) || parseWorkCommand(raw) || parseLeadsCommand(raw))
         return true;
     const plan = parseVoiceIntent(raw);
@@ -903,7 +947,7 @@ function parseVoiceIntentInner(raw) {
     // are answered by the explicit reasoning layer, never by
     // pattern-matching the action words inside the premise.
     const causalReply = request.length <= 700 ? causalReasoningReply(request) : null;
-    if (causalReply && isCausalReasoningQuestion(request)) {
+    if (causalReply && isCausalReasoningQuestion(request) && !isExplicitActionCommand(request)) {
         return { kind: "greeting", request, summary: causalReply };
     }
     // Transfer learning / plain-words problem (Zain PC 2026-12-16:
@@ -911,7 +955,7 @@ function parseVoiceIntentInner(raw) {
     // karun?" went to the model brain and died with "could not
     // work out a safe next step"). Answered locally by the
     // transfer module; kind greeting = everyday, never the brain.
-    const transfer = request.length <= 700 ? transferReply(request) : null;
+    const transfer = request.length <= 700 && !isExplicitActionCommand(request) ? transferReply(request) : null;
     if (transfer)
         return { kind: "greeting", request, summary: transfer };
     // Goal plan ask ("mujhe clients chahiye, plan banao"): local
@@ -1147,7 +1191,7 @@ function parseVoiceIntentInner(raw) {
     if (leadsCmd) {
         return { kind: "greeting", request, summary: leadsPlan(leadsCmd).map((s, i) => `${i + 1}. ${s}`).join("\n") };
     }
-    const workCmd = parseWorkCommand(request);
+    const workCmd = isExplicitActionCommand(request) ? null : parseWorkCommand(request);
     if (workCmd) {
         return { kind: "greeting", request, summary: workCmd.romanUrdu
                 ? "Ye kaam Kelik desktop app mein hota hai — wahan reminder/project isi computer par save hota hai. App khol kar phir kehna."
@@ -1158,7 +1202,7 @@ function parseVoiceIntentInner(raw) {
     // The desktop server persists it under the long-memory consent
     // (settings save path) and replaces this reply; without that
     // host step nothing is saved, and this summary says so honestly.
-    if (parseRememberCommand(request)) {
+    if (!isExplicitActionCommand(request) && parseRememberCommand(request)) {
         return { kind: "greeting", request, summary: isRomanUrdu(request)
                 ? "Yaad rakh sakta hun agar Settings mein long-term memory on ho — wahan \"Remember my preferences and projects\" on karke phir bata do. Off ho to kuch save nahi hota."
                 : "I can remember that if long-term memory is on in Settings — turn on \"Remember my preferences and projects\" there, then tell me again. Nothing is saved while it is off." };
@@ -1955,7 +1999,7 @@ export function voiceInterfaceHtml(version = "") {
   #status{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:74px;z-index:21;margin:0 auto;max-width:560px;padding:7px 14px;border-radius:999px;background:rgba(23,53,43,.92);color:#fff6ea;font-size:13.5px;font-weight:600;min-height:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 20px rgba(23,53,43,.28)}
   #stepLog{pointer-events:none;position:fixed;left:16px;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:112px;z-index:21;margin:0 auto;max-width:560px;padding:6px 14px;border-radius:999px;background:rgba(255,253,248,.95);border:1px solid #f0ddc2;color:#52665a;font-size:12.5px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(23,53,43,.16)}
   #stateLine{display:none}
-  #stopTaskBtn{display:none;position:fixed;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:150px;z-index:22;padding:9px 16px;border-radius:999px;border:0;background:#c2410c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;box-shadow:0 6px 20px rgba(194,65,12,.4)}
+  #stopTaskStack{display:none;position:fixed;right:calc(var(--kelik-panel-w,0px) + 16px);bottom:150px;z-index:22;flex-direction:column;gap:8px;align-items:flex-end}.stopTaskBtn{padding:9px 16px;border-radius:999px;border:0;background:#c2410c;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;box-shadow:0 6px 20px rgba(194,65,12,.4);max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media(min-width:900px){body.sidebar-open #status,body.sidebar-open #stepLog{left:336px}}
   #heard{color:#6f7d72;min-height:22px;text-align:center}
   #card,#secureCard{display:none;position:fixed;left:16px;right:auto;width:min(420px,calc(100vw - var(--kelik-panel-w,0px) - 32px));bottom:76px;z-index:30;margin:0;box-shadow:0 18px 50px rgba(0,0,0,.55);background:#fffdf8;border:1px solid #f0ddc2;border-radius:16px;padding:14px 16px;max-width:560px;max-height:calc(100vh - 96px);overflow-y:auto}
@@ -2255,7 +2299,7 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <div id="status">Tap the coral call button to start listening.</div>
 <div id="heard"></div>
 <div id="stepLog" aria-live="polite" style="display:none"></div>
-<button id="stopTaskBtn" type="button" title="Stop the most recent task (other tasks keep running in their own tabs)">Stop task</button>
+<div id="stopTaskStack" aria-label="Running tasks"></div>
 <div class="row" id="testRow" style="justify-content:center"><button id="openBrowser" type="button">Open Kelik Browser</button><button id="testMic" type="button">Test my microphone</button><button id="testMouse" type="button">Test mouse</button><button id="testVoice" type="button">Test voice</button></div>
 <div id="levelWrap"><div id="levelBar"></div></div>
 <section id="card" aria-live="polite">
@@ -2300,12 +2344,12 @@ ${kelikMascotSvg('id="mascot" data-state="idle"')}
 <script>
 var statusEl=document.getElementById("status"),heardEl=document.getElementById("heard"),logEl=document.getElementById("log"),card=document.getElementById("card"),cardText=document.getElementById("cardText"),mic=document.getElementById("mic"),micLabel=document.getElementById("micLabel");
 var voicePrefs={language:"${VOICE_INTERFACE_LANG}",rate:1,pitch:1,speakReplies:true,microphone:true,continuous:false};
-var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="",inFlightCount=0;function refreshStopBtn(){var b=document.getElementById("stopTaskBtn");if(b){b.style.display=(inFlightCount>0||(typeof activeRequests!=="undefined"&&activeRequests.length>0))?"block":"none";b.textContent=inFlightCount>1?("Stop latest task ("+inFlightCount+" running)"):"Stop task"}}
+var continuous=false,busy=false,busySince=0,awaitingPermission=false,nativeMode=null,loopRunning=false,queuedHeard=null,lastHeardKey="",lastHeardAt=0,inFlightKey="",inFlightCount=0;function refreshStopBtn(){var s=document.getElementById("stopTaskStack");if(!s)return;var list=(typeof activeRequests!=="undefined")?activeRequests:[];s.innerHTML="";s.style.display=list.length?"flex":"none";list.forEach(function(entry,i){var b=document.createElement("button");b.type="button";b.className="stopTaskBtn";b.textContent="Stop: "+(entry.label||("task "+(i+1)));b.title="Stop only this task — others keep running";b.addEventListener("click",function(){stopTaskEntry(entry)});s.appendChild(b)})}
 var stepLines=[];var currentChatId=null;
 function step(msg){stepLines.push(String(msg));if(stepLines.length>6)stepLines.shift();var el=document.getElementById("stepLog");if(el){el.style.display="block";el.textContent="● "+stepLines[stepLines.length-1];el.title=stepLines.join("\\n");clearTimeout(el._fade);el._fade=setTimeout(function(){el.style.display="none"},9000)}}
 var activeRequests=[];var inFlightKeys={};var timedOutKeys={};
 function fetchTimeout(url,opts,ms,track){var c=(typeof AbortController!=="undefined")?new AbortController():null;var o=opts||{};if(c)o.signal=c.signal;var timedOut=false;var entry=null;
-  if(track&&c){entry={controller:c,url:url,chatId:currentChatId,at:Date.now(),userStopped:false};activeRequests.push(entry);refreshStopBtn()}
+  if(track&&c){var clientTaskId="ct"+Date.now()+"-"+Math.random().toString(36).slice(2,8);var label="task";try{var parsed=JSON.parse(o.body||"{}");label=String(parsed.text||parsed.question||parsed.prompt||"task").slice(0,34);parsed.clientTaskId=clientTaskId;o.body=JSON.stringify(parsed)}catch(e){}entry={controller:c,url:url,chatId:currentChatId,at:Date.now(),userStopped:false,clientTaskId:clientTaskId,label:label};activeRequests.push(entry);refreshStopBtn()}
   function done(){if(entry){var i=activeRequests.indexOf(entry);if(i>=0)activeRequests.splice(i,1);refreshStopBtn()}}
   var timer=c?setTimeout(function(){timedOut=true;c.abort()},ms):null;
   return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);done();return r},function(e){if(timer)clearTimeout(timer);done();if(e){if(entry&&entry.userStopped)e.kelikStopped=true;else if(timedOut)e.kelikTimeout=true}throw e})}
@@ -2313,15 +2357,14 @@ function fetchTimeout(url,opts,ms,track){var c=(typeof AbortController!=="undefi
 // fetch, and tell the server to cancel that task (its signal
 // stops the step loop / extension queue). Other parallel
 // tasks in their own tabs keep running.
-function stopLatestTask(){
-  stopSpeakingNow();
-  var entry=activeRequests.length?activeRequests[activeRequests.length-1]:null;
+function stopTaskEntry(entry){
   if(entry){entry.userStopped=true;try{entry.controller.abort()}catch(e){}}
-  return fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chatId:currentChatId})})
+  return fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(entry?{chatId:entry.chatId,clientTaskId:entry.clientTaskId}:{chatId:currentChatId})})
     .then(function(r){return r.json()})
     .then(function(d){statusEl.textContent=(d&&d.reply)||"Stopped.";if(!entry)bubble("agent",(d&&d.reply)||"Rok diya.");return d})
     .catch(function(){statusEl.textContent="Stop nahi ho saka — app connected hai?";return null});
 }
+function stopLatestTask(){stopSpeakingNow();return stopTaskEntry(activeRequests.length?activeRequests[activeRequests.length-1]:null)}
 function setMicLabel(){mic.classList.toggle("listening",continuous);mic.setAttribute("aria-pressed",continuous?"true":"false");mic.setAttribute("aria-label",continuous?"End call":"Call Kelik");mic.title=continuous?"End call":"Call Kelik";micLabel.textContent=continuous?"Listening — tap to end call":"Call Kelik";if(!continuous)setState("Ready")}
 var kelikSpeaking=false;
 // No-repeat guards (Zain: "har baat repeat kyun kar raha hai"):
@@ -2592,7 +2635,22 @@ function gameMove(move){fetch("/api/game-move",{method:"POST",headers:{"content-
   .then(function(r){return r.json()}).then(function(d){if(d&&(d.reply||d.boardHtml))showGameScreen(d.reply,d.boardHtml)}).catch(function(){})}
 document.getElementById("gameBack").addEventListener("click",closeGameScreen);
 window.kelikOpenGames=function(){gameMove("start:menu")};
-function send(payload,heard,typed){termPollStart();try{applyMood(payload&&payload.text||typed||"")}catch(e){}
+function send(payload,heard,typed){
+  // New browser task while one is running: ask opened tab or
+  // new tab (options buttons), never silently steal the tab.
+  if(inFlightCount>0&&payload&&payload.text&&!payload.tabChoice&&!payload.answer
+     &&/\b(open|kholo|khol do|click|search|dhundo|find|play|chalao|youtube|vercel|github|chrome|browser)\b/i.test(payload.text)
+     &&!/^(stop|cancel|rok do|roko|band karo)$/i.test(String(payload.text).trim())){
+    bubble("user",heard||payload.text);
+    var d=document.createElement("div");d.className="bubble agent";
+    var q=document.createElement("div");q.textContent="Ek kaam pehle se chal raha hai. Ye naya kaam kahan karun?";d.appendChild(q);
+    [["Opened tab mein karo","same"],["New tab mein karo (parallel)","new"]].forEach(function(pair){
+      var b=document.createElement("button");b.type="button";b.className="optBtn";b.textContent=pair[0];
+      b.addEventListener("click",function(){d.remove();var p2=Object.assign({},payload,{tabChoice:pair[1]});send(p2,heard,typed)});
+      d.appendChild(b)});
+    logEl.appendChild(d);scrollChatBottom();statusEl.textContent="Tab choose karo — opened ya new.";return Promise.resolve();
+  }
+  termPollStart();try{applyMood(payload&&payload.text||typed||"")}catch(e){}
   var skey=normText(payload.text||payload.answer||heard);
   var sentChatId=currentChatId;
   var dupKey=(sentChatId||"new")+"|"+skey;
@@ -2829,7 +2887,7 @@ function handleHeard(raw){
   if(/^(stop listening|turn off|go to sleep)\\b/i.test(command)){stopContinuous();return Promise.resolve()}
   return ask(command);
 }
-document.getElementById("stopTaskBtn").addEventListener("click",function(){stopLatestTask()});
+
 document.querySelectorAll("[data-answer]").forEach(function(btn){btn.addEventListener("click",function(){var a=btn.getAttribute("data-answer");card.style.display="none";awaitingPermission=false;send({answer:a},a==="deny"?"Deny":"Allow "+a)})});
 function loadChats(){fetch("/api/chats").then(function(r){return r.json()}).then(function(d){var list=document.getElementById("chatList");list.innerHTML="";(d.chats||[]).forEach(function(c){var row=document.createElement("div");row.className="chat-row"+(currentChatId===c.id?" current":"");row.setAttribute("aria-current",currentChatId===c.id?"true":"false");var open=document.createElement("button");open.type="button";open.textContent=c.title;open.className="chat-open";open.addEventListener("click",function(){openChat(c.id)});var del=document.createElement("button");del.type="button";del.textContent="Delete";del.className="chat-del";del.setAttribute("aria-label","Delete chat: "+c.title);del.addEventListener("click",function(){fetch("/api/chats/"+encodeURIComponent(c.id),{method:"DELETE"}).then(function(){if(currentChatId===c.id){currentChatId=null;logEl.innerHTML="";renderedMsgIds={}}loadChats()})});row.appendChild(open);row.appendChild(del);list.appendChild(row)});if(!(d.chats||[]).length)list.textContent="No chats yet. Say or type something and it will be saved here."}).catch(function(){})}
 function openChat(id){fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(d){if(!d.chat)return;currentChatId=d.chat.id;awaitingPermission=false;card.style.display="none";logEl.innerHTML="";renderedMsgIds={};d.chat.turns.forEach(function(t,i){var imgName=null,txt=t.text;var m=t.image&&/^\\[Image: ([^\\]]+)\\]$/.exec(txt||"");if(m){imgName=m[1];txt=""}bubble(t.role==="user"?"user":"agent",txt,t.image?t.image.dataUrl:null,true,(d.chat.id||"chat")+":"+i+":"+(t.role||"agent"),imgName)});closeSidebar();statusEl.textContent="Chat opened. Continue talking."}).catch(function(){})}
