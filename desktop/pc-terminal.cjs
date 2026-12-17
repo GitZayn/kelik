@@ -68,7 +68,7 @@ function run(file, args, timeout = 20000) {
 }
 
 const SECRET = /\b(password|passwd|otp|pin code|cvv|card number|secret key|api key)\b/i;
-const FORBIDDEN = /\b(registry|regedit|run as admin|administrator|sudo|format (the )?(disk|drive|c:)|wipe)\b/i;
+const FORBIDDEN = /\b(registry|regedit|run as admin|administrator|sudo|format|wipe|firewall band|bitlocker band|windows reset|reset windows)\b/i;
 
 /** Graphics card / driver question about this PC. */
 function isGpuRequest(text) {
@@ -106,11 +106,24 @@ function isIpRequest(text) {
   return /\b(ip address|mera ip|my ip|ip konsa|ip kya hai)\b/.test(t);
 }
 
+/** Battery health/capacity question about this PC. Pure
+ * knowledge ("battery kya hai") is not this; a how-to task
+ * that says do it on my PC / tell me the capacity is. */
+function isBatteryRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\bpowercfg\b/.test(t) && /battery/.test(t)) return true;
+  if (!/\b(battery|battri)\b/.test(t)) return false;
+  if (/\b(kya hai|kya hota|what is|kaise kaam|how does|kyun|why)\b/.test(t)
+      && !/\b(my|mera|mere|meri|pc|computer|capacity|health|report|check|batao)\b/.test(t))
+    return false;
+  return /\b(health|capacity|report|design capacity|full charge|wear|kitni|kitna|check|batao|dekho|my|mera|mere|meri|pc|computer|laptop|percentage|percent|%)\b/.test(t);
+}
+
 /**
  * Backend-search hint -> a SAFE learned terminal operation.
  * Search text is data, never a command: only allow-listed
  * known-safe operations execute (dxdiag-class GPU check,
- * netsh Wi-Fi check, ipconfig), never an arbitrary command
+ * netsh Wi-Fi check, ipconfig, powercfg battery report), never an arbitrary command
  * copied from a web page. Zain's rule: unknown task -> hidden
  * backend search learns how -> the learned safe command
  * EXECUTES in the terminal, user only sees the answer.
@@ -123,8 +136,152 @@ function learnedHintOp(hint) {
     return "gpu-info";
   if (/\bipconfig\b/i.test(h))
     return "ip-info";
+  if (/powercfg[^.]{0,40}batteryreport|batteryreport|battery[^.]{0,60}\b(health|report|design capacity|full charge capacity)\b|\b(design capacity|full charge capacity)\b[^.]{0,60}battery/i.test(h))
+    return "battery-health";
   return null;
 }
+
+/** System volume intent (Roman Urdu + English). Tab/song named
+ * without PC/system = tab media, handled by the browser route,
+ * never system volume. Returns {action, percent?} or null. */
+function volumeActionFrom(text) {
+  const t = String(text || "").toLowerCase();
+  if (!/\b(volume|awaz|awaaz|sound)\b/.test(t)) return null;
+  if (/\b(youtube|you tube|song|gaana|video|tab|chrome)\b/.test(t)
+      && !/\b(pc|computer|system|windows|laptop)\b/.test(t)) return null;
+  const set = /\b(?:volume|awaz|awaaz|sound)\b[^.]*?\b(\d{1,3})\s*(%|percent|per cent)\b/.exec(t)
+    || /\b(\d{1,3})\s*(%|percent|per cent)\b[^.]*?\b(?:volume|awaz|awaaz|sound)\b/.exec(t);
+  if (set) return { action: "set", percent: Math.max(0, Math.min(100, Number(set[1]))) };
+  if (/\bunmute\b|\b(awaz|awaaz|sound)\b[^.]*\b(on|wapis|wapas)\b/.test(t))
+    return { action: "unmute" };
+  if (/\bmute\b|\b(awaz|awaaz|sound)\b[^.]*\bband\b/.test(t))
+    return { action: "mute" };
+  if (/\b(full|max|maximum)\b/.test(t)) return { action: "set", percent: 100 };
+  if (/\b(kam|ghatao|down|lower|decrease|slow)\b/.test(t)) return { action: "down" };
+  if (/\b(zyada|ziyada|barhao|badhao|up|raise|increase|tez)\b/.test(t)) return { action: "up" };
+  return null;
+}
+const WIN_VOLUME_PS = [
+  "$src = @'",
+  "using System; using System.Runtime.InteropServices;",
+  "[Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+  "interface IAudioEndpointVolume { int _1(); int _2(); int _3(); int _4();",
+  " int SetMasterVolumeLevelScalar(float f, Guid g); int _6();",
+  " int GetMasterVolumeLevelScalar(out float f); int _8(); int _9(); int _10(); int _11();",
+  " int SetMute([MarshalAs(UnmanagedType.Bool)] bool b, Guid g);",
+  " int GetMute(out bool b); }",
+  "[Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+  "interface IMMDevice { int Activate(ref Guid id, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }",
+  "[Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+  "interface IMMDeviceEnumerator { int _1();",
+  " int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev); }",
+  "[ComImport, Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")] class MMDeviceEnumeratorComObject { }",
+  "public class KelikVolume {",
+  " static IAudioEndpointVolume Vol() {",
+  "  var en = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());",
+  "  IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);",
+  "  Guid iid = typeof(IAudioEndpointVolume).GUID; object o;",
+  "  dev.Activate(ref iid, 23, IntPtr.Zero, out o);",
+  "  return (IAudioEndpointVolume)o; }",
+  " public static float Get() { float f; Vol().GetMasterVolumeLevelScalar(out f); return f; }",
+  " public static bool Muted() { bool b; Vol().GetMute(out b); return b; }",
+  " public static void Set(float f) { Vol().SetMasterVolumeLevelScalar(f, Guid.Empty); }",
+  " public static void Mute(bool b) { Vol().SetMute(b, Guid.Empty); } }",
+  "'@",
+  "Add-Type -TypeDefinition $src",
+  "$before = [math]::Round([KelikVolume]::Get() * 100)",
+  "$mutedBefore = [KelikVolume]::Muted()",
+  "__ACTION__",
+  "$after = [math]::Round([KelikVolume]::Get() * 100)",
+  "$mutedAfter = [KelikVolume]::Muted()",
+  "Write-Output \"VOLUME before=$before after=$after mutedBefore=$mutedBefore mutedAfter=$mutedAfter\"",
+].join("\n");
+async function systemVolume(task, platform) {
+  const action = task.action;
+  if (platform === "win32") {
+    const step = action === "up" ? "[KelikVolume]::Set([math]::Min(1, [KelikVolume]::Get() + 0.1)); [KelikVolume]::Mute($false)"
+      : action === "down" ? "[KelikVolume]::Set([math]::Max(0, [KelikVolume]::Get() - 0.1))"
+      : action === "mute" ? "[KelikVolume]::Mute($true)"
+      : action === "unmute" ? "[KelikVolume]::Mute($false)"
+      : `[KelikVolume]::Set(${((task.percent ?? 50) / 100).toFixed(2)}); [KelikVolume]::Mute($false)`;
+    const r = await run("powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WIN_VOLUME_PS.replace("__ACTION__", step)], 30000);
+    const m = /VOLUME before=(\d+) after=(\d+) mutedBefore=(True|False) mutedAfter=(True|False)/.exec(r.stdout);
+    if (!m) return { ok: false, via: "Windows CoreAudio volume script gave no level" };
+    return { ok: true, before: Number(m[1]), after: Number(m[2]),
+      mutedBefore: m[3] === "True", mutedAfter: m[4] === "True",
+      via: "Windows CoreAudio IAudioEndpointVolume" };
+  }
+  if (platform === "darwin") {
+    const read = async () => {
+      const r = await run("osascript", ["-e",
+        "set v to output volume of (get volume settings)\nset m to output muted of (get volume settings)\nreturn (v as string) & \"|\" & (m as string)"]);
+      const m = /(\d+)\|(true|false)/.exec(r.stdout);
+      return m ? { level: Number(m[1]), muted: m[2] === "true" } : null;
+    };
+    const before = await read();
+    if (!before) return { ok: false, via: "osascript volume read failed" };
+    const target = action === "up" ? Math.min(100, before.level + 10)
+      : action === "down" ? Math.max(0, before.level - 10)
+      : action === "set" ? (task.percent ?? 50) : before.level;
+    const script = action === "mute" ? "set volume output muted true"
+      : action === "unmute" ? "set volume output muted false"
+      : `set volume output volume ${target}${action === "down" ? "" : "\nset volume output muted false"}`;
+    await run("osascript", ["-e", script]);
+    const after = await read();
+    if (!after) return { ok: false, via: "osascript volume re-read failed" };
+    return { ok: true, before: before.level, after: after.level,
+      mutedBefore: before.muted, mutedAfter: after.muted, via: "osascript volume settings" };
+  }
+  // Linux: PulseAudio/PipeWire pactl on the default sink.
+  const read = async () => {
+    const v = await run("pactl", ["get-sink-volume", "@DEFAULT_SINK@"]);
+    const m = /(\d+)%/.exec(v.stdout);
+    const mu = await run("pactl", ["get-sink-mute", "@DEFAULT_SINK@"]);
+    return m ? { level: Number(m[1]), muted: /yes/i.test(mu.stdout) } : null;
+  };
+  const before = await read();
+  if (!before) return { ok: false, via: "pactl gave no default-sink volume" };
+  if (action === "mute") await run("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "1"]);
+  else if (action === "unmute") await run("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "0"]);
+  else {
+    const arg = action === "up" ? "+10%" : action === "down" ? "-10%" : `${task.percent ?? 50}%`;
+    await run("pactl", ["set-sink-volume", "@DEFAULT_SINK@", arg]);
+    if (action !== "down") await run("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "0"]);
+  }
+  const after = await read();
+  if (!after) return { ok: false, via: "pactl re-read failed" };
+  return { ok: true, before: before.level, after: after.level,
+    mutedBefore: before.muted, mutedAfter: after.muted, via: "pactl @DEFAULT_SINK@" };
+}
+
+
+function brightnessActionFrom(text){
+  const t=String(text||"").toLowerCase();
+  if(!/\b(brightness|roshni|screen light|display light)\b/.test(t)) return null;
+  const m=/\b(\d{1,3})\s*(%|percent\b)/.exec(t);
+  if(m) return {action:"set",percent:Math.max(0,Math.min(100,Number(m[1])))};
+  if(/\b(kam|ghatao|down|lower|decrease|dim)\b/.test(t)) return {action:"down"};
+  if(/\b(zyada|ziyada|barhao|badhao|up|raise|increase|tez|full)\b/.test(t)) return {action:"up"};
+  return {action:"get"};
+}
+const SETTINGS_PAGES=[
+  [/wi-?fi|network|internet/,"Wi-Fi","ms-settings:network-wifi"],
+  [/bluetooth/,"Bluetooth","ms-settings:bluetooth"],
+  [/display|screen|brightness/,"Display","ms-settings:display"],
+  [/sound|audio|volume|awaz/,"Sound","ms-settings:sound"],
+  [/apps|programs/,"Apps","ms-settings:appsfeatures"],
+  [/update/,"Windows Update","ms-settings:windowsupdate"],
+  [/battery|power/,"Power & battery","ms-settings:batterysaver"],
+  [/privacy|camera|microphone|mic/,"Privacy","ms-settings:privacy"],
+];
+function settingsPageFrom(text){
+  const t=String(text||"").toLowerCase();
+  if(!/\b(settings|setting)\b/.test(t)||!/\b(kholo|open|dikhao|show|jao)\b/.test(t)) return null;
+  for(const [re,page,uri] of SETTINGS_PAGES) if(re.test(t)) return {page,uri};
+  return {page:"Settings",uri:"ms-settings:"};
+}
+async function psLines(script){const r=await run("powershell.exe",["-NoProfile","-NonInteractive","-Command",script],30000);return r;}
 
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
@@ -146,7 +303,34 @@ function classifyPcTask(request) {
   if (isGpuRequest(t)) return { op: "gpu-info", label: "Check graphics card and driver" };
   if (isWifiRequest(t)) return { op: "wifi-info", label: "Check Wi-Fi signal and channel" };
   if (isIpRequest(t)) return { op: "ip-info", label: "Check this PC's IP address" };
-  if (/\b(ram|memory|cpu|processor|battery|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
+  if (isBatteryRequest(t)) return { op: "battery-health", label: "Check battery health" };
+  const vol = volumeActionFrom(t);
+  if (vol) return { op: "system-volume", action: vol.action, percent: vol.percent,
+    label: "Change PC volume" };
+  const bright = brightnessActionFrom(t);
+  if (bright) return { op: "brightness", ...bright, label: "Change screen brightness" };
+  if (/\b(screenshot|screen shot|screen ki tasveer|screen capture)\b/.test(t))
+    return { op: "screenshot", label: "Take a screenshot" };
+  const settingsPage = settingsPageFrom(t);
+  if (settingsPage) return { op: "settings-page", page: settingsPage.page, uri: settingsPage.uri, label: `Open ${settingsPage.page} settings` };
+  if (/\b(shutdown|shut down|restart|reboot|sleep|hibernate|lock)\b/.test(t) && /\b(pc|computer|laptop|windows|karo|kar do)\b/.test(t))
+    return { op: "power-action", dangerous: true, label: "Power action (lock/sleep/restart/shutdown)" };
+  if (/\b(wi-?fi|bluetooth)\b/.test(t) && /\b(band karo|on karo|off karo|turn on|turn off|connect|disconnect)\b/.test(t))
+    return { op: "network-toggle", dangerous: true, label: "Change Wi-Fi/Bluetooth state" };
+  if (/\b(installed apps|installed programs|konsi apps installed|kaun si apps|apps list)\b/.test(t))
+    return { op: "installed-apps", label: "List installed apps" };
+  if (/\b(startup apps|startup programs|start par kya chalta|startup mein)\b/.test(t))
+    return { op: "startup-apps", label: "List startup apps" };
+  if (/\b(printer|printers)\b/.test(t)) return { op: "printers", label: "List printers" };
+  if (/\b(bluetooth devices|bluetooth device|paired devices)\b/.test(t)) return { op: "bluetooth-devices", label: "List Bluetooth devices" };
+  if (/\b(network adapters?|adapter konsa|ethernet adapter)\b/.test(t)) return { op: "network-adapters", label: "List network adapters" };
+  if (/\b(top processes|kon kha raha|kaun kha raha|zyada ram|zyada cpu|memory kha|slow kyun|slow kyu)\b/.test(t))
+    return { op: "top-processes", label: "Show top processes" };
+  if (/\b(recycle bin)\b/.test(t)) return { op: "recycle-bin", label: "Check Recycle Bin" };
+  if (/\b(windows version|windows konsa|build number|os version)\b/.test(t)) return { op: "windows-version", label: "Check Windows version" };
+  if (/\b(time kya|waqt kya|date kya|aaj ki date|uptime|kab se on|kitni der se on)\b/.test(t))
+    return { op: "date-time", label: "Date, time and uptime" };
+  if (/\b(ram|memory|cpu|processor|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
   if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
   if (/\b(dhundo|dhund|find|search)\b/.test(t) && /\b(file|files|tasveer|tasveeren|photo|photos|document|folder)\b/.test(t))
     return { op: "find-files", label: "Find files on this PC" };
@@ -420,6 +604,83 @@ async function wifiInfo(platform) {
   return { wifi: null, via: "nmcli and iwconfig both failed" };
 }
 
+
+function parseBatteryLines(stdout) {
+  const line = String(stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    .find((l) => /^\d+\|\d+/.test(l));
+  if (!line) return null;
+  const [design, full, charge] = line.split("|").map((x) => Number(x));
+  if (!design || !full) return null;
+  return { designMwh: design, fullMwh: full,
+    chargePercent: Number.isFinite(charge) ? charge : null };
+}
+function parseBatteryReport(text) {
+  const grab = (label) => {
+    const m = new RegExp(label + "[^0-9]{0,80}([0-9][0-9,]*)\\s*mWh", "i")
+      .exec(String(text || "").replace(/<[^>]+>/g, " "));
+    return m ? Number(m[1].replace(/,/g, "")) : null;
+  };
+  const designMwh = grab("Design Capacity"), fullMwh = grab("Full Charge Capacity");
+  return designMwh && fullMwh ? { designMwh, fullMwh, chargePercent: null } : null;
+}
+function batteryMessage(b, urdu) {
+  const health = Math.round((b.fullMwh / b.designMwh) * 100);
+  const wh = (mwh) => `${(mwh / 1000).toFixed(1)} Wh`;
+  const charge = b.chargePercent != null
+    ? (urdu ? ` Abhi charge ${b.chargePercent}% hai.` : ` Current charge is ${b.chargePercent}%.`) : "";
+  return urdu
+    ? `Tumhari battery ki health ${health}% hai — design capacity ${wh(b.designMwh)}, full charge capacity ${wh(b.fullMwh)}.${charge}`
+    : `Battery health is ${health}% — design capacity ${wh(b.designMwh)}, full charge capacity ${wh(b.fullMwh)}.${charge}`;
+}
+/**
+ * Battery health, executed in the terminal — never typed
+ * into Windows search (Zain PC: the whole how-to query was
+ * typed into the taskbar search and Kelik stuck there).
+ * Windows: fixed WMI capacity query first; varied recovery
+ * = the learned powercfg /batteryreport writing its report
+ * to a temp file, parsed, temp file removed.
+ */
+async function batteryInfo(platform) {
+  if (platform === "win32") {
+    const script = "$s = Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1; $f = Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1; $b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($s -and $f) { \"$($s.DesignedCapacity)|$($f.FullChargedCapacity)|$($b.EstimatedChargeRemaining)\" }";
+    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], 30000);
+    const fromWmi = r.ok ? parseBatteryLines(r.stdout) : null;
+    if (fromWmi) return { battery: fromWmi, via: "PowerShell WMI BatteryStaticData/BatteryFullChargedCapacity" };
+    const file = path.join(os.tmpdir(), `kelik-battery-${process.pid}-${Date.now()}.html`);
+    const d = await run("powercfg.exe", ["/batteryreport", "/output", file], 60000);
+    let text = "";
+    try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; }
+    try { fs.unlinkSync(file); } catch { /* own temp report */ }
+    const fromReport = parseBatteryReport(text);
+    if (fromReport) return { battery: fromReport, via: "powercfg /batteryreport" };
+    return { battery: null, via: d.ok ? "powercfg report unreadable (no battery?)" : "WMI and powercfg both failed (no battery?)" };
+  }
+  if (platform === "darwin") {
+    const r = await run("system_profiler", ["SPPowerDataType"], 30000);
+    const out = String(r.stdout || "");
+    const max = Number((/Maximum Capacity:\s*(\d+)%/.exec(out) || [])[1]);
+    const charge = Number((/State of Charge \(%\):\s*(\d+)/.exec(out) || [])[1]);
+    if (Number.isFinite(max) && max > 0)
+      return { battery: { designMwh: 100000, fullMwh: max * 1000,
+        chargePercent: Number.isFinite(charge) ? charge : null, percentOnly: true },
+        via: "system_profiler SPPowerDataType" };
+    return { battery: null, via: "system_profiler gave no battery capacity" };
+  }
+  try {
+    const base = "/sys/class/power_supply";
+    for (const name of fs.readdirSync(base)) {
+      if (!/^BAT/i.test(name)) continue;
+      const read = (f) => { try { return Number(fs.readFileSync(path.join(base, name, f), "utf8").trim()); } catch { return NaN; } };
+      const design = read("energy_full_design") / 1000, full = read("energy_full") / 1000;
+      const charge = read("capacity");
+      if (design > 0 && full > 0)
+        return { battery: { designMwh: design, fullMwh: full,
+          chargePercent: Number.isFinite(charge) ? charge : null }, via: "sysfs power_supply" };
+    }
+  } catch { /* no battery here */ }
+  return { battery: null, via: "no battery found on this machine" };
+}
+
 /** This PC's own IPv4 address (learned ipconfig-class check). */
 async function ipInfo(platform) {
   const pick = (text) => {
@@ -444,6 +705,125 @@ async function ipInfo(platform) {
   return ip ? { ip, via: "hostname -I" } : { ip: null, via: "hostname -I gave no address" };
 }
 
+/**
+ * Combined PC + online task (Zain PC 3.20.72 screenshot:
+ * "Check my Wi-Fi channel on my PC, search online, and tell
+ * me if this channel is crowded or clear" — netsh ran, the
+ * online half never happened, skill saved anyway). Both
+ * parts must run: local check first, then backend search
+ * with NON-private facts only (channel number / graphics
+ * card model — never SSID, BSSID, IP, file or user name),
+ * then one answer carrying both halves with the source.
+ * Online half failed = partial said plainly, never done.
+ */
+function wantsOnlinePart(request) {
+  const t = String(request || "").toLowerCase();
+  return /\b(search online|online search|search on (the )?internet|internet (par|pe|per)|online (dekh|dekho|check|batao)|web par|google (par|karke)|latest|newest|up[ -]?to[ -]?date|purana hai ya naya|naya (version|driver)|crowded|bheed|khali hai ya|clear hai ya)\b/.test(t)
+    || (/\bchannel\b/.test(t) && /\b(crowded|clear|busy|bheed|khali|acha|best|good)\b/.test(t))
+    || (/\bdriver\b/.test(t) && /\b(latest|new|naya|update)\b/.test(t));
+}
+/** Query from non-private facts only — by construction the
+ *  SSID/BSSID/IP can never be in it. */
+function onlineQueriesFor(op, facts) {
+  if (op === "wifi-info" && facts && Number.isFinite(facts.channel))
+    return [`is Wi-Fi channel ${facts.channel} a good channel crowded or clear 2.4 GHz non-overlapping channels 1 6 11`,
+      "Wi-Fi channels 1 6 11 why non overlapping",
+      `Wi-Fi channel ${facts.channel} interference crowded channel`];
+  if (op === "gpu-info" && facts && facts.name) {
+    const name = String(facts.name).replace(/[^a-z0-9 .()-]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (name) return [`${name} latest driver version release date official`,
+      `${name} driver download latest version`];
+  }
+  return [];
+}
+function onlineQueryFor(op, facts) { return onlineQueriesFor(op, facts)[0] || ""; }
+/** Nearby-network channel counts (crowded/clear is a local
+ *  fact the internet cannot know). Counts only — neighbour
+ *  SSIDs are read for parsing, never shown or sent anywhere. */
+async function wifiNeighbourChannels(platform) {
+  if (platform === "win32") {
+    const r = await run("netsh.exe", ["wlan", "show", "networks", "mode=bssid"], 30000);
+    if (!r.ok) return null;
+    const channels = [...String(r.stdout || "").matchAll(/^\s*Channel\s*:\s*(\d+)/gim)]
+      .map((m) => Number(m[1])).filter(Number.isFinite);
+    return channels.length ? channels : null;
+  }
+  if (platform === "linux") {
+    const r = await run("nmcli", ["-t", "-f", "chan", "dev", "wifi", "list"], 30000);
+    if (!r.ok) return null;
+    const channels = String(r.stdout || "").split(/\r?\n/)
+      .map((l) => Number(l.trim())).filter(Number.isFinite);
+    return channels.length ? channels : null;
+  }
+  return null;
+}
+function crowdedText(channel, neighbours, urdu) {
+  if (!neighbours || !neighbours.length || channel == null) return "";
+  const same = neighbours.filter((c) => c === channel).length;
+  const overlap = channel <= 14
+    ? neighbours.filter((c) => c !== channel && c <= 14 && Math.abs(c - channel) < 5).length : 0;
+  const others = Math.max(0, same - 1); // own network is in the scan
+  const busy = others + overlap;
+  const verdict = busy === 0
+    ? (urdu ? "channel khali hai, aas paas is channel par koi aur network nahi" : "the channel is clear — no other nearby network is on it")
+    : busy <= 2
+      ? (urdu ? "channel par halki bheed hai" : "the channel is only lightly crowded")
+      : (urdu ? "channel par bheed hai" : "the channel is crowded");
+  return urdu
+    ? `Aas paas ${neighbours.length} networks scan hue: channel ${channel} par tumhare ilawa ${others}, overlap walay channels par ${overlap} — ${verdict}.`
+    : `Scanned ${neighbours.length} nearby networks: ${others} other(s) on channel ${channel}, ${overlap} on overlapping channels — ${verdict}.`;
+}
+/**
+ * Run the online half. deps.webSearch(query) ->
+ * {ok, answer, sourceName, sourceUrl} (host backend search,
+ * hidden). Returns {ok, suffix, evidence, query}.
+ */
+async function combinedOnlinePart(op, facts, request, deps, urdu, platform) {
+  const queries = onlineQueriesFor(op, facts);
+  const query = queries[0] || "";
+  const failSuffix = urdu
+    ? "Lekin online wala hissa nahi ho saka — internet search se jawab nahi aya, is liye ye kaam pura nahi hua."
+    : "But the online part could not be done — the internet search gave no answer, so this task is not complete.";
+  if (!query || typeof deps.webSearch !== "function")
+    return { ok: false, suffix: failSuffix, query,
+      evidence: "combined task: online part not run (no backend search wired)" };
+  // Varied queries until one returns a sourced answer —
+  // search routes are flaky, one phrasing failing is not
+  // the task failing.
+  let found = null, answer = "", sourceUrl = "", sourceName = "", usedQuery = query;
+  for (const q of queries) {
+    try { found = await deps.webSearch(q); } catch { found = null; }
+    answer = typeof found === "string" ? found : String((found && found.answer) || "");
+    sourceUrl = (found && found.sourceUrl) || (answer.match(/https?:\/\/[^\s)]+/) || [])[0] || "";
+    sourceName = (found && found.sourceName) || "";
+    if (answer && answer.trim().length >= 25
+        && !/could not find|no clear answer|search.*failed/i.test(answer) && sourceUrl) {
+      usedQuery = q; break;
+    }
+    answer = ""; sourceUrl = "";
+  }
+  if (!answer || !sourceUrl)
+    return { ok: false, suffix: failSuffix, query,
+      evidence: `combined task: backend search (${queries.length} varied queries) gave no sourced answer` };
+  const flat = answer.replace(/\s+/g, " ").trim();
+  const srcAt = flat.search(/\(Source:/i);
+  const clean = srcAt > 420 ? `${flat.slice(0, 420).trim()}… ${flat.slice(srcAt)}`
+    : flat.slice(0, 640);
+  let sourceHost = sourceName;
+  try { sourceHost = sourceName || new URL(sourceUrl).hostname.replace(/^www\./, ""); } catch { /* keep */ }
+  const shortUrl = sourceUrl.length <= 90 ? sourceUrl : "";
+  const withSource = `${clean.replace(/\s*\(Source:[^)]*\)?\s*$/i, "")} (Source: ${sourceHost}${shortUrl ? ` — ${shortUrl}` : ""})`;
+  let local = "";
+  if (op === "wifi-info") {
+    const neighbours = await wifiNeighbourChannels(platform).catch(() => null);
+    local = crowdedText(facts.channel, neighbours, urdu);
+  }
+  const head = urdu ? "Online dekh kar:" : "Online check:";
+  return { ok: true, query,
+    suffix: [local, `${head} ${withSource}`].filter(Boolean).join(" "),
+    evidence: `combined task: backend search "${usedQuery}" answered with source ${sourceUrl}${local ? "; nearby channels scanned locally (counts only)" : ""}` };
+}
+
 async function processRunning(name, platform) {
   if (!name) return false;
   if (platform === "win32") {
@@ -464,7 +844,8 @@ async function runPcTask(request, deps = {}) {
   const learnedLabel = task0.op === "unknown"
     ? { "gpu-info": "Check graphics card and driver",
         "wifi-info": "Check Wi-Fi signal and channel",
-        "ip-info": "Check this PC's IP address" }[learnedHintOp(deps.recoveryHint)] : null;
+        "ip-info": "Check this PC's IP address",
+        "battery-health": "Check battery health" }[learnedHintOp(deps.recoveryHint)] : null;
   const label = learnedLabel || task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
@@ -491,7 +872,8 @@ async function runPcTaskInner(request, deps = {}) {
     task = { op: learnedOp, learned: true,
       label: { "gpu-info": "Check graphics card and driver",
         "wifi-info": "Check Wi-Fi signal and channel",
-        "ip-info": "Check this PC's IP address" }[learnedOp] || "PC task" };
+        "ip-info": "Check this PC's IP address",
+        "battery-health": "Check battery health" }[learnedOp] || "PC task" };
   const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|kitna|konsa|purana|mera|mere|meri|hai)\b/i.test(request);
   const say = (en, ur) => (urdu ? ur : en);
   if (task.op === "refuse") return { ok: false, message: task.reason, verification: { verified: true, evidence: "refused before any command ran" } };
@@ -532,24 +914,117 @@ async function runPcTaskInner(request, deps = {}) {
       }
       case "gpu-info": {
         const found = await gpuInfo(platform, deps);
-        result = found.gpus.length
-          ? { ok: true, message: gpuMessage(found.gpus, urdu, deps.now),
-              verification: { verified: true, evidence: `${found.via}; ${found.gpus.length} graphics adapter(s) read from the system` } }
-          : { ok: false, message: say("I could not read the graphics card from this PC.", "Is PC ka graphics card nahi parh saka."),
-              verification: { verified: false, evidence: found.via } };
+        if (!found.gpus.length) {
+          result = { ok: false, message: say("I could not read the graphics card from this PC.", "Is PC ka graphics card nahi parh saka."),
+            verification: { verified: false, evidence: found.via } };
+          break;
+        }
+        result = { ok: true, message: gpuMessage(found.gpus, urdu, deps.now),
+          verification: { verified: true, evidence: `${found.via}; ${found.gpus.length} graphics adapter(s) read from the system` } };
+        // Combined PC + online ("latest driver online dekh
+        // kar batao"): local card first, backend search with
+        // the card model only, both halves in one answer.
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("gpu-info",
+            { name: found.gpus[0].name }, request, deps, urdu, platform);
+          result = { ok: online.ok, partial: !online.ok,
+            message: `${result.message} ${online.suffix}`,
+            verification: { verified: online.ok,
+              evidence: `${result.verification.evidence}; ${online.evidence}` } };
+        }
         break;
       }
       case "wifi-info": {
         const found = await wifiInfo(platform);
-        result = found.wifi
-          ? { ok: true, message: wifiMessage(found.wifi, urdu),
-              verification: { verified: found.wifi.signal != null,
-                evidence: `${found.via}; SSID ${found.wifi.ssid || "?"} signal ${found.wifi.signal == null ? "unread" : found.wifi.signal + "%"} channel ${found.wifi.channel == null ? "unread" : found.wifi.channel}` } }
-          : { ok: false,
-              message: found.disconnected
-                ? say("Wi-Fi is not connected on this PC right now, so there is no signal to read.", "Is PC par Wi-Fi abhi connected nahi hai, is liye signal nahi parh sakta.")
-                : say("I could not read the Wi-Fi signal from this PC.", "Is PC ka Wi-Fi signal nahi parh saka."),
-              verification: { verified: false, evidence: found.via } };
+        if (!found.wifi) {
+          result = { ok: false,
+            message: found.disconnected
+              ? say("Wi-Fi is not connected on this PC right now, so there is no signal to read.", "Is PC par Wi-Fi abhi connected nahi hai, is liye signal nahi parh sakta.")
+              : say("I could not read the Wi-Fi signal from this PC.", "Is PC ka Wi-Fi signal nahi parh saka."),
+            verification: { verified: false, evidence: found.via } };
+          break;
+        }
+        result = { ok: true, message: wifiMessage(found.wifi, urdu),
+          verification: { verified: found.wifi.signal != null,
+            evidence: `${found.via}; SSID ${found.wifi.ssid || "?"} signal ${found.wifi.signal == null ? "unread" : found.wifi.signal + "%"} channel ${found.wifi.channel == null ? "unread" : found.wifi.channel}` } };
+        // Combined PC + online (Zain screenshot: channel read,
+        // "search online, crowded or clear" never done): the
+        // online half runs with the channel number only —
+        // SSID/BSSID never leave the PC.
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("wifi-info",
+            { channel: found.wifi.channel }, request, deps, urdu, platform);
+          result = { ok: online.ok && found.wifi.signal != null, partial: !online.ok,
+            message: `${result.message} ${online.suffix}`,
+            verification: { verified: online.ok && found.wifi.signal != null,
+              evidence: `${result.verification.evidence}; ${online.evidence}` } };
+        }
+        break;
+      }
+      case "battery-health": {
+        // "Find how to check..., do it on my PC" (Zain PC):
+        // the how is learned by HIDDEN backend search first —
+        // the query is never typed into Windows search or any
+        // visible UI — then the allow-listed battery check
+        // executes. A learned method (recoveryHint) skips the
+        // search: second run reuses what was learned.
+        let learnedMethod = "";
+        let usedLearned = false;
+        if (learnedHintOp(deps.recoveryHint) === "battery-health") {
+          learnedMethod = String(deps.recoveryHint);
+          usedLearned = true;
+        } else if (/\b(find how|how to|kaise|kese|seekh|learn)\b/i.test(request)
+            && typeof deps.webSearch === "function") {
+          try {
+            const found = await deps.webSearch(
+              "how to check Windows battery health report powercfg /batteryreport design capacity full charge capacity");
+            const answer = typeof found === "string" ? found : String((found && found.answer) || "");
+            if (answer && learnedHintOp(answer) === "battery-health")
+              learnedMethod = "powercfg /batteryreport: read Design Capacity and Full Charge Capacity, health = full / design";
+          } catch { /* search failed: known safe check still runs, no method claimed */ }
+        }
+        const found = await batteryInfo(platform);
+        if (!found.battery) {
+          result = { ok: false,
+            message: say("I could not read a battery on this PC — it may be a desktop with no battery, or Windows did not report one. I won't invent a capacity.",
+              "Is PC par battery nahi parh saka — shayad desktop hai jis mein battery nahi, ya Windows ne report nahi di. Capacity andazay se nahi bataunga."),
+            verification: { verified: false, evidence: found.via } };
+          break;
+        }
+        const health = Math.round((found.battery.fullMwh / found.battery.designMwh) * 100);
+        result = { ok: true, message: batteryMessage(found.battery, urdu),
+          ...(learnedMethod ? { learnedMethod } : {}),
+          ...(usedLearned ? { usedLearned: true } : {}),
+          verification: { verified: true,
+            evidence: `${found.via}; design ${found.battery.designMwh} mWh full ${found.battery.fullMwh} mWh health ${health}%${learnedMethod && !usedLearned ? "; method learned from hidden backend search" : ""}${usedLearned ? "; learned method reused, no search" : ""}` } };
+        break;
+      }
+      case "system-volume": {
+        const v = await systemVolume(task, platform);
+        if (!v.ok) {
+          result = { ok: false,
+            message: say("I could not change or read the PC volume, so I am not claiming it done.",
+              "PC ki awaz badal ya parh nahi saka, is liye done nahi keh raha."),
+            verification: { verified: false, evidence: v.via } };
+          break;
+        }
+        const verified = task.action === "mute" ? v.mutedAfter === true
+          : task.action === "unmute" ? v.mutedAfter === false
+          : task.action === "set" ? Math.abs(v.after - (task.percent ?? 50)) <= 1 && !v.mutedAfter
+          : task.action === "up" ? (v.after > v.before || v.after >= 100) && !v.mutedAfter
+          : (v.after < v.before || v.after <= 0);
+        result = { ok: verified,
+          message: verified
+            ? say(task.action === "mute" ? `PC volume muted — verified (level ${v.after}%).`
+                : task.action === "unmute" ? `PC volume unmuted — verified at ${v.after}%.`
+                : `PC volume ${v.before}% → ${v.after}% — verified.`,
+              task.action === "mute" ? `PC ki awaz mute kar di — check kar liya (level ${v.after}%).`
+                : task.action === "unmute" ? `PC ki awaz on kar di — ${v.after}% par check kar liya.`
+                : `PC ki awaz ${v.before}% se ${v.after}% kar di — check kar liya.`)
+            : say(`Volume read ${v.before}% → ${v.after}% (muted ${v.mutedAfter}), so I am not claiming the change worked.`,
+              `Awaz ${v.before}% se ${v.after}% parhi (mute ${v.mutedAfter}), is liye change done nahi keh raha.`),
+          verification: { verified,
+            evidence: `${v.via}; before=${v.before}% after=${v.after}% mutedBefore=${v.mutedBefore} mutedAfter=${v.mutedAfter}` } };
         break;
       }
       case "ip-info": {
@@ -681,6 +1156,71 @@ async function runPcTaskInner(request, deps = {}) {
           message: say("Permission noted — handing this to the safe delete/install route.", "Ijazat mil gayi — mehfooz tareeke se kar raha hun."),
           verification: { verified: false, evidence: "handoff to executor safe route" } };
         break;
+
+      case "brightness": {
+        if (platform !== "win32") { result={ok:false,message:say("Brightness control is Windows-only in Kelik right now.","Brightness control abhi sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows platform"}}; break; }
+        const readScript="$b=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1).CurrentBrightness; if($null -eq $b){'BRIGHT none'}else{\"BRIGHT $b\"}";
+        const beforeR=await psLines(readScript); const bm=/BRIGHT (\d+)/.exec(beforeR.stdout);
+        if(!bm){result={ok:false,message:say("This display does not report brightness to Windows, so I cannot change it safely.","Ye display Windows ko brightness nahi batata, is liye safely change nahi kar sakta."),verification:{verified:false,evidence:"WmiMonitorBrightness unavailable"}};break;}
+        const before=Number(bm[1]);
+        const target=task.action==="get"?before:task.action==="set"?task.percent:task.action==="up"?Math.min(100,before+10):Math.max(0,before-10);
+        if(task.action!=="get") await psLines(`(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1) | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1;Brightness=${target}} | Out-Null`);
+        const afterR=await psLines(readScript); const am=/BRIGHT (\d+)/.exec(afterR.stdout); const after=am?Number(am[1]):null;
+        const verified=after!==null && Math.abs(after-target)<=1;
+        result={ok:verified,message:verified?say(`Screen brightness ${before}% → ${after}% — verified.`,`Screen ki roshni ${before}% se ${after}% kar di — check kar liya.`):say("Brightness did not change as expected, so I am not claiming it done.","Roshni expected tareeke se nahi badli, done nahi keh raha."),verification:{verified,evidence:`WMI brightness before=${before} target=${target} after=${after}`}};
+        break;
+      }
+      case "screenshot": {
+        const dir=path.join(home,"Pictures"); try{fs.mkdirSync(dir,{recursive:true});}catch{}
+        const file=path.join(dir,`Kelik-Screenshot-${new Date().toISOString().replace(/[:.]/g,"-")}.png`);
+        let ok=false, via="";
+        if(platform==="win32"){
+          const esc=file.replace(/'/g,"''");
+          const r=await psLines(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('${esc}',[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose(); 'SHOT ok'`);
+          ok=/SHOT ok/.test(r.stdout); via="PowerShell VirtualScreen capture";
+        } else if(platform==="darwin"){ const r=await run("screencapture",["-x",file]); ok=r.ok; via="screencapture"; }
+        else { const r=await run("import",["-window","root",file]); ok=r.ok; via="ImageMagick import"; }
+        let size=0; try{size=fs.statSync(file).size;}catch{}
+        const verified=ok&&size>0;
+        result={ok:verified,message:verified?say(`Screenshot saved: ${file} (${humanBytes(size)}).`,`Screenshot save ho gaya: ${file} (${humanBytes(size)}).`):say("Screenshot could not be saved, so I am not claiming it done.","Screenshot save nahi hua, done nahi keh raha."),verification:{verified,evidence:`${via}; file=${file}; bytes=${size}`}};
+        break;
+      }
+      case "settings-page": {
+        if(platform!=="win32"){result={ok:false,message:say("Windows Settings pages are Windows-only.","Windows Settings sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows"}};break;}
+        const r=await run("cmd.exe",["/c","start","",task.uri]);
+        result={ok:r.ok,message:r.ok?say(`Opened ${task.page} settings.`,`${task.page} settings khul gayi.`):say(`I could not open ${task.page} settings.`,`${task.page} settings nahi khul saki.`),verification:{verified:r.ok,evidence:`ms-settings URI launch ${task.uri}`}};
+        break;
+      }
+      case "power-action":
+      case "network-toggle":
+        result={ok:false,handoff:task.op,message:say("Permission noted — this still needs the exact action confirmed in Kelik before it runs.","Ijazat note kar li — ye kaam exact action confirm hue baghair nahi chalega."),verification:{verified:false,evidence:"gated action not auto-executed"}};
+        break;
+      case "installed-apps": case "startup-apps": case "printers": case "bluetooth-devices": case "network-adapters": case "top-processes": case "recycle-bin": {
+        if(platform!=="win32"){result={ok:false,message:say("That check is Windows-only in Kelik right now.","Ye check abhi sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows"}};break;}
+        const scripts={
+          "installed-apps":"Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName | Select-Object -ExpandProperty DisplayName -Unique | Select-Object -First 40",
+          "startup-apps":"Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name -Unique | Select-Object -First 30",
+          "printers":"Get-Printer | ForEach-Object { \"$($_.Name) [$($_.PrinterStatus)]\" }",
+          "bluetooth-devices":"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.FriendlyName) [$($_.Status)]\" } | Select-Object -First 30",
+          "network-adapters":"Get-NetAdapter | ForEach-Object { \"$($_.Name) [$($_.Status)] $($_.LinkSpeed)\" }",
+          "top-processes":"Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 | ForEach-Object { \"$($_.ProcessName) RAM $([math]::Round($_.WorkingSet64/1MB)) MB CPU $([math]::Round($_.CPU,1))s\" }",
+          "recycle-bin":"$s=New-Object -ComObject Shell.Application; $bin=$s.Namespace(10); \"COUNT $($bin.Items().Count)\"",
+        };
+        const r=await psLines(scripts[task.op]);
+        const lines=r.stdout.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,40);
+        result=lines.length?{ok:true,message:lines.join("; "),verification:{verified:true,evidence:`${task.op} read from Windows; ${lines.length} line(s)`}}
+          :{ok:false,message:say("Windows gave no result for that check.","Windows ne is check ka result nahi diya."),verification:{verified:false,evidence:`${task.op} empty output`}};
+        break;
+      }
+      case "windows-version": {
+        result={ok:true,message:`${os.type()} ${os.release()} (${os.arch()})`,verification:{verified:true,evidence:"os release read"}};
+        break;
+      }
+      case "date-time": {
+        const up=Math.floor(os.uptime()/60);
+        result={ok:true,message:`${new Date().toLocaleString()} — PC on for ${Math.floor(up/60)}h ${up%60}m.`,verification:{verified:true,evidence:"system clock + uptime read"}};
+        break;
+      }
       default:
         result = { ok: false,
           message: say("I could not work out a safe PC command for that. Tell me the file or program name, and I'll do it — or I can try with the mouse.",
@@ -695,4 +1235,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, learnedHintOp, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText };

@@ -287,16 +287,42 @@ function stopOverlayTask({ taskId, clientTaskId } = {}) {
 }
 function getOverlayPill() {
   if (!overlayPill) {
-    const mascot = [path.join(__dirname, "assets", "avatar", "head.png"),
-      path.join(__dirname, "assets", "avatar", "full.png")].find((f) => existsSync(f));
+    // Kelik icon (mascot head) is inline SVG in overlay.cjs —
+    // no avatar/robot image file (Zain 2026-12-18).
     overlayPill = createOverlay({
       BrowserWindow, screen,
-      mascotUrl: mascot ? pathToFileURL(mascot).href : "",
       onOpen: () => showWindow(),
       onStop: stopOverlayTask,
+      // Text bar in the pill (Zain 2026-12-18): a command typed
+      // mid-task goes through the same /api/voice path as chat,
+      // as its own parallel task with its own Stop. The pill
+      // shows Working, then Done / Needs approval in Kelik.
+      onSend: (text) => { sendPillCommand(text); },
     });
   }
   return overlayPill;
+}
+async function sendPillCommand(text) {
+  const command = String(text || "").trim();
+  if (!command || !localUrl) return;
+  const clientTaskId = "pill-" + Date.now().toString(36);
+  overlayShow({ mode: "working", step: "Working on it", clientTaskId });
+  try {
+    const res = await fetch(localUrl + "api/voice", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: command, clientTaskId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data && data.needsPermission) {
+      overlayShow({ mode: "paused", step: "Needs approval in Kelik", clientTaskId });
+      return;
+    }
+    overlayShow({ mode: "working", step: "Done", clientTaskId });
+    setTimeout(() => overlayRefreshAfterTask(null), 2500);
+  } catch {
+    overlayShow({ mode: "paused", step: "Could not send", clientTaskId });
+  }
 }
 function overlayShow(state) { try { getOverlayPill().show(state); } catch {} }
 function overlayUpdate(state) { try { getOverlayPill().update(state); } catch {} }
@@ -1609,6 +1635,20 @@ async function exaMcpSearch(query) {
   });
 }
 
+/** Backend internet search for combined PC + online tasks
+ *  (local check first, then online half with a source —
+ *  Zain PC 3.20.72 Wi-Fi channel screenshot). Query carries
+ *  non-private facts only (pc-terminal builds it); no
+ *  knowledge-question gate, Exa first when approved. */
+async function backendWebSearch(query) {
+  const webAnswerMod = await loadAgentModule("web-answer.js").catch(() => null);
+  if (!webAnswerMod || !webAnswerMod.answerFromWeb) return null;
+  return webAnswerMod.answerFromWeb(query, {
+    fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined,
+    mcpSearch: (q) => exaMcpSearch(q),
+  });
+}
+
 async function runApprovedPlan(plan) {
   const task = plan.__task || null;
   if (task && task.cancelled()) return task.result();
@@ -1721,6 +1761,7 @@ async function runApprovedPlan(plan) {
     if (task && task.cancelled()) return task.result();
     const result = await executePlan(plan, {
       task,
+      webSearch: backendWebSearch,
       approvalToken: plan.__approvalToken,
       // Extension off/unpaired -> Kelik Browser, never external
       // Chrome (scope lock); execute.cjs says so in its reply.
@@ -2091,6 +2132,11 @@ if (!gotLock) {
         // Shared with the floating pill: its Stop cancels by
         // clientTaskId/taskId in this same registry.
         tasks: overlayTasks,
+        onReminder: (note) => {
+          notify(note.overdue ? "Kelik reminder (overdue)" : "Kelik reminder", note.task || note.text);
+          try { shell.beep(); } catch {}
+          try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.flashFrame(true); } catch {}
+        },
         chats: chatsMod ? new chatsMod.ChatHistoryStore(path.join(app.getPath("userData"), "kelik-chats.json")) : undefined,
         // Kaam yaad rakhna: reminders + project context, PC-only
         // file. Due reminders fire a desktop notification.
@@ -2491,6 +2537,7 @@ if (!gotLock) {
         // an honest note on how to add a free Gemini/Groq key.
         runAgent: brainMod ? async (goal, task) => {
           const host = createAgentHost({
+            webSearch: backendWebSearch,
             captureScreen: captureScreenForAgent,
             openExternal: openInKelikBrowser,
             chromeRunning,

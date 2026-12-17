@@ -45,9 +45,26 @@ let lastScenePrompt = null; // follow-ups: "classroom", "banao"
 let gameState = twoPlayer.freshState();
 try { const fs2=require("node:fs"); const gf=require("node:path").join(process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"),"games.json"); const saved=JSON.parse(fs2.readFileSync(gf,"utf8")); if(saved&&saved.score) gameState=saved; } catch {}
 function saveGames(){ try { const fs2=require("node:fs"); const dir=process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"); fs2.mkdirSync(dir,{recursive:true}); fs2.writeFileSync(require("node:path").join(dir,"games.json"), JSON.stringify(gameState)); } catch {} }
-// Scheduled tasks/reminders tick while Kelik is open; due items
-// become notifications the user can ask for in chat.
-setInterval(() => { try { assistant.dueSchedules(); } catch {} }, 30000).unref?.();
+// Scheduled tasks/reminders tick while Kelik is open. Due items
+// are DELIVERED: pending queue for the chat UI (poll + ack),
+// plus host callback (Electron notification + sound). A due
+// reminder sitting unread in a file is not delivered (Zain PC:
+// 2-minute reminder never arrived).
+const reminderListeners = new Set();
+function tickReminders() {
+  try {
+    const due = assistant.dueSchedules();
+    for (const s of due) {
+      const note = { id: `due-${s.id}-${s.nextAt || Date.now()}`,
+        text: s.kind === "reminder" ? `Reminder: ${s.task}` : `Scheduled task due: ${s.task}`,
+        task: s.task, kind: s.kind, at: Date.now(),
+        overdue: Boolean(s.nextAt && Date.now() - s.nextAt > 90000) };
+      for (const fn of reminderListeners) { try { fn(note); } catch {} }
+    }
+    return due;
+  } catch { return []; }
+}
+setInterval(tickReminders, 5000).unref?.();
 const os = require("node:os");
 const path = require("node:path");
 
@@ -517,6 +534,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   // is its own task in its own fresh Kelik tab; cancelling one
   // never touches the other. No shared-tab interleaving.
   const tasks = options.tasks || createTaskManager();
+  // Reminder delivery: host (Electron) gets a callback for a
+  // visible OS notification + sound; chat UI polls the API.
+  // Startup tick delivers overdue reminders on reopen.
+  if (typeof options.onReminder === "function") reminderListeners.add(options.onReminder);
+  tickReminders();
   // Skill Learning (3.20.72): verified task -> named skill,
   // learned-solutions library integration, consent-only share.
   const skillLibrary = learnedSolutions.createLibrary({});
@@ -646,6 +668,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(options.studioCreateHtml(version || "", brief));
       return;
+    }
+    if (req.url.startsWith("/api/notifications")) {
+      tickReminders();
+      if (req.method === "GET") { json(res, 200, { notifications: assistant.pendingNotifications() }); return; }
+      if (req.method === "POST") {
+        readBody(req, (body) => {
+          let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          json(res, 200, { ok: true, acked: assistant.ackNotifications(d.ids || []) });
+        });
+        return;
+      }
+      json(res, 404, { error: "unknown notifications route" }); return;
     }
     if (req.url.startsWith("/api/skills")) {
       try {
@@ -828,7 +862,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             list.push(cfg); save(list); json(res, 200, { ok: true, server: pub(cfg) });
           } else if (req.url === "/api/mcp/discover") {
             const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
-            json(res, 200, { ok: true, tools: await options.mcpClient.discoverMcpTools(cfg, mcpOpts(cfg)) });
+            json(res, 200, { ok: true, tools: await options.mcpClient.discoverMcpTools(cfg, mcpOpts(cfg)),
+              approvedTools: cfg.approvedTools || [], server: pub(cfg) });
           } else if (req.url === "/api/mcp/approve") {
             const cfg = list.find((c) => c.id === d.id); if (!cfg) throw new Error("Server not found.");
             cfg.approvedTools = [...new Set([...(cfg.approvedTools || []), String(d.tool)])]; save(list);
@@ -990,8 +1025,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const result = await withTimeout(options.speak(speakText, data.preview && typeof data.preview === "object" ? data.preview : undefined),
             Math.min(600000, Math.max(30000, speakText.length * 220 + 20000)), "Windows voice");
           speakDone = true;
+          if (!result.ok && typeof options.onError === "function") {
+            try { options.onError("speak-failed", new Error(result.error || "Windows voice could not speak"), "/api/speak"); } catch {}
+          }
           json(res, result.unavailable ? 501 : 200, result);
-        } catch { json(res, 200, { ok: false, error: "Windows voice could not speak. The reply is on screen." }); }
+        } catch (e) {
+          if (typeof options.onError === "function") { try { options.onError("speak-failed", e, "/api/speak"); } catch {} }
+          json(res, 200, { ok: false, error: "Windows voice could not speak: " + String((e && e.message) || e || "unknown error").slice(0, 200) });
+        }
       });
       return;
     }
@@ -1893,6 +1934,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           let reply = turn.reply;
           let retryInfo = null;
           let executedPlan = turn.plan;
+          let usedLearnedHit = null; // pre-task learned method actually applied
           if (turn.readyToRun && turn.plan) {
             if (typeof onApproved === "function") {
               // Learned route first: if this phrase failed on its
@@ -1908,6 +1950,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 execution = { ok: false, message: repeatAdvice };
               } else if (typeof options.learnedRoute === "function") {
                 try { planToRun = options.learnedRoute(turn.plan, originalText) || turn.plan; } catch {}
+              }
+              // Learned method BEFORE the task (Zain: "seekhta
+              // nahi kaheen se"): lookup first, change the steps,
+              // never repeat the first failure. Only applied when
+              // the method really changes this plan.
+              if (!execution && typeof errorRecovery.lookupBeforeTask === "function") {
+                try {
+                  const hit = errorRecovery.lookupBeforeTask({
+                    request: originalText, plan: planToRun,
+                    library: options.learnedLibrary || skillLibrary,
+                  });
+                  if (hit) { usedLearnedHit = hit; planToRun = hit.plan; }
+                } catch {}
               }
               if (!execution) {
               const runOnce = async (plan) => {
@@ -1972,6 +2027,19 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 execution = await runOnce(planToRun);
                 executedPlan = planToRun;
               }
+              // Learned-method outcome: success counts up; a
+              // failed/retried learned method is removed BEFORE
+              // recovery so recovery searches fresh and saves the
+              // correction (never the same dead method twice).
+              if (usedLearnedHit && execution) {
+                const learnedWorked = execution.ok && !(retryInfo && retryInfo.retried);
+                errorRecovery.recordLearnedOutcome(usedLearnedHit,
+                  learnedWorked ? execution : { ok: false, message: execution.message },
+                  executedPlan);
+                if (learnedWorked) execution = { ...execution, usedLearned: true,
+                  learnedMethod: usedLearnedHit.entry.method };
+                else usedLearnedHit = null;
+              }
               // Error recovery (Zain): diagnose -> hidden backend
               // search -> varied retry -> verify. User sees plain
               // progress + result only; raw errors logged.
@@ -1982,7 +2050,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   // attempts already spent count against the cap.
                   maxAttempts: Math.max(1, 3 - (retryInfo && retryInfo.retried ? 2 : 1)),
                   request: originalText, plan: executedPlan, firstResult: execution,
-                  learnedFile: path.join(os.homedir(), ".kelik", "learned-solutions.json"),
+                  library: options.learnedLibrary || skillLibrary,
                   // Learned solutions: local reuse always; central
                   // contribution only with learning consent ON
                   // (shareSignals) + login, via host hook when the
@@ -2038,10 +2106,15 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     return runOnce(p);
                   },
                 }).catch(() => null);
-                if (recovery && recovery.result) {
+                if (recovery && recovery.result
+                    && !(/\b(deployment|latest release)\b/i.test(originalText)
+                      && !(recovery.result.verification && recovery.result.verification.verified))) {
                   execution = recovery.result;
                   if (recovery.progress && recovery.progress.length)
                     execution = { ...execution, recoveryProgress: recovery.progress };
+                  if (recovery.usedLearned) execution = { ...execution, usedLearned: true };
+                  if (recovery.learnedMethod)
+                    execution = { ...execution, learnedMethod: recovery.learnedMethod };
                 }
               }
               }
@@ -2056,6 +2129,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 const urduLearned = /\b(nahi|mera matlab|galat)\b/i.test(originalText);
                 reply = (urduLearned ? "Samajh gaya — seekh liya hai, agli baar yahi karunga. " : "Got it — I learned that, and I'll do it this way next time. ") + reply;
               }
+              if (execution.ok && execution.usedLearned) {
+                const urduL = /\b(karo|kholo|chalao|nahi|mera|meri|batao|kaam)\b/i.test(originalText);
+                reply = (urduL ? "Seekha hua tareeqa use kiya. "
+                  : "I used the method I learned last time. ") + reply;
+              }
               if (retryInfo) {
                 const urdu = /\b(karo|kholo|chalao|nahi|mera|kal|kaam)\b/i.test(originalText);
                 reply = (execution.ok
@@ -2067,9 +2145,44 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               reply = `${reply} For open-ended tasks I need a free model key in Settings; everyday commands work without one.`;
             }
           }
+          // Unknown TASK (not a question): hidden backend search
+          // -> apply method -> verify -> save learned solution,
+          // so the second run needs no search (Zain: "internet
+          // se bhi nahi seekh raha peeche se"). Only an
+          // actionable allow-listed method executes; otherwise
+          // fall through to the plain web answer below.
+          if (turn.plan && turn.plan.kind === "unknown" && !execution
+              && typeof onApproved === "function"
+              && typeof options.webAnswer === "function"
+              && typeof data.text === "string"
+              && /\b(check|batao|kholo|open|run|karo|dikhao|find|dhundo|chalao|lagao|fix|theek karo)\b/i.test(data.text)
+              && !/^\s*(what|who|why|when|where|kya|kaun|kyun)\b/i.test(data.text)) {
+            try {
+              const learnedRun = await errorRecovery.learnUnknown({
+                request: originalText, plan: turn.plan,
+                library: options.learnedLibrary || skillLibrary,
+                search: (q) => options.webAnswer(q, task.signal),
+                attempt: async (strategy, hint) => {
+                  const applied = errorRecovery.planWithLearnedMethod(
+                    turn.plan, hint, originalText);
+                  if (!applied) return { ok: false, message: "no actionable method" };
+                  const p = { ...applied.plan, __task: task };
+                  executedPlan = p;
+                  return onApproved(p);
+                },
+              });
+              if (learnedRun && learnedRun.ok) {
+                execution = learnedRun;
+                const urduU = /\b(karo|kholo|batao|mera|meri)\b/i.test(originalText);
+                reply = (learnedRun.usedLearned
+                  ? (urduU ? "Seekha hua tareeqa use kiya. " : "I used the method I learned last time. ")
+                  : "") + (learnedRun.message || reply);
+              }
+            } catch (e) { logError("learn_unknown_failed", e, "/api/voice"); }
+          }
           // Clear question Kelik cannot answer -> search the
           // internet and answer with the source (no key needed).
-          if (turn.plan && (turn.plan.kind === "unknown" || turn.plan.kind === "question") && typeof options.webAnswer === "function" && typeof data.text === "string") {
+          if (!execution && turn.plan && (turn.plan.kind === "unknown" || turn.plan.kind === "question") && typeof options.webAnswer === "function" && typeof data.text === "string") {
             try {
               const lastUserTurn = [...chatTurns].reverse().find((t) => t.role === "user");
               // Only a real follow-up ("uski price?", "aur wo?") inherits
@@ -2084,10 +2197,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           // Skill Learning: a verified completed task becomes
           // a named skill (no personal data). Reply says so.
-          if (execution && execution.ok && executedPlan && !executedPlan.__skillId) {
+          if (execution && execution.ok && executedPlan && !executedPlan.__skillId
+            && !(/\b(deployment|latest release)\b/i.test(originalText)
+              && !(execution.verification && execution.verification.verified))
+            && !(execution.verification && execution.verification.verified === false)) {
             try {
               const sv = skills.saveFromVerifiedTask({
                 request: originalText, plan: executedPlan,
+                method: execution.learnedMethod || executedPlan.__learnedMethod || "",
                 execution: { ok: true, verified: true, message: execution.message || reply },
               });
               if (sv.saved) {
@@ -2183,7 +2300,7 @@ function listenLocal(server) {
   });
 }
 
-module.exports = { createKelikDesktopServer, listenLocal, redactSettings, mergeApiKey, mergeSettingsSave: mergeApiKey, localApiGuard, isLoopbackHost,
+module.exports = { createKelikDesktopServer, tickReminders, listenLocal, redactSettings, mergeApiKey, mergeSettingsSave: mergeApiKey, localApiGuard, isLoopbackHost,
   storedSecretWords, setSecretWords, changeSecretWords, verifySecretWord,
   evaluateSecretApproval, secretApprovalPrompt, planSecretAction,
   isSecretApprovalAttempt, SECRET_WORD_MAX_ATTEMPTS };

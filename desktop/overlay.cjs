@@ -7,14 +7,23 @@
  * the centre work area, never takes keyboard focus, and is
  * hidden when Kelik is idle or done.
  *
+ * Text input (Zain 2026-12-18): a "Type" button expands the
+ * pill into a text bar so the user can send Kelik a command
+ * mid-task without opening the app. The window is focusable
+ * ONLY while that input is open (the user clicked Type);
+ * Esc closes it and returns focus. Enter/Send navigates to
+ * kelik-overlay://send?text=... -> onSend(text).
+ *
  * Clicks without a preload/IPC surface: the pill body and the
  * Stop button are links to kelik-overlay://open and
  * kelik-overlay://stop?... which this module intercepts on
  * will-navigate / window-open and turns into onOpen / onStop
  * callbacks. Stop carries THAT task's id (taskId and/or
  * clientTaskId) so cancelling one parallel task never touches
- * another. The page itself has no Node access and loads only
- * the mascot image file handed in by main.cjs.
+ * another. The page itself has no Node access. The Kelik icon
+ * (mascot head — Zain 2026-12-18: robot nhi, kelik ka jo icon
+ * hai) is inline SVG, so it renders in the packaged app with
+ * no asset file to load from inside app.asar.
  *
  * English UI only. Pure helpers (normalizeState, pillLabel,
  * buildOverlayHtml, overlayBounds) are exported for tests;
@@ -25,7 +34,7 @@
 const PILL_HEIGHT = 56;
 const PILL_TOP_GAP = 12;
 const PILL_MIN_WIDTH = 250;
-const PILL_MAX_WIDTH = 460;
+const PILL_MAX_WIDTH = 620;
 const MODES = new Set(["listening", "working", "paused", "idle"]);
 
 function escapeHtml(value) {
@@ -48,7 +57,7 @@ function normalizeState(state) {
   const taskId = typeof s.taskId === "number" && Number.isFinite(s.taskId) ? s.taskId : null;
   const clientTaskId = s.clientTaskId == null || s.clientTaskId === ""
     ? null : String(s.clientTaskId).slice(0, 120);
-  return { mode, step: shortStep(s.step), taskId, clientTaskId };
+  return { mode, step: shortStep(s.step), taskId, clientTaskId, inputOpen: s.inputOpen === true };
 }
 
 /** The one status line the pill shows. English only. */
@@ -69,9 +78,10 @@ function pillShowsStop(state) {
 }
 
 function pillWidth(state) {
+  if (normalizeState(state).inputOpen) return 620;
   const label = pillLabel(state);
   // Mascot + gaps + label at ~7px/char + Stop button.
-  const wanted = 58 + label.length * 7 + (pillShowsStop(state) ? 92 : 28);
+  const wanted = 58 + label.length * 7 + 76 + (pillShowsStop(state) ? 92 : 28);
   return Math.max(PILL_MIN_WIDTH, Math.min(PILL_MAX_WIDTH, Math.round(wanted)));
 }
 
@@ -89,10 +99,19 @@ function overlayBounds(workArea, state) {
   };
 }
 
-function safeMascotUrl(url) {
-  const value = String(url || "");
-  // Only a local file or an inline image main.cjs handed us.
-  return /^(file:|data:image\/)/i.test(value) ? value : "";
+/** The Kelik icon: mascot head with headphones, same shapes as
+ * src/agent/mascot.ts kelikMascotSvg. Inline so the packaged
+ * pill never shows a blank/green circle (no file to load). */
+function kelikIconSvg() {
+  return `<svg class="mascot" viewBox="0 0 200 200" role="img" aria-label="Kelik">`
+    + `<path d="M42 94a58 58 0 0 1 116 0" fill="none" stroke="#ff7a59" stroke-width="12" stroke-linecap="round"/>`
+    + `<rect x="29" y="84" width="25" height="50" rx="12" fill="#ff7a59"/><rect x="146" y="84" width="25" height="50" rx="12" fill="#ff7a59"/>`
+    + `<rect x="48" y="38" width="104" height="130" rx="52" fill="#fffdf8"/>`
+    + `<rect x="60" y="66" width="80" height="52" rx="26" fill="#17352b"/>`
+    + `<ellipse cx="86" cy="92" rx="7" ry="10" fill="#ff7a59"/><ellipse cx="114" cy="92" rx="7" ry="10" fill="#ff7a59"/>`
+    + `<circle cx="70" cy="126" r="5" fill="#ff9db1" opacity=".75"/><circle cx="130" cy="126" r="5" fill="#ff9db1" opacity=".75"/>`
+    + `<path d="M88 132 Q100 141 112 132" fill="none" stroke="#ff7a59" stroke-width="5" stroke-linecap="round"/>`
+    + `</svg>`;
 }
 
 function stopHref(state) {
@@ -108,14 +127,17 @@ function stopHref(state) {
 function buildOverlayHtml(state, options = {}) {
   const s = normalizeState(state);
   const label = pillLabel(s);
-  const mascot = safeMascotUrl(options.mascotUrl);
-  const mascotHtml = mascot
-    ? `<img class="mascot" src="${escapeHtml(mascot)}" alt="">`
-    : `<span class="mascot mascot-fallback" aria-hidden="true">`
-      + `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>`;
+  const mascotHtml = kelikIconSvg();
   const indicator = s.mode === "listening"
     ? `<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`
     : `<span class="dot dot-${s.mode}" aria-hidden="true"></span>`;
+  const typeHtml = s.inputOpen ? ""
+    : `<a class="type" href="kelik-overlay://type" aria-label="Type a command">Type</a>`;
+  const inputHtml = s.inputOpen
+    ? `<input id="pill-input" type="text" placeholder="Type a command for Kelik" `
+      + `aria-label="Type a command for Kelik" autocomplete="off" spellcheck="false">`
+      + `<a class="send" id="pill-send" href="#" aria-label="Send command">Send</a>`
+    : "";
   const stopHtml = pillShowsStop(s)
     ? `<a class="stop" href="${escapeHtml(stopHref(s))}" aria-label="Stop this task">`
       + `<svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>`
@@ -132,9 +154,8 @@ function buildOverlayHtml(state, options = {}) {
     + `box-shadow:0 8px 28px rgba(0,0,0,.45)}`
     + `.open{display:flex;align-items:center;gap:10px;flex:1;min-width:0;`
     + `color:inherit;text-decoration:none;cursor:pointer}`
-    + `.mascot{width:36px;height:36px;border-radius:50%;object-fit:cover;object-position:top;`
-    + `background:#17352b;flex:none}`
-    + `.mascot-fallback{display:flex;align-items:center;justify-content:center;color:#9fd8bd}`
+    + `.mascot{width:38px;height:38px;border-radius:50%;background:#26262a;`
+    + `padding:3px;box-sizing:border-box;flex:none}`
     + `.label{font-size:14px;font-weight:600;letter-spacing:.01em;white-space:nowrap;`
     + `overflow:hidden;text-overflow:ellipsis;min-width:0}`
     + `.dot{width:9px;height:9px;border-radius:50%;flex:none;background:#35d07f}`
@@ -150,21 +171,42 @@ function buildOverlayHtml(state, options = {}) {
     + `font-size:13px;font-weight:700;background:rgba(255,90,90,.18);`
     + `border:1px solid rgba(255,120,120,.55);border-radius:999px;padding:7px 14px;cursor:pointer}`
     + `.stop:hover{background:rgba(255,90,90,.34)}`
+    + `.type,.send{display:flex;align-items:center;flex:none;color:#fff;text-decoration:none;`
+    + `font-size:13px;font-weight:700;background:rgba(53,208,127,.18);`
+    + `border:1px solid rgba(53,208,127,.55);border-radius:999px;padding:7px 14px;cursor:pointer}`
+    + `.type:hover,.send:hover{background:rgba(53,208,127,.34)}`
+    + `#pill-input{flex:1;min-width:0;background:rgba(255,255,255,.08);color:#fff;`
+    + `border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:8px 14px;`
+    + `font-size:14px;outline:none;-webkit-user-select:text;user-select:text}`
+    + `#pill-input::placeholder{color:rgba(255,255,255,.55)}`
+    + `#pill-input:focus{border-color:rgba(53,208,127,.8)}`
     + `</style></head><body><div class="pill" role="status" aria-label="${escapeHtml(label)}">`
-    + `<a class="open" href="kelik-overlay://open" aria-label="Open Kelik">${mascotHtml}`
-    + `${indicator}<span class="label">${escapeHtml(label)}</span></a>`
-    + `${stopHtml}</div></body></html>`;
+    + (s.inputOpen
+      ? `${mascotHtml}${inputHtml}`
+      : `<a class="open" href="kelik-overlay://open" aria-label="Open Kelik">${mascotHtml}`
+        + `${indicator}<span class="label">${escapeHtml(label)}</span></a>${typeHtml}`)
+    + `${stopHtml}</div>`
+    + (s.inputOpen
+      ? `<script>(function(){var i=document.getElementById("pill-input");`
+        + `function send(){var t=i.value.trim();if(!t)return;`
+        + `location.href="kelik-overlay://send?text="+encodeURIComponent(t);}`
+        + `document.getElementById("pill-send").addEventListener("click",function(e){e.preventDefault();send();});`
+        + `i.addEventListener("keydown",function(e){`
+        + `if(e.key==="Enter"){e.preventDefault();send();}`
+        + `else if(e.key==="Escape"){e.preventDefault();location.href="kelik-overlay://close-input";}});`
+        + `i.focus();})();</` + `script>`
+      : "")
+    + `</body></html>`;
 }
 
 /**
- * createOverlay({ BrowserWindow, screen, onStop, onOpen, mascotUrl })
+ * createOverlay({ BrowserWindow, screen, onStop, onOpen })
  * -> { show(state), update(state), hide(), destroy(), isVisible(),
  *      currentState(), handleUrl(url) }
  * The window is created lazily on first show and reused.
  */
 function createOverlay(deps = {}) {
-  const { BrowserWindow, screen, onStop, onOpen } = deps;
-  const mascotUrl = safeMascotUrl(deps.mascotUrl);
+  const { BrowserWindow, screen, onStop, onOpen, onSend } = deps;
   let win = null;
   let state = normalizeState({ mode: "idle" });
   let lastHtml = "";
@@ -230,8 +272,33 @@ function createOverlay(deps = {}) {
     return win;
   }
 
+  function setFocusable(on) {
+    if (!win) return;
+    try { if (win.setFocusable) win.setFocusable(on); } catch {}
+    try {
+      if (on) { if (win.focus) win.focus(); }
+      else if (win.blur) win.blur();
+    } catch {}
+  }
+  function openInput() {
+    if (!visible || !win) return false;
+    state = { ...state, inputOpen: true };
+    try { if (win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    render();
+    // Focus is taken ONLY here: the user clicked Type.
+    setFocusable(true);
+    return true;
+  }
+  function closeInput() {
+    if (!state.inputOpen) return false;
+    state = { ...state, inputOpen: false };
+    setFocusable(false);
+    try { if (win && win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    render();
+    return true;
+  }
   function render() {
-    const html = buildOverlayHtml(state, { mascotUrl });
+    const html = buildOverlayHtml(state);
     if (html === lastHtml) return;
     lastHtml = html;
     try {
@@ -262,7 +329,10 @@ function createOverlay(deps = {}) {
     // Stop always names the task the pill is showing.
     if (next.taskId == null) next.taskId = state.taskId;
     if (!next.clientTaskId) next.clientTaskId = state.clientTaskId;
+    // A status tick must never wipe text the user is typing.
+    if (state.inputOpen) next.inputOpen = true;
     if (!visible || !win) return show(next);
+    if (state.inputOpen) { state = next; return true; }
     state = next;
     try { if (win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
     render();
@@ -270,6 +340,7 @@ function createOverlay(deps = {}) {
   }
 
   function hide() {
+    if (state.inputOpen) setFocusable(false);
     state = normalizeState({ mode: "idle" });
     visible = false;
     if (win && !(win.isDestroyed && win.isDestroyed())) {
@@ -298,6 +369,16 @@ function createOverlay(deps = {}) {
       if (typeof onOpen === "function") { try { onOpen({ ...state }); } catch {} }
       return true;
     }
+    if (action === "type") return openInput() || true;
+    if (action === "close-input") return closeInput() || true;
+    if (action === "send") {
+      const text = String(parsed.searchParams.get("text") || "").trim().slice(0, 2000);
+      closeInput();
+      if (text && typeof onSend === "function") {
+        try { onSend(text, { ...state }); } catch {}
+      }
+      return true;
+    }
     if (action === "stop") {
       const rawTaskId = parsed.searchParams.get("taskId");
       const taskId = rawTaskId != null && rawTaskId !== "" && Number.isFinite(Number(rawTaskId))
@@ -317,6 +398,8 @@ function createOverlay(deps = {}) {
     hide,
     destroy,
     handleUrl,
+    openInput,
+    closeInput,
     isVisible: () => visible,
     currentState: () => ({ ...state }),
   };
@@ -325,6 +408,7 @@ function createOverlay(deps = {}) {
 module.exports = {
   createOverlay,
   buildOverlayHtml,
+  kelikIconSvg,
   normalizeState,
   pillLabel,
   pillShowsStop,

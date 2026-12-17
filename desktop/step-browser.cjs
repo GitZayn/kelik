@@ -66,10 +66,33 @@ function namedSiteUrl(input) {
 }
 
 
+/** Multi-clause long task (Zain PC 2026-12-18): "Open Chrome,
+ * go to YouTube, search Pasoori, play the first video, skip
+ * the ad if it comes, then tell me the video title" searched
+ * the whole command starting "Chrome..." and clicked a news
+ * video. The media query is ONLY the search/play clause. */
+function extractMediaQuery(text) {
+  const t = String(text || "").trim();
+  const stop = String.raw`(?=\s*[,;]|\s+(?:and|then|phir|aur)\s+(?:play|watch|skip|tell|click|open)\b|\s+play\s+(?:the\s+)?first\b|\s+skip\s+(?:the\s+)?ad\b|$)`;
+  const search = new RegExp(String.raw`\bsearch(?:\s+for)?\s+(.+?)` + stop, "i").exec(t);
+  if (search && search[1].trim()
+      && !/^(karo|kar do|karna|mein|main|browser|youtube|chrome)\b/i.test(search[1].trim()))
+    return search[1].trim();
+  const play = new RegExp(String.raw`\b(?:play|watch|chalao|lagao|sunao)\s+(?:the\s+)?(.+?)` + stop, "i").exec(t);
+  if (play && !/^(first|video|song|music)$/i.test(play[1].trim())
+      && !/\b(browser|youtube|chrome|mein|main)\b/i.test(play[1])) return play[1].trim();
+  return "";
+}
+
 /** Last gate: destination phrases never reach the search box
  * ("pasoori in kelik browser" -> "pasoori"). */
 function cleanSongQuery(song) {
   let q = String(song || "").trim();
+  // Long multi-clause command: only its search/play clause.
+  if (/[,;]/.test(q) || /\bopen chrome\b/i.test(q)) {
+    const clause = extractMediaQuery(q);
+    if (clause) q = clause;
+  }
   // Last gate, full command strip (Zain PC: search bar showed
   // "be and play odnogo song"): destination, open clause and
   // play verb never reach the search box, any order.
@@ -364,6 +387,15 @@ function titleScore(name, song) {
   if (!/\b(kids|children|nursery|rhyme|phonics|baby)\b/.test(norm(song))
     && /\b(kids|nursery|rhyme|phonics|abc song|baby shark|children)\b/.test(t)) score -= 3;
   if (/\b(official|audio|video|song)\b/.test(t)) score += 0.5;
+  // News/about-the-song videos are not the song (Zain PC:
+  // "Pasoori Makes History! First Pakistani Video Hits 1B
+  // Views" clicked instead of Pasoori). Penalise unless the
+  // user actually asked for that kind of video.
+  if (!/\b(news|history|tutorial|reaction|interview|documentary)\b/.test(norm(song))
+      && /\b(makes history|hits? \d|billion views|million views|news|tutorial|how to|reaction|interview|explained|story behind|behind the song|disable|settings)\b/.test(t))
+    score -= 4;
+  if (/\b(coke studio|official audio|official video|official music video)\b/.test(t)) score += 1;
+  if (t.startsWith(want[0])) score += 0.5;
   // Channel / nav links that merely contain a word are not videos.
   if (/^(home|shorts|subscriptions|library|history|trending|music|gaming|news|sports)$/.test(t)) return -1;
   return score;
@@ -2191,7 +2223,7 @@ module.exports = {
   screenChanged, elementStateSignature, gmailSentEvidence,
   searchSteps, cleanSongQuery, gmailSteps, subscribeSteps, registrationSteps,
   googleSignInSteps,
-  findElement, bestVideoElement, visibleSongElement, titleScore, looksLikeLogin,
+  findElement, bestVideoElement, visibleSongElement, titleScore, extractMediaQuery, looksLikeLogin,
   classifyAuthForm, classifyAuthScreen, originOf,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep, facebookPostStepByStep, facebookPostEvidence, readPageStepByStep,
   runDecisionLoop, unexpectedScreenDecision, youtubeAdState, screenSummary,

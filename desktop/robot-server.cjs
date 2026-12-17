@@ -79,6 +79,7 @@ function createRobotHandler(options = {}) {
       }
       const mime = file.endsWith(".wasm") ? "application/wasm"
         : /\.(mjs|js|cjs)$/.test(file) ? "text/javascript; charset=utf-8"
+        : file.endsWith(".glb") ? "model/gltf-binary"
         : file.endsWith(".png") ? "image/png"
         : file.endsWith(".webp") ? "image/webp"
         : file.endsWith(".task") ? "application/octet-stream"

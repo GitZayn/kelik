@@ -375,6 +375,40 @@ function parseForeground(stdout) {
   return line ? line.slice("KELIK_FOREGROUND|".length).trim() : "";
 }
 
+
+/** UIA: read the foreground window's editable text (focused
+ *  element + Edit/Document descendants, Value/Text patterns).
+ *  Base64 out so pipes/newlines in the text survive. Used to
+ *  verify typed text really landed before claiming done. */
+function windowTextScript() {
+  return [
+    "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes",
+    "$texts = New-Object System.Collections.Generic.List[string]",
+    "$add = { param($el) if (-not $el) { return }; try { $vp = $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); if ($vp -and $vp.Current.Value) { $texts.Add([string]$vp.Current.Value) } } catch {}; try { $tp = $el.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern); if ($tp) { $v = $tp.DocumentRange.GetText(8000); if ($v) { $texts.Add([string]$v) } } } catch {} }",
+    "try { & $add ([System.Windows.Automation.AutomationElement]::FocusedElement) } catch {}",
+    "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+    "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+    "foreach ($w in $wins) { try { if (-not $w.Current.HasKeyboardFocus -and $texts.Count -gt 0) { continue } } catch {}; $els = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition); foreach ($el in $els) { $ct = $el.Current.ControlType.ProgrammaticName; if ($ct -eq 'ControlType.Edit' -or $ct -eq 'ControlType.Document') { & $add $el } }; if ($texts.Count -gt 0) { break } }",
+    "$joined = ($texts -join \"`n\")",
+    "$b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($joined))",
+    "Write-Output ('KELIK_WINDOW_TEXT|' + $b64)",
+  ].join("; ");
+}
+function parseWindowText(stdout) {
+  const line = String(stdout || "").split(/\r?\n/)
+    .find((l) => l.startsWith("KELIK_WINDOW_TEXT|"));
+  if (!line) return null;
+  try {
+    return Buffer.from(line.slice("KELIK_WINDOW_TEXT|".length).trim(), "base64")
+      .toString("utf8");
+  } catch { return null; }
+}
+async function readForegroundText(deps) {
+  const r = await runPs(deps, windowTextScript());
+  if (r.stopped) return null;
+  return parseWindowText(r.stdout);
+}
+
 /** Unsaved changes: title marker or a save dialog on screen. */
 function unsavedFromTitle(title) {
   const t = String(title || "");
@@ -748,5 +782,6 @@ module.exports = {
   RECOGNIZED_CONTROL_TYPES, elementGate, isReadOnlyCommand,
   commandGate, keyGate,
   elementAtPointScript, parseElement, pressKey,
+  windowTextScript, parseWindowText, readForegroundText,
   GENERIC_CONFIRM_RE, justBeforeClickRecheck, depsStopped, sendKeysForKey,
 };

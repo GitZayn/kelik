@@ -29,6 +29,10 @@ const guardrails = require("./guardrails.cjs");
 // guarded element and guarded key needs exact approval first.
 const workflow = require("./workflow.cjs");
 const pcMouse = require("./pc-mouse.cjs");
+const taskRecord = require("./task-record.cjs");
+const agentContract = require("./agent-contract.cjs");
+const verifyInterface = require("./verify-interface.cjs");
+const planner = require("./planner.cjs");
 let liveModeOn = false;
 const liveOverride = skydive.createOverride();
 const os = require("node:os");
@@ -308,7 +312,8 @@ function combinedPlayQuery(request) {
     && /\b(song|music|gaana|gana)\b/i.test(t);
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
-  return cleanQuery(t).replace(/^(youtube|you tube|spotify|facebook)\s+/i, "").trim()
+  const clause = stepBrowser.extractMediaQuery ? stepBrowser.extractMediaQuery(t) : "";
+  return cleanQuery(clause || t).replace(/^(youtube|you tube|spotify|facebook)\s+/i, "").trim()
     || "Pasoori Ali Sethi Shae Gill";
 }
 
@@ -446,8 +451,8 @@ function combinedActionPlan(plan) {
     || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req)
     // "Vercel kholo aur kelik project kholo" (Zain PC): second
     // kholo is the project click — never open-only already-on.
-    || /\b(?:aur|and|phir|then)\s+(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
-    || /\b(?:aur|and|phir|then)\s+(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
+    || /(?:\b(?:aur|and|phir|then)\s+|,\s*)(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
+    || /(?:\b(?:aur|and|phir|then)\s+|,\s*)(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
   if (findItem) {
     const name = findItem[1].trim().toLowerCase()
       .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
@@ -470,6 +475,63 @@ function cleanTarget(plan) {
 /** Normalise click results: legacy boolean true = clicked+verified
  * (test doubles), object = finder verdict. Clicked-but-unverified
  * is never reported done (Zain: verify before claiming). */
+/** "tell me the latest deployment status" (Zain PC 3.20.72:
+ * answered page links, project never opened): the status
+ * must be read from the opened project page itself. */
+function wantsDeploymentStatus(req) {
+  return /\b(deployment|deploy)\b[^.]*\b(status|state|ready|batao|tell|check|dekho)\b|\b(status|state)\b[^.]*\b(deployment|deploy)\b|latest deployment/i.test(String(req || ""));
+}
+function extractDeploymentStatus(page) {
+  const text = String((page && (page.text || page.title)) || "").replace(/\s+/g, " ");
+  const m = /(?:production deployment|latest deployment|deployment|production)[^.]{0,160}?\b(Ready|Building|Error|Queued|Canceled|Cancelled|Initializing|Deploying|Failed)\b/i.exec(text)
+    || /\b(Ready|Building|Error|Queued|Canceled|Cancelled|Initializing|Deploying|Failed)\b[^.]{0,80}?(?:deployment|production)/i.exec(text);
+  return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : "";
+}
+function projectPageVerified(page, label) {
+  if (!page) return false;
+  const slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const url = String(page.url || "").toLowerCase();
+  const text = `${page.title || ""} ${page.text || ""}`.toLowerCase();
+  return (slug && url.includes("/" + slug)) || (text.includes(String(label || "").toLowerCase()) && /deployment/.test(text));
+}
+
+/** "open the latest release, tell me version + files attached"
+ * (Zain PC 2026-12-18: answered GitHub homepage text, repo and
+ * release never opened, skill saved wrongly): every step must
+ * verify — repo page, releases page, version + asset names
+ * read from the release page itself. Incomplete = not done. */
+function wantsLatestRelease(req) {
+  return /\blatest release\b|\brelease\b[^.]*\b(version|files?|assets?|attached)\b|\b(version|files? attached|assets?)\b[^.]*\brelease\b/i.test(String(req || ""));
+}
+function extractReleaseInfo(page) {
+  const text = String((page && (page.text || page.title)) || "").replace(/\s+/g, " ");
+  const url = String((page && page.url) || "");
+  const vm = /\/releases\/tag\/(v?\d+\.\d+\.\d+[\w.-]*)/i.exec(url)
+    || /\b(?:latest|release)\b[^.]{0,80}?\b(v\d+\.\d+\.\d+[\w.-]*)\b/i.exec(text)
+    || /\b(v\d+\.\d+\.\d+)\b/.exec(text);
+  const assets = [];
+  const re = /\b([\w][\w.-]*\.(?:exe|dmg|vsix|zip|msi|pkg|deb|rpm|appimage|tar\.gz|tgz))\b/gi;
+  let m; while ((m = re.exec(text))) { if (!assets.includes(m[1])) assets.push(m[1]); }
+  if (/source code \(zip\)/i.test(text) && !assets.some((a) => /source/i.test(a))) assets.push("Source code (zip)");
+  if (/source code \(tar\.gz\)/i.test(text)) assets.push("Source code (tar.gz)");
+  return { version: vm ? vm[1] : "", assets };
+}
+function repoPageVerified(page, label) {
+  if (!page) return false;
+  const slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const url = String(page.url || "").toLowerCase();
+  if (new RegExp("github\\.com/[^/]+/" + slug + "(/|$)").test(url)) return true;
+  const text = `${page.title || ""} ${page.text || ""}`.toLowerCase();
+  return text.includes(String(label || "").toLowerCase()) && /\breleases?\b/.test(text) && /\bcode\b/.test(text);
+}
+function releasePageVerified(page, label) {
+  if (!page) return false;
+  const url = String(page.url || "").toLowerCase();
+  const info = extractReleaseInfo(page);
+  return /\/releases(\/|$)/.test(url) && Boolean(info.version) && info.assets.length > 0
+    && repoPageVerified({ ...page, url: url.replace(/\/releases.*$/, "") }, label);
+}
+
 function clickOutcome(v) {
   if (v === true) return { clicked: true, verified: true, found: true };
   if (v && typeof v === "object") return { clicked: Boolean(v.clicked), verified: Boolean(v.verified), found: v.found !== false, label: v.label || "" };
@@ -819,6 +881,27 @@ function stepResult(result, plan) {
  *   listNetworkDevices }
  * Returns { ok, message } — message is shown to the user.
  */
+
+/** Exact text after type:/likho: (or "<text> likho"), or null.
+ *  Executor-side guard so a stale/default plan target can never
+ *  replace what the user actually asked to type. */
+function extractExactTypeText(request) {
+  const t = String(request || "").trim();
+  const clean = (v) => {
+    let s = String(v || "").trim();
+    const q = /^"([\s\S]*)"$/.exec(s) || /^'([\s\S]*)'$/.exec(s);
+    if (q) s = q[1].trim();
+    return s ? s.slice(0, 500) : null;
+  };
+  let m = /\b(?:type|likho|likh\s+do)\s*[:\-]\s*(.+)$/i.exec(t);
+  if (m) return clean(m[1]);
+  m = /\b(?:open|launch|start|kholo)\s+(?:the\s+)?.+?\s+(?:and\s+|aur\s+)?(?:type|likho|likh\s+do)\s+(.+)$/i.exec(t);
+  if (m) return clean(m[1]);
+  m = /^[a-z][a-z ]*?\s+(?:kholo|khol\s+kar|khol\s+ke|kholkr)\s+(?:aur\s+)?(.+?)\s+(?:likho|likh\s+do)\s*$/i.exec(t);
+  if (m) return clean(m[1]);
+  return null;
+}
+
 async function executePlanInner(plan, deps = {}) {
   const platform = deps.platform || process.platform;
   const home = deps.home || os.homedir();
@@ -1149,12 +1232,15 @@ async function executePlanInner(plan, deps = {}) {
       // searched there and nothing ran). Backend search stays
       // hidden; the learned command executes in the terminal.
       const learnedOp = pcTerminal.learnedHintOp(plan.recoveryHint);
-      if (/\b(dxdiag|graphics card|gpu|display adapter|netsh|wi-?fi|ipconfig)\b/i.test(`${target} ${plan.request || ""}`)
+      if (/\b(dxdiag|graphics card|gpu|display adapter|netsh|wi-?fi|ipconfig|battery|powercfg)\b/i.test(`${target} ${plan.request || ""}`)
           || learnedOp) {
         const fallback = { "gpu-info": "graphics card konsa hai aur driver kitna purana hai",
           "wifi-info": "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao",
-          "ip-info": "mera IP address konsa hai" }[learnedOp]
-          || (/wi-?fi|netsh/i.test(`${target} ${plan.request || ""}`)
+          "ip-info": "mera IP address konsa hai",
+          "battery-health": "meri battery ki health aur capacity batao" }[learnedOp]
+          || (/battery|powercfg/i.test(`${target} ${plan.request || ""}`)
+            ? (plan.request || "meri battery ki health aur capacity batao")
+            : /wi-?fi|netsh/i.test(`${target} ${plan.request || ""}`)
             ? "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao"
             : "graphics card konsa hai aur driver kitna purana hai");
         return executePlanInner({ ...plan, kind: "pc-terminal",
@@ -1252,7 +1338,8 @@ async function executePlanInner(plan, deps = {}) {
       const launchExisting = async () => {
       if (name !== "chrome" && name !== "google chrome") {
         const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
-          { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
+          { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */,
+            webSearch: typeof deps.webSearch === "function" ? deps.webSearch : undefined });
         return r.ok ? { ok: true, message: r.message, verification: r.verification }
           : { ok: false, message: r.message, verification: r.verification,
               needsPermission: Boolean(r.needsPermission), askUser: Boolean(r.needsPermission) };
@@ -1336,7 +1423,7 @@ async function executePlanInner(plan, deps = {}) {
       // its usual save prompt; Kelik never force-kills).
       const name = target.toLowerCase()
         .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
-        .replace(/\s+(band karo|band kar do|band kro)$/, "")
+        .replace(/\s+(tab\s+)?(band karo|band kar do|band kardo|band kro)$/, "")
         .trim();
       if (["youtube", "you tube", "youtube tab", "you tube tab", "song", "music"].includes(name)) {
         // Close ONLY the YouTube tab — never taskkill Chrome
@@ -1471,15 +1558,21 @@ async function executePlanInner(plan, deps = {}) {
       // pc-terminal returns needsPermission and runs nothing
       // until deps.approved (host only) is set.
       const r = await pcTerminal.runPcTask(plan.request || target,
-        { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */ });
+        { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */,
+          // Combined PC + online tasks: host backend search
+          // (hidden) answers the online half with a source.
+          webSearch: typeof deps.webSearch === "function" ? deps.webSearch
+            : typeof deps.webAnswer === "function" ? deps.webAnswer : undefined });
       if (r.handoff === "delete-file")
         return executePlanInner({ ...plan, kind: "delete-file" }, deps);
       if (r.handoff === "install")
         return executePlanInner({ ...plan, kind: "install-software" }, deps);
       if (r.handoff === "open-website" && r.url)
         return executePlanInner({ ...plan, kind: "open-website", target: r.url, destination: "chrome" }, deps);
-      return r.ok ? { ok: true, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) }
-        : { ok: false, message: r.message, verification: r.verification, needsPermission: Boolean(r.needsPermission) };
+      return { ok: r.ok, message: r.message, verification: r.verification,
+        needsPermission: Boolean(r.needsPermission),
+        ...(r.learnedMethod ? { learnedMethod: r.learnedMethod } : {}),
+        ...(r.usedLearned ? { usedLearned: true } : {}) };
     }
     case "run-command": {
       const command = target.replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "").trim();
@@ -1492,9 +1585,12 @@ async function executePlanInner(plan, deps = {}) {
       // terminal (dxdiag GUI / netsh Wi-Fi), never a raw dialog.
       if (/^dxdiag(\.exe)?$/i.test(command)
           || (pcTerminal.learnedHintOp(command) === "gpu-info" && /dxdiag|videocontroller/i.test(command))
-          || /^netsh(\.exe)?\s+wlan\s+show\s+interfaces$/i.test(command)) {
+          || /^netsh(\.exe)?\s+wlan\s+show\s+interfaces$/i.test(command)
+          || /^powercfg(\.exe)?\s+\/batteryreport$/i.test(command)) {
         const wifi = /netsh/i.test(command);
-        const ask = wifi
+        const ask = /powercfg/i.test(command)
+          ? "meri battery ki health aur capacity batao"
+          : wifi
           ? "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao"
           : "graphics card konsa hai aur driver kitna purana hai";
         return executePlanInner({ ...plan, kind: "pc-terminal",
@@ -1667,6 +1763,9 @@ async function executePlanInner(plan, deps = {}) {
         `Design: ${design.layoutArchetypeLabel || design.archetype || "custom"}`
           + (design.requestedPalette ? `, ${design.requestedPalette}` : "")
           + (brief.location && brief.location.city ? `, ${brief.location.city}` : ""),
+        ...((() => { try { const opts = engine.designOptions ? engine.designOptions(brief) : [];
+          return opts.length > 1 ? [`Design options: ${opts.map((o, i) => `${i + 1}) ${o.label}`).join(" · ")} — dusra chahiye to bolo "design 2" ya "design 3".`] : [];
+        } catch { return []; } })()),
         `Pages: ${pageNames}`,
         `Checks: compiled ${build.pages.length}/${build.pages.length}, proof ${proofOk}/${build.pages.length}, budget ${budgetOk ? budgetOk + "/" + build.pages.length + " within" : "not set"}, a11y contrast ${a11yOk}/${build.pages.length}, brief facts on pages ${factsOk}/${factChecks.length}.`,
         `Location: ${file}`,
@@ -1934,6 +2033,36 @@ async function executePlanInner(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      // Media control (Zain PC 2026-12-18): mute/unmute/pause
+      // the playing video in Kelik Browser, verify the state.
+      // Chrome route is extension-bridge; here is Kelik Browser.
+      const mediaAction = /\bunmute\b|awaz (wapis|wapas|on)/.test(want) ? "unmute"
+        : /\bmute\b|(awaz|awaaz|sound) band/.test(want) ? "mute"
+        : /\bpause\b|rok ?do|roko/.test(want) && /(song|gaana|video|youtube|music)/.test(want) ? "pause" : null;
+      if (mediaAction && deps.browserPage
+        && typeof deps.browserPage.evaluate === "function") {
+        const script = `(() => { const v = document.querySelector('video');`
+          + ` if (!v) return { found: false, url: location.href };`
+          + ` const a = ${JSON.stringify("ACTION")};`
+          + ` if (a === 'mute') v.muted = true;`
+          + ` if (a === 'unmute') v.muted = false;`
+          + ` if (a === 'pause') v.pause();`
+          + ` return { found: true, muted: Boolean(v.muted), paused: Boolean(v.paused), url: location.href, title: document.title }; })()`;
+        const r = await deps.browserPage.evaluate(script.replace("ACTION", mediaAction)).catch(() => null);
+        const verified = Boolean(r && r.found && (mediaAction === "mute" ? r.muted
+          : mediaAction === "unmute" ? !r.muted : r.paused));
+        if (verified) return { ok: true,
+          message: mediaAction === "pause" ? "Paused the video — verified paused."
+            : mediaAction === "mute" ? "Muted the video — verified muted." : "Unmuted the video — verified.",
+          verification: { verified: true, evidence: `video ${mediaAction} verified (${r.url}) muted=${r.muted} paused=${r.paused}` } };
+        return { ok: false,
+          message: r && !r.found ? "No playing video found here to " + mediaAction + ". Nothing was changed."
+            : "I could not verify the video was " + mediaAction + "d, so I am not claiming it done.",
+          verification: { verified: false, evidence: `media ${mediaAction} not verified` } };
+      }
+      if (mediaAction) return { ok: false,
+        message: "I could not reach the playing tab to " + mediaAction + " it. Pair the Kelik Chrome extension, then ask again — nothing was changed.",
+        verification: { verified: false, evidence: "no browser page for media control" } };
       if (/(skip\s+(ad|ads|add)|ad\s+(ko\s+)?skip)/.test(want) && deps.browserPage
         && typeof deps.browserPage.snapshot === "function") {
         if (typeof deps.browserPage.ensureOpen === "function")
@@ -2130,6 +2259,72 @@ async function executePlanInner(plan, deps = {}) {
               if (clickOutcome(clicked).clicked) break;
             }
           }
+
+          // Latest-release tail: repo -> Releases -> version +
+          // attached files, all read from the pages themselves.
+          if (wantsLatestRelease(plan.request)) {
+            const snapOf = async () => typeof deps.browserPage.snapshot === "function"
+              ? await deps.browserPage.snapshot().catch(() => null) : null;
+            let snap = await snapOf();
+            if (!repoPageVerified(snap, label)) {
+              // Repo not on the homepage: use the site's own
+              // search box visibly, then click the repo result.
+              await deps.browserPage.clickText("Search or jump to").catch(() => null);
+              if (typeof deps.browserPage.typeInSearch === "function")
+                await deps.browserPage.typeInSearch(label).catch(() => null);
+              else if (typeof deps.browserPage.typeInPage === "function")
+                await deps.browserPage.typeInPage(label).catch(() => null);
+              await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 600));
+              clicked = await deps.browserPage.clickText(label).catch(() => false);
+              snap = await snapOf();
+            }
+            if (repoPageVerified(snap, label)) {
+              let info = extractReleaseInfo(snap);
+              if (!releasePageVerified(snap, label)) {
+                await deps.browserPage.clickText("Releases").catch(() => null);
+                snap = await snapOf(); info = extractReleaseInfo(snap);
+              }
+              if (!releasePageVerified(snap, label) && info.version) {
+                await deps.browserPage.clickText(info.version).catch(() => null);
+                snap = await snapOf(); info = extractReleaseInfo(snap);
+              }
+              if (!releasePageVerified(snap, label)) {
+                await deps.browserPage.clickText("Assets").catch(() => null);
+                snap = await snapOf(); info = extractReleaseInfo(snap);
+              }
+              if (releasePageVerified(snap, label))
+                return { ok: true,
+                  message: `Opened the ${label} repository and its latest release ${info.version}. Attached files: ${info.assets.join(", ")}.`,
+                  verification: { verified: true,
+                    evidence: `repo+release pages verified (${snap.url}); version ${info.version}; assets ${info.assets.join(", ")}` } };
+            }
+            return { ok: false,
+              message: `I could not open the ${label} repository's latest release and read its version and attached files, so I am not claiming it done.`,
+              verification: { verified: false, evidence: "latest release version/assets not verified on release page" } };
+          }
+          // Multi-step tail: "...and tell me the latest
+          // deployment status" is only done when the project
+          // page is verified open AND the status is read from
+          // it. No status read = honest not-done, no skill.
+          if (wantsDeploymentStatus(plan.request) && clickOutcome(clicked).clicked) {
+            let snap = typeof deps.browserPage.snapshot === "function"
+              ? await deps.browserPage.snapshot().catch(() => null) : null;
+            let status = extractDeploymentStatus(snap);
+            if (!status) {
+              await deps.browserPage.clickText("Deployments").catch(() => null);
+              snap = typeof deps.browserPage.snapshot === "function"
+                ? await deps.browserPage.snapshot().catch(() => null) : snap;
+              status = extractDeploymentStatus(snap);
+            }
+            if (status && projectPageVerified(snap, label))
+              return { ok: true,
+                message: `Opened the ${label} project. Latest deployment status: ${status}.`,
+                verification: { verified: true,
+                  evidence: `project page verified (${snap.url || label}); deployment status read from page: ${status}` } };
+            return { ok: false,
+              message: `I opened ${label}, but I could not read the latest deployment status from the project page, so I am not claiming it done.`,
+              verification: { verified: false, evidence: "deployment status not found on project page" } };
+          }
           const res = clickResult(clickOutcome(clicked), label, plan);
           if (res) return res;
           // Never show the raw page URL; short, natural, honest.
@@ -2221,18 +2416,42 @@ async function executePlanInner(plan, deps = {}) {
       return r.ok ? done(message) : fail(`Kelik could not click. Nothing was clicked.${psDetail(r)}`);
     }
     case "open-and-type": {
-      // "Open Notepad and type hello" — one everyday command,
-      // no model key: open the app, wait for focus, type.
+      // "Open Notepad on my PC and type: Kelik is working"
+      // (Zain PC 3.20.72 typed "hello"): the exact requested
+      // text wins over any stale/default target, never a
+      // default word, and done only after the window text
+      // itself shows the exact text.
       const parts = target.split("|");
       const app = (parts[0] || "notepad").trim();
-      const words = (parts[1] || "").trim();
+      const exact = extractExactTypeText(plan.request);
+      const words = (exact || parts.slice(1).join("|") || "").trim();
       if (/\b(password|card number|cvv|otp|pin)\b/i.test(words)) return fail("Kelik never types passwords or codes. Nothing was typed.");
+      if (!words) return fail(`Tell me exactly what to type in ${app}. Nothing was typed.`);
       const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, deps);
       if (!opened.ok) return opened;
       await new Promise((r) => setTimeout(r, deps.typeDelayMs ?? 900));
-      if (!words) return done(`Opened ${app}.`);
       const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request }, deps);
-      return typed.ok ? done(`Opened ${app} and typed "${words}".`) : fail(`Opened ${app}, but typing failed: ${typed.message}`);
+      if (!typed.ok) return fail(`Opened ${app}, but typing failed: ${typed.message}`);
+      let windowText = null;
+      try {
+        windowText = typeof deps.readWindowText === "function"
+          ? await deps.readWindowText()
+          : await pcMouse.readForegroundText(pcDepsFor(plan, deps));
+      } catch { windowText = null; }
+      const seen = typeof windowText === "string" ? windowText
+        : windowText && typeof windowText.text === "string" ? windowText.text : null;
+      const squash = (v) => String(v || "").replace(/\s+/g, " ").trim();
+      if (seen !== null && (seen.includes(words) || squash(seen).includes(squash(words))))
+        return { ok: true, message: `Opened ${app} and typed "${words}".`,
+          verification: { verified: true,
+            evidence: `window text read back via UIA contains exact typed text "${words}"` } };
+      return { ok: false,
+        message: seen === null
+          ? `Opened ${app} and typed, but I could not read the window text back to verify "${words}" landed. Not claiming done.`
+          : `Opened ${app}, but the window text does not show "${words}". Not claiming done.`,
+        verification: { verified: false,
+          evidence: seen === null ? "window text unreadable after typing"
+            : `window text read back without exact text: ${squash(seen).slice(0, 120)}` } };
     }
     case "keyboard": {
       if (platform !== "win32") return fail("Typing for you works on Windows for now. Nothing was typed.");
@@ -2404,7 +2623,7 @@ async function actionSnapshot(plan, deps) {
   }
   return observable ? snap : null;
 }
-async function executePlan(plan, deps = {}) {
+async function executePlanGuarded(plan, deps = {}) {
   // Parallel tasks: this plan's own signal; cancelled tasks
   // (Stop/timeout) never act again. Other tasks untouched.
   const task = plan.__task || deps.task || null;
@@ -2576,8 +2795,60 @@ async function executePlan(plan, deps = {}) {
   }
   await attempt();
   return { ...result, message: await naturalMessage(plan, result),
-    verification: { verified: Boolean(result.ok), evidence: result.ok ? "execution evidence (no observable snapshot available)" : "execution failed", attempts: 1 } };
+    verification: { verified: Boolean(result.ok && (!result.verification || result.verification.verified)),
+      evidence: (result.verification && result.verification.evidence)
+        || (result.ok ? "execution evidence (no observable snapshot available)" : "execution failed"), attempts: 1 } };
 }
 
 
-module.exports = { executePlan, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };
+/** Phases 1-4 additive wiring: task record + audit, agent contract,
+ * planner decomposition, common verification criteria. Existing
+ * features untouched: secret words, pill, skills, Research,
+ * read-only terminal, learning all run exactly as before inside
+ * executePlanGuarded. Record failure never blocks the task. */
+let sharedTaskStore = null;
+async function executePlan(plan, deps = {}) {
+  if (deps.taskRecord === false) return executePlanGuarded(plan, deps);
+  let store = deps.taskStore || null, record = null;
+  try {
+    if (!store) {
+      if (!sharedTaskStore) sharedTaskStore = taskRecord.createTaskStore({
+        file: path.join(deps.home || os.homedir(), ".kelik", "task-records.json") });
+      store = sharedTaskStore;
+    }
+    const agent = agentContract.agentForKind(plan.kind);
+    const subtasks = planner.decompose(plan.request || plan.target || "");
+    record = store.create({ request: plan.request || plan.target || "", kind: plan.kind,
+      agent, parentId: deps.__parentRecord ? deps.__parentRecord.id : null,
+      plan: { kind: plan.kind, target: plan.target },
+      completionCriteria: verifyInterface.criteriaFor(plan) });
+    store.audit(record, "planned", { subtasks: subtasks.map((x) => x.clause), agent });
+    const contractCheck = agentContract.validateRequest(
+      { kind: plan.kind, agent, request: plan.request, target: plan.target, source: plan.source });
+    store.audit(record, "contract", { ok: contractCheck.ok, errors: contractCheck.errors });
+    store.advance(record, "EXECUTING");
+  } catch { record = null; }
+  const result = await executePlanGuarded(plan,
+    record ? { ...deps, __parentRecord: record, taskStore: store } : deps);
+  if (record && store) {
+    try {
+      store.audit(record, "execution", { ok: Boolean(result && result.ok), kind: plan.kind });
+      if (result && result.needsPermission) store.permission(record, { kind: plan.kind, needsPermission: true });
+      store.advance(record, "VERIFYING");
+      const verified = Boolean(result && result.ok && result.verification && result.verification.verified);
+      store.evidence(record, { verified, evidence: result && result.verification && result.verification.evidence });
+      const final = result && result.stopped ? "STOPPED"
+        : result && result.needsPermission ? "NEEDS_USER_ACTION"
+        : result && result.blocked ? "BLOCKED"
+        : verified ? "COMPLETED"
+        : result && result.ok ? "PARTIAL" : "FAILED";
+      if (final === "COMPLETED" || final === "PARTIAL" || final === "FAILED") store.transition(record, final);
+      else { try { store.transition(record, final); } catch { store.audit(record, "final", { final }); } }
+      result.taskId = record.id;
+      result.taskState = record.state;
+    } catch {}
+  }
+  return result;
+}
+
+module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };

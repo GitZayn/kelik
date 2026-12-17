@@ -48,6 +48,16 @@ export function routeDecision(raw, context = {}) {
         && has(/\b(dhundo|dhund|find|search|list|dikhao|show|delete|hatao|kitni|kitne|size|purani|old|largest|biggest|sab se bari|sabse bari|konsi|kaun si|which)\b/)
         && !has(/\b(google|youtube|website|browser|chrome)\b/))
         return R("pc-terminal", 0.92, "files on this PC: terminal behind, plain answer in UI");
+    // Battery health/capacity on THIS PC: hidden backend search
+    // learns how, terminal executes powercfg-class check — the
+    // how-to query is NEVER typed into Windows search (Zain PC:
+    // "Find how to check my Windows battery health report, do it
+    // on my PC..." was typed into the taskbar search, stuck).
+    if (has(/\bpowercfg\b/) && has(/\bbattery\b/)
+        || (has(/\bbattery\b/) && has(/\b(health|capacity|report|design capacity|full charge|wear|kitni|kitna|check|batao|dekho|my|mera|mere|meri|pc|computer|laptop)\b/)
+            && !(has(/\b(kya hai|kya hota|what is|how does|kyun|why)\b/)
+                && !has(/\b(my|mera|mere|meri|pc|computer|capacity|health|report|check|batao)\b/))))
+        return R("pc-terminal", 0.94, "battery health on this PC: hidden search learns how, terminal executes powercfg battery report, nothing typed into Windows search");
     if (has(/\b(disk|storage|hard disk|ram|memory|cpu|processor|battery|system info|computer slow|pc slow|space kitna|kitni jagah|free space)\b/))
         return R("pc-terminal", 0.92, "system/disk question about this PC");
     // Graphics/driver questions about THIS PC run in the hidden
@@ -84,6 +94,9 @@ export function routeDecision(raw, context = {}) {
         return R("pc-terminal", 0.92, "installed PC app/settings: terminal launches it");
     if (has(/\b(install|uninstall)\b.*\b(app|program|software)\b/) || has(/\b(software|app|program)\b.*\b(install|uninstall)\b/))
         return R("pc-terminal", 0.9, "install/uninstall is PC terminal work (permission first)");
+    if (has(/\b(brightness|roshni|screenshot|screen shot|installed apps|startup apps|printer|bluetooth devices|network adapters?|recycle bin|windows version|top processes|volume|awaz kam|awaz zyada)\b/)
+        || (has(/\b(settings)\b/) && has(/\b(wifi|wi-fi|bluetooth|display|sound|apps|update|battery|privacy)\b/)))
+        return R("pc-terminal", 0.93, "Windows capability intent: safe PC action/check, dangerous gated in pc-terminal");
     if (has(/\b(windows search|taskbar search|start menu)\b/))
         return R("pc-terminal", 0.85, "Windows search is PC work, not Google");
     // PC mouse: screen/desktop/icon clicks outside browser.

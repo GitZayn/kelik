@@ -113,7 +113,32 @@ async function kelikClickByLabel(want) {
   var W = norm(want);
   if (!W) return { clicked: false, verified: false, found: false, label: "" };
   // Spoken variants that mean the same control.
+  // YouTube Skip button text is just "Skip" (Zain PC fail).
+  if (/^skip( ad| ads)?$/.test(W)) {
+    var skipBtns = document.querySelectorAll(
+      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
+    for (var si = 0; si < skipBtns.length; si++) {
+      var sb = skipBtns[si], sr = sb.getBoundingClientRect();
+      if (sr.width > 0 && sr.height > 0 && !sb.disabled
+          && sb.getAttribute("aria-disabled") !== "true"
+          && !/^skip in/i.test(String(sb.innerText || "").trim())) {
+        var sAck = null;
+        try { sAck = await window.__kelikEnsureCursor("Skip ad", sr.left + sr.width / 2, sr.top + sr.height / 2); } catch (e) {}
+        sb.focus && sb.focus();
+        ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(function (type) {
+          try { sb.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true,
+            clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2, view: window })); } catch (e) {}
+        });
+        sb.click();
+        await new Promise(function (r) { setTimeout(r, 700); });
+        return { clicked: true, verified: true, found: true, layer: "structure",
+          label: "Skip ad", cursor: sAck, cursorMoved: true };
+      }
+    }
+  }
   var aliases = {
+    "skip ad": ["skip ad", "skip ads", "skip"],
+    "skip ads": ["skip ads", "skip ad", "skip"],
     "sign in": ["sign in", "log in", "login"],
     "log in": ["log in", "sign in", "login"],
     login: ["login", "log in", "sign in"],

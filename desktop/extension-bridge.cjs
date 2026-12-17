@@ -65,7 +65,9 @@ function combinedPlayQuery(request) {
     && /\b(song|music|gaana|gana)\b/i.test(t);
   if (!play && !searchSong) return null;
   if (!/\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b/i.test(t)) return null;
-  const q = cleanDestinationQuery(t)
+  const clause = stepBrowser.extractMediaQuery ? stepBrowser.extractMediaQuery(t) : "";
+  const q = cleanDestinationQuery(clause || t)
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(chrome|youtube|you tube|spotify|facebook)\s*[,;]?\s*(and|aur|phir|then|go to)?\s*/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|facebook)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)?\s*(aur|and|phir|then)\s+/i, "")
     .replace(/^(play|put on|listen to|watch|search|chalao|lagao|sunao)(\s+(song|music|gaana))?\s+/i, "")
@@ -104,7 +106,9 @@ function namedSiteFromRequest(request) {
   return null;
 }
 function cleanCombinedQuery(t) {
-  return cleanDestinationQuery(String(t || ""))
+  const clause = stepBrowser.extractMediaQuery ? stepBrowser.extractMediaQuery(String(t || "")) : "";
+  return cleanDestinationQuery(clause || String(t || ""))
+    .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(chrome|youtube|you tube|spotify|google|facebook)\s*[,;]?\s*(and|aur|phir|then|go to)?\s*/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(open|kholo|khol do|launch|go to)\s+(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(and|aur|phir|then)\s+/i, "")
     .replace(/^(kelik[, ]*)?(please\s+)?(youtube|you tube|spotify|google|facebook|gmail|instagram|tiktok|twitter|linkedin|netflix|whatsapp)\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/i, "")
     .replace(/^(search|google|find|look up|play|watch|chalao|lagao)(\s+(song|music|gaana))?(\s+for|\s+karo|\s+kar do)?\s+/i, "")
@@ -172,8 +176,8 @@ function combinedActionPlan(plan) {
     || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req)
     // "Vercel kholo aur kelik project kholo" (Zain PC): second
     // kholo is the project click — never open-only already-on.
-    || /\b(?:aur|and|phir|then)\s+(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
-    || /\b(?:aur|and|phir|then)\s+(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
+    || /(?:\b(?:aur|and|phir|then)\s+|,\s*)(.+?)\s+(?:project|repo|repository)\s+(?:kholo|khol do|open karo|open)\b/i.exec(req)
+    || /(?:\b(?:aur|and|phir|then)\s+|,\s*)(?:open|kholo)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository)\b/i.exec(req);
   if (findItem) {
     const name = findItem[1].trim().toLowerCase()
       .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
@@ -189,6 +193,63 @@ function combinedActionPlan(plan) {
 
 /** Verified step ticks for chat: only steps the screen
  * confirmed get a tick; unverified steps are named. */
+/** "tell me the latest deployment status" (Zain PC 3.20.72:
+ * answered page links, project never opened): the status
+ * must be read from the opened project page itself. */
+function wantsDeploymentStatus(req) {
+  return /\b(deployment|deploy)\b[^.]*\b(status|state|ready|batao|tell|check|dekho)\b|\b(status|state)\b[^.]*\b(deployment|deploy)\b|latest deployment/i.test(String(req || ""));
+}
+function extractDeploymentStatus(page) {
+  const text = String((page && (page.text || page.title)) || "").replace(/\s+/g, " ");
+  const m = /(?:production deployment|latest deployment|deployment|production)[^.]{0,160}?\b(Ready|Building|Error|Queued|Canceled|Cancelled|Initializing|Deploying|Failed)\b/i.exec(text)
+    || /\b(Ready|Building|Error|Queued|Canceled|Cancelled|Initializing|Deploying|Failed)\b[^.]{0,80}?(?:deployment|production)/i.exec(text);
+  return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : "";
+}
+function projectPageVerified(page, label) {
+  if (!page) return false;
+  const slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const url = String(page.url || "").toLowerCase();
+  const text = `${page.title || ""} ${page.text || ""}`.toLowerCase();
+  return (slug && url.includes("/" + slug)) || (text.includes(String(label || "").toLowerCase()) && /deployment/.test(text));
+}
+
+/** "open the latest release, tell me version + files attached"
+ * (Zain PC 2026-12-18: answered GitHub homepage text, repo and
+ * release never opened, skill saved wrongly): every step must
+ * verify — repo page, releases page, version + asset names
+ * read from the release page itself. Incomplete = not done. */
+function wantsLatestRelease(req) {
+  return /\blatest release\b|\brelease\b[^.]*\b(version|files?|assets?|attached)\b|\b(version|files? attached|assets?)\b[^.]*\brelease\b/i.test(String(req || ""));
+}
+function extractReleaseInfo(page) {
+  const text = String((page && (page.text || page.title)) || "").replace(/\s+/g, " ");
+  const url = String((page && page.url) || "");
+  const vm = /\/releases\/tag\/(v?\d+\.\d+\.\d+[\w.-]*)/i.exec(url)
+    || /\b(?:latest|release)\b[^.]{0,80}?\b(v\d+\.\d+\.\d+[\w.-]*)\b/i.exec(text)
+    || /\b(v\d+\.\d+\.\d+)\b/.exec(text);
+  const assets = [];
+  const re = /\b([\w][\w.-]*\.(?:exe|dmg|vsix|zip|msi|pkg|deb|rpm|appimage|tar\.gz|tgz))\b/gi;
+  let m; while ((m = re.exec(text))) { if (!assets.includes(m[1])) assets.push(m[1]); }
+  if (/source code \(zip\)/i.test(text) && !assets.some((a) => /source/i.test(a))) assets.push("Source code (zip)");
+  if (/source code \(tar\.gz\)/i.test(text)) assets.push("Source code (tar.gz)");
+  return { version: vm ? vm[1] : "", assets };
+}
+function repoPageVerified(page, label) {
+  if (!page) return false;
+  const slug = String(label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const url = String(page.url || "").toLowerCase();
+  if (new RegExp("github\\.com/[^/]+/" + slug + "(/|$)").test(url)) return true;
+  const text = `${page.title || ""} ${page.text || ""}`.toLowerCase();
+  return text.includes(String(label || "").toLowerCase()) && /\breleases?\b/.test(text) && /\bcode\b/.test(text);
+}
+function releasePageVerified(page, label) {
+  if (!page) return false;
+  const url = String(page.url || "").toLowerCase();
+  const info = extractReleaseInfo(page);
+  return /\/releases(\/|$)/.test(url) && Boolean(info.version) && info.assets.length > 0
+    && repoPageVerified({ ...page, url: url.replace(/\/releases.*$/, "") }, label);
+}
+
 function stepTicks(result, request = "") {
   // Zain PC: no step-by-step narration unless asked.
   if (!/\b(step by step|steps|detail|details|explain|batao kya kiya)\b/i.test(String(request))) return "";
@@ -300,7 +361,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.7");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.9");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -776,7 +837,7 @@ function createExtensionBridge(options = {}) {
     if (plan.kind === "close-app") {
       const name = target.toLowerCase()
         .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
-        .replace(/\s+(tab|band karo|band kar do|band kro)$/, "").trim();
+        .replace(/\s+(tab\s+)?(band karo|band kar do|band kardo|band kro)$/, "").replace(/\s+tab$/, "").trim();
       if (["youtube", "you tube", "song", "music"].includes(name)) {
         const r = await actOwn({ type: "close-tab", host: "youtube.com" });
         return { ok: Boolean(r.ok), message: r.message || "Closed the YouTube tab only — Chrome is untouched.",
@@ -965,6 +1026,21 @@ function createExtensionBridge(options = {}) {
       return stepOut(result);
     }
     if (plan.kind === "mouse") {
+      // Media control FIRST (Zain PC 2026-12-18): mute/pause
+      // the already-playing Chrome tab — never open YouTube
+      // again, never a click hunt. Verified by the extension.
+      const mediaReq = `${request} ${target}`.toLowerCase();
+      const mediaAction = /\bunmute\b|awaz (wapis|wapas|on)/.test(mediaReq) ? "unmute"
+        : /\bmute\b|(awaz|awaaz|sound) band/.test(mediaReq) ? "mute"
+        : (/\bpause\b|rok ?do|roko/.test(mediaReq) && /(song|gaana|video|youtube|music)/.test(mediaReq)) ? "pause" : null;
+      if (mediaAction) {
+        const r = await actOwn({ type: "media-control", action: mediaAction,
+          host: /youtube|you tube/.test(mediaReq) ? "youtube.com" : "" });
+        return { ok: Boolean(r && r.ok && r.verified),
+          message: (r && r.message) || `I could not verify the tab was ${mediaAction}d, so I am not claiming it done.`,
+          verification: { verified: Boolean(r && r.verified),
+            evidence: (r && r.evidence) || `media ${mediaAction} not verified in Chrome` } };
+      }
       const siteUrl = namedSiteFromRequest(request);
       if (siteUrl) {
         const opened = await actOwn({ type: "open-url", url: siteUrl });
@@ -1002,8 +1078,60 @@ function createExtensionBridge(options = {}) {
             await actOwn({ type: "scroll", direction: "down" }).catch(() => null);
             r = await actOwn({ type: "click", label });
           }
-          if (r.ok) {
-            const after = await stepAdapter.snapshot(label).catch(() => null);
+          if (r.ok || wantsLatestRelease(request)) {
+            let after = await stepAdapter.snapshot(label).catch(() => null);
+
+            if (wantsLatestRelease(request)) {
+              let snap = after;
+              if (!repoPageVerified(snap, label)) {
+                await actOwn({ type: "click", label: "Search or jump to" }).catch(() => null);
+                await actOwn({ type: "type", field: "Search", text: label, submit: true }).catch(() => null);
+                await actOwn({ type: "click", label }).catch(() => null);
+                snap = await stepAdapter.snapshot(label).catch(() => snap);
+              }
+              if (repoPageVerified(snap, label)) {
+                let info = extractReleaseInfo(snap);
+                if (!releasePageVerified(snap, label)) {
+                  await actOwn({ type: "click", label: "Releases" }).catch(() => null);
+                  snap = await stepAdapter.snapshot(label).catch(() => snap);
+                  info = extractReleaseInfo(snap);
+                }
+                if (!releasePageVerified(snap, label) && info.version) {
+                  await actOwn({ type: "click", label: info.version }).catch(() => null);
+                  snap = await stepAdapter.snapshot(label).catch(() => snap);
+                  info = extractReleaseInfo(snap);
+                }
+                if (!releasePageVerified(snap, label)) {
+                  await actOwn({ type: "click", label: "Assets" }).catch(() => null);
+                  snap = await stepAdapter.snapshot(label).catch(() => snap);
+                  info = extractReleaseInfo(snap);
+                }
+                if (releasePageVerified(snap, label))
+                  return { ok: true,
+                    message: `Opened the ${label} repository and its latest release ${info.version} in your Chrome. Attached files: ${info.assets.join(", ")}.`,
+                    verification: { verified: true,
+                      evidence: `repo+release pages verified (${snap.url}); version ${info.version}; assets ${info.assets.join(", ")}` } };
+              }
+              return { ok: false,
+                message: `I could not open the ${label} repository's latest release in your Chrome and read its version and attached files, so I am not claiming it done.`,
+                verification: { verified: false, evidence: "latest release version/assets not verified on release page" } };
+            }
+            if (wantsDeploymentStatus(request)) {
+              let status = extractDeploymentStatus(after);
+              if (!status) {
+                await actOwn({ type: "click", label: "Deployments" }).catch(() => null);
+                after = await stepAdapter.snapshot(label).catch(() => after);
+                status = extractDeploymentStatus(after);
+              }
+              if (status && projectPageVerified(after, label))
+                return { ok: true,
+                  message: `Opened the ${label} project in your Chrome. Latest deployment status: ${status}.`,
+                  verification: { verified: true,
+                    evidence: `project page verified (${after.url || label}); deployment status read from page: ${status}` } };
+              return { ok: false,
+                message: `I opened ${label} in your Chrome, but I could not read the latest deployment status from the project page, so I am not claiming it done.`,
+                verification: { verified: false, evidence: "deployment status not found on project page" } };
+            }
             const openedItem = after && new RegExp(label.replace(/[^a-z0-9]+/gi, "[-_ ]?"), "i")
               .test(`${after.url || ""} ${after.title || ""}`);
             return { ok: true, message: openedItem

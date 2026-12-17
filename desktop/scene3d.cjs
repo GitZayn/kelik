@@ -19,10 +19,30 @@ const TEMPLATES = {
   classroom:{ label: "Classroom",sky: 0xf3e5d8, fog: 0xf3e5d8, ground: 0xb08968, base: 0x6f4e37, accent: 0x2a9d8f, roof: 0x9c6644, wall: 0xf7ead9 },
   road:     { label: "Road",     sky: 0xbfe3ff, fog: 0xd8f0ff, ground: 0x7ec850, base: 0x8a5a3b, accent: 0xef476f, roof: 0x4361ee, wall: 0xfff3d6 },
 };
-const CAR_COLORS = { red:0xe63946, laal:0xe63946, blue:0x2878ff, neela:0x2878ff, neeli:0x2878ff,
-  green:0x2a9d8f, hara:0x2a9d8f, yellow:0xffb703, peela:0xffb703, peeli:0xffb703,
-  orange:0xff8500, narangi:0xff8500, black:0x22252a, kala:0x22252a, white:0xf8f9fa, safed:0xf8f9fa,
-  pink:0xff8fab, gulabi:0xff8fab, purple:0x7b2cbf, jamni:0x7b2cbf };
+const CAR_COLORS = { red:0xe63946, laal:0xe63946, lal:0xe63946, laali:0xe63946,
+  blue:0x2878ff, neela:0x2878ff, neeli:0x2878ff, neelay:0x2878ff, neele:0x2878ff, neel:0x2878ff,
+  green:0x2a9d8f, hara:0x2a9d8f, hari:0x2a9d8f, haray:0x2a9d8f, hare:0x2a9d8f,
+  yellow:0xffb703, peela:0xffb703, peeli:0xffb703, peelay:0xffb703, peele:0xffb703,
+  orange:0xff8500, narangi:0xff8500, black:0x22252a, kala:0x22252a, kali:0x22252a, kalay:0x22252a,
+  white:0xf8f9fa, safed:0xf8f9fa, pink:0xff8fab, gulabi:0xff8fab,
+  purple:0x7b2cbf, jamni:0x7b2cbf, brown:0x8a5a3b, bhoora:0x8a5a3b, bhura:0x8a5a3b,
+  grey:0x8d99ae, gray:0x8d99ae, surmai:0x8d99ae, golden:0xd4a017, sunahra:0xd4a017, sunahri:0xd4a017 };
+/* Colour binds only to its own object: "neelay rang ki car" and
+   "car neelay rang ki" bind, "blue car road" never colours road. */
+function requestedColor(before, after, matchLen) {
+  const filler = new Set(["rang","color","colour","ki","ka","ke","wali","wala","walay","ek","a","an","the","in","of"]);
+  const bw = before.trim().split(/\s+/).filter(Boolean);
+  for (let i = bw.length - 1; i >= Math.max(0, bw.length - 5); i--) {
+    if (CAR_COLORS[bw[i]] != null && bw.slice(i + 1).every((w) => filler.has(w))) return CAR_COLORS[bw[i]];
+    if (!filler.has(bw[i])) break;
+  }
+  const aw = after.slice(matchLen).trim().split(/\s+/).filter(Boolean).slice(0, 5);
+  for (let i = 0; i < aw.length; i++) {
+    if (CAR_COLORS[aw[i]] != null && aw.slice(0, i).every((w) => filler.has(w))) return CAR_COLORS[aw[i]];
+    if (!filler.has(aw[i])) break;
+  }
+  return null;
+}
 /* Requested objects: kind + count + colour + place, EN/Roman Urdu.
    Jo manga hai wahi banna chahiye — verifyScene() dikhane se pehle
    har requested object ki maujoodgi check karta hai. */
@@ -32,7 +52,8 @@ const OBJECT_WORDS = [
   ["classroom", /\b(class ?room|classroom|jammat)\b/],
   ["car", /\b(cars?|gari|gaari|gariyan|gaariyan|vehicle|vehicles)\b/],
   ["bus", /\b(bus|buses)\b/], ["truck", /\b(trucks?|lorry|lorries)\b/],
-  ["van", /\b(vans?)\b/], ["bike", /\b(motorcycles?|motorbikes?|bikes?)\b/],
+  ["van", /\b(vans?)\b/], ["cycle", /\b(bicycles?|cycles?)\b/],
+  ["bike", /\b(motorcycles?|motorbikes?|bikes?)\b/],
   ["road", /\b(roads?|sarak|sadak|highway|motorway)\b/],
   ["house", /\b(houses?|home|ghar|cottage|building|buildings)\b/],
   ["tree", /\b(trees?|darakht|darakhton)\b/],
@@ -71,18 +92,15 @@ function parseRequested(raw) {
     if (numM) count = Math.min(12, parseInt(numM[1], 10) || 1);
     else if (wordM) count = NUM_WORDS[wordM[1]] || 1;
     else if (/\b(cars|trees|houses|flowers|stars|books|chairs|birds|vehicles|gariyan|gaariyan)\b/.test(m[0])) count = 3;
-    let color = null;
-    for (const w of Object.keys(CAR_COLORS)) {
-      if (new RegExp("\\b" + w + "\\b[^,]*$").test(before.trim().split(/\s+/).slice(-2).join(" ")) || new RegExp("^[^,]*\\b" + w + "\\b").test(after.slice(m[0].length))) { color = CAR_COLORS[w]; break; }
-    }
+    const color = requestedColor(before, after, m[0].length);
     let place = "center";
     const ctx = before + " " + after;
-    if (/\b(on the road|road par|road pe|sarak par)\b/.test(ctx) && (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike")) place = "road";
+    if (/\b(on the road|road par|road pe|sarak par)\b/.test(ctx) && (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike" || kind === "cycle")) place = "road";
     else if (/\b(left|bayen|baayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-left" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-left" : "left";
     else if (/\b(right|dayen|daayen)\b/.test(ctx)) place = /\b(front|samne|aage)\b/.test(ctx) ? "front-right" : /\b(back|peeche|pichhe)\b/.test(ctx) ? "back-right" : "right";
     else if (/\b(front|samne|aage)\b/.test(ctx)) place = "front";
     else if (/\b(back|peeche|pichhe|behind)\b/.test(ctx)) place = "back";
-    else if (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike") place = "road";
+    else if (kind === "car" || kind === "bus" || kind === "truck" || kind === "van" || kind === "bike" || kind === "cycle") place = "road";
     out.push({ kind, count, color, place });
   }
   return out;
@@ -98,8 +116,15 @@ function verifyScene(cfg, html) {
   // window.__kelikSceneVerified / __kelikSceneObjects, which the
   // preview screen reads back after load (see voice UI).
   const missing = [];
-  if (!html.includes("__kelikSceneVerified") || !html.includes("__kelikSceneObjects"))
+  if (!html.includes("__kelikSceneVerified") || !html.includes("__kelikSceneObjects") ||
+      !html.includes("__kelikSceneColors"))
     missing.push("runtime-registry");
+  const vehicleKinds = ["car", "bus", "truck", "van", "bike", "cycle"];
+  const reqVehicles = (cfg.requested || []).filter((r) => vehicleKinds.includes(r.kind));
+  if (reqVehicles.length && reqVehicles.every((r) => r.kind === "cycle" || r.kind === "bike") && cfg.objects && cfg.objects.car)
+    missing.push("wrong-vehicle");
+  if (reqVehicles[0] && reqVehicles[0].color != null && cfg.carColor !== reqVehicles[0].color)
+    missing.push("vehicle-color");
   for (const r of cfg.requested || []) {
     const marker = r.kind === "car" || r.kind === "bus" || r.kind === "truck" || r.kind === "van" ? "function car("
       : r.kind === "road" ? "function roadStrip("
@@ -108,7 +133,8 @@ function verifyScene(cfg, html) {
       : r.kind === "house" ? "function house("
       : r.kind === "lamp" ? "function lamp("
       : `kind==="${r.kind}"`;
-    const embedded = html.includes(`"kind":"${r.kind}"`) && html.includes(`"count":${r.count || 1}`);
+    const embedded = html.includes(`"kind":"${r.kind}"`) && html.includes(`"count":${r.count || 1}`) &&
+      (r.color == null || html.includes(`"color":${r.color}`));
     if (!html.includes(marker) || !embedded) missing.push(r.kind);
   }
   return { ok: missing.length === 0, missing };
@@ -124,7 +150,7 @@ function parseScene(prompt) {
   // the requested-object top-up, so all three are really there.
   if (/\b(class ?room|classroom|jammat|darja)\b/.test(t)) template = "classroom";
   else if (/\b(school|madrasa|college|university|playground)\b/.test(t)) template = "school";
-  else if (/\b(car|cars|gari|gaari|vehicle|vehicles|road|roads|sarak|sadak|highway|motorway|traffic|bus|truck|lorry|van|motorcycle|bike|driving|drive)\b/.test(t)) template = "road";
+  else if (/\b(car|cars|gari|gaari|vehicle|vehicles|road|roads|sarak|sadak|highway|motorway|traffic|bus|truck|lorry|van|motorcycle|bike|bicycle|cycle|driving|drive)\b/.test(t)) template = "road";
   else if (/\b(night|raat|stars?|sitare|moon|chand|observatory|galaxy|space)\b/.test(t)) template = "night";
   else if (/\b(interior|room|kamra|living|bedroom|kitchen|study|fireplace|sofa|library|andar)\b/.test(t)) template = "interior";
   else if (/\b(market|bazaar|shop|dukan|bakery|stall|cafe|chai|tea stall|store)\b/.test(t)) template = "market";
@@ -141,7 +167,8 @@ function parseScene(prompt) {
     cat: has(/\b(cat|billi|kitten|dog|kutta|bunny|rabbit|khargosh)\b/),
     snow: has(/\b(snow|barf|winter|sardi)\b/),
     flowers: has(/\b(flower|flowers|phool|gulab|rose|tulip)\b/) || template === "nature",
-    car: has(/\b(car|cars|gari|gaari|vehicle|vehicles|bus|truck|lorry|van|motorcycle|bike)\b/) || template === "road",
+    car: has(/\b(car|cars|gari|gaari|vehicle|vehicles|bus|truck|lorry|van)\b/) ||
+      (template === "road" && !has(/\b(bicycle|cycle|motorcycle|motorbike|bike)\b/)),
     road: has(/\b(road|roads|sarak|sadak|highway|motorway|street|gali|traffic)\b/) || template === "road",
     traffic: has(/\b(traffic|cars|vehicles|gariyan|gaariyan)\b/),
     bus: has(/\b(bus)\b/),
@@ -149,7 +176,7 @@ function parseScene(prompt) {
   };
   const colorWord = Object.keys(CAR_COLORS).find((w) => new RegExp("\\b" + w + "\\b").test(t));
   const requested = parseRequested(t);
-  const carReq = requested.find((r) => r.kind === "car" || r.kind === "bus" || r.kind === "truck" || r.kind === "van");
+  const carReq = requested.find((r) => ["car","bus","truck","van","bike","cycle"].includes(r.kind));
   const carColor = (carReq && carReq.color) || (colorWord ? CAR_COLORS[colorWord] : 0xe63946);
   let title = String(prompt || "My 3D scene")
     .replace(/^(please\s+)?(make|create|build|banao|bana do|bana)\s+(me\s+)?(a\s+|ek\s+)?/i, "")
@@ -181,6 +208,8 @@ scene.add(sun);
 var world=new THREE.Group();scene.add(world);
 var anim=[];
 var REG={};function reg(k,n){REG[k]=(REG[k]||0)+(n||1)}window.__kelikSceneObjects=REG;
+var REGC={};function regColor(k,c){if(c==null)return;(REGC[k]=REGC[k]||[]).push(c)}window.__kelikSceneColors=REGC;
+var REQCOLOR={};(CFG.requested||[]).forEach(function(r){if(r.color!=null)REQCOLOR[r.kind]=r.color});
 function mat(c,r){return new THREE.MeshStandardMaterial({color:c,roughness:r==null?.85:r,metalness:.02})}
 function add(geo,c,x,y,z,parent){var m=new THREE.Mesh(geo,mat(c));m.position.set(x||0,y||0,z||0);m.castShadow=true;m.receiveShadow=true;(parent||world).add(m);return m}
 function box(w,h,d,c,x,y,z,p){return add(new THREE.BoxGeometry(w,h,d),c,x,y,z,p)}
@@ -190,17 +219,17 @@ function cone(r,h,c,x,y,z,p,seg){return add(new THREE.ConeGeometry(r,h,seg||24),
 /* toybox base */
 cyl(6.4,6.9,1.1,CFG.palette.base,0,-.55,0,world,48);
 cyl(6.4,6.4,.28,CFG.objects.snow?0xf4f8ff:CFG.palette.ground,0,.1,0,world,48);
-function tree(x,z,s,pine){reg("tree");var g=new THREE.Group();g.position.set(x,.2,z);world.add(g);
+function tree(x,z,s,pine){reg("tree");var leaf=REQCOLOR.tree!=null?REQCOLOR.tree:null;regColor("tree",leaf!=null?leaf:0x3fae5a);
+ var g=new THREE.Group();g.position.set(x,.2,z);world.add(g);
  cyl(.13*s,.18*s,1.1*s,0x7a4a2b,0,.55*s,0,g);
- if(pine){cone(1.05*s,2.3*s,0x2e7d4f,0,2*s,0,g);cone(.75*s,1.7*s,0x35965f,0,2.9*s,0,g)}
- else{sph(1.05*s,0x3fae5a,0,1.9*s,0,g);sph(.7*s,0x57c46e,.65*s,1.45*s,.25*s,g);sph(.62*s,0x2f9e4f,-.62*s,1.5*s,-.2*s,g)}
+ if(pine){cone(1.05*s,2.3*s,leaf!=null?leaf:0x2e7d4f,0,2*s,0,g);cone(.75*s,1.7*s,leaf!=null?leaf:0x35965f,0,2.9*s,0,g)}
+ else{sph(1.05*s,leaf!=null?leaf:0x3fae5a,0,1.9*s,0,g);sph(.7*s,leaf!=null?leaf:0x57c46e,.65*s,1.45*s,.25*s,g);sph(.62*s,leaf!=null?leaf:0x2f9e4f,-.62*s,1.5*s,-.2*s,g)}
  anim.push({o:g,k:"sway",p:Math.random()*6});return g}
-var houseColorUsed=false;
 function house(x,z,ry,wall,roof,big){reg("house");
- /* Requested house colour ("blue house") lands on the first
-    house roof even when the template builds the house. */
- if(!houseColorUsed){var rh=(CFG.requested||[]).filter(function(r){return r.kind==="house"&&r.color})[0];
-  if(rh){roof=rh.color;houseColorUsed=true}}
+ /* Requested house colour ("blue house") lands on every house
+    roof, template-built or top-up, never a different colour. */
+ if(REQCOLOR.house!=null)roof=REQCOLOR.house;
+ regColor("house",roof);
  var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
  var w=big?3.2:2.3,h=big?2.3:1.8,d=big?2.7:2.1;
  box(w,h,d,wall,0,h/2,0,g);
@@ -229,7 +258,8 @@ function stall(x,z,ry,c){reg("stall");var g=new THREE.Group();g.position.set(x,.
  var top=box(2.2,.1,1.35,c,0,1.78,0,g);top.rotation.x=.12;
  for(var i=0;i<5;i++)sph(.16,[0xff5964,0xffd166,0x6ee7a0,0xff9f68,0xc39bff][i],-.65+i*.33,1.02,.18,g);
  return g}
-function car(x,z,ry,color,kind){reg(kind==="bus"?"bus":kind==="truck"?"truck":kind==="van"?"van":"car");reg("vehicle");
+function car(x,z,ry,color,kind){var vk=kind==="bus"?"bus":kind==="truck"?"truck":kind==="van"?"van":"car";
+ reg(vk);reg("vehicle");regColor(vk,color);
  var g=new THREE.Group();g.position.set(x,.24,z);g.rotation.y=ry||0;world.add(g);
  var L=kind==="bus"?3.4:kind==="truck"?3.1:2.5,W=1.15;
  if(kind==="truck"){box(1.05,.95,W,color,L/2-.55,.78,0,g);box(1.7,1.25,W,0xf8f9fa,-.55,.95,0,g);
@@ -274,11 +304,19 @@ function genericObject(kind,x,z,color){var c=color||0xef476f;
   box(3.4,1.9,.14,0x14532d,0,1.9,-1.6,cg);box(3.6,.14,.18,0x8a5a3b,0,.92,-1.58,cg);
   for(var di=0;di<3;di++){box(1.1,.12,.7,0xd9b380,-1.3+di*1.3,.75,.4,cg);
    box(.5,.1,.5,[0xef476f,0xffb703,0x06d6a0][di],-1.3+di*1.3,.5,1.15,cg)}return cg}
- if(kind==="bike"){reg("bike");var bg=new THREE.Group();bg.position.set(x,.24,z);world.add(bg);
+ if(kind==="cycle"){reg("cycle");regColor("cycle",c);var cg2=new THREE.Group();cg2.position.set(x,.24,z);cg2.scale.set(1.45,1.45,1.45);world.add(cg2);
+  [-.72,.72].forEach(function(wx){var wh=add(new THREE.TorusGeometry(.36,.045,10,28),0x1f2430,wx,.38,0,cg2);
+   cyl(.035,.035,.68,0x9ca3af,wx,.38,0,cg2).rotation.x=Math.PI/2});
+  var bar1=box(1.05,.07,.07,c,-.05,.78,0,cg2);bar1.rotation.z=.28;
+  var bar2=box(.95,.07,.07,c,.08,.68,0,cg2);bar2.rotation.z=-.18;
+  cyl(.04,.04,.62,c,.62,.82,0,cg2).rotation.z=.35;
+  box(.08,.07,.58,0x374151,.78,1.12,0,cg2);box(.42,.08,.24,0x374151,-.42,1.02,0,cg2);
+  cyl(.16,.16,.08,0x374151,-.05,.42,0,cg2).rotation.x=Math.PI/2;return cg2}
+ if(kind==="bike"){reg("bike");regColor("bike",c);var bg=new THREE.Group();bg.position.set(x,.24,z);world.add(bg);
   [-.62,.62].forEach(function(wx){var wh=cyl(.34,.34,.1,0x1f2430,wx,.34,0,bg,20);wh.rotation.x=Math.PI/2});
   box(1.15,.16,.24,c,0,.72,0,bg);box(.55,.34,.3,c,-.1,.92,0,bg);
   cyl(.04,.04,.55,0x374151,.58,.85,0,bg);box(.08,.08,.62,0x374151,.62,1.12,0,bg);return bg}
- reg(kind);var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
+ reg(kind);if(color!=null)regColor(kind,color);var g=new THREE.Group();g.position.set(x,.24,z);world.add(g);
  if(kind==="flower"){cyl(.035,.035,.55,0x2e7d4f,0,.28,0,g);sph(.17,c,0,.66,0,g);sph(.09,0xffd166,0,.78,0,g)}
  else if(kind==="pond"||kind==="lake"){var p=cyl(1.25,1.25,.09,0x4cc9f0,0,.06,0,g,36);p.material.roughness=.15}
  else if(kind==="mountain"){cone(1.5,2.4,0x8d99ae,0,1.2,0,g);cone(.6,.95,0xffffff,0,2.15,0,g)}
@@ -320,9 +358,14 @@ if(CFG.template==="road"){
  house(-3.9,-3.1,.18,0xfff3d6,0xc0392b,true);house(3.9,-3.2,-.18,0xdbeafe,0x4361ee);
  tree(-5,-1.5,.9);tree(5.2,-1.4,.85,true);tree(-4.6,3.6,.8);tree(4.8,3.7,.75);
  lamp(-2.6,-1.35);lamp(2.6,2.75);trafficLight(3.15,-1.35);
- var mainCar=car(0,.05,0,CFG.carColor,CFG.objects.bus?"bus":CFG.objects.truck?"truck":"car");
- anim.push({o:mainCar,k:"drive",p:0,baseX:0,lane:.05,dir:1});
- if(CFG.objects.traffic){var car2=car(-1.2,1.45,Math.PI,0x2878ff,"car");
+ var reqVeh=(CFG.requested||[]).filter(function(r){return ["car","bus","truck","van","bike","cycle"].indexOf(r.kind)>=0})[0];
+ if(reqVeh&&(reqVeh.kind==="cycle"||reqVeh.kind==="bike")){
+   genericObject(reqVeh.kind,0,.05,reqVeh.color!=null?reqVeh.color:CFG.carColor);
+ }else{
+   var mainCar=car(0,.05,0,CFG.carColor,reqVeh?reqVeh.kind:(CFG.objects.bus?"bus":CFG.objects.truck?"truck":"car"));
+   anim.push({o:mainCar,k:"drive",p:0,baseX:0,lane:.05,dir:1});
+ }
+ if(CFG.objects.traffic&&(!reqVeh||reqVeh.kind==="car")){var car2=car(-1.2,1.45,Math.PI,CFG.carColor,"car");
   anim.push({o:car2,k:"drive",p:2.4,baseX:-1.2,lane:1.45,dir:-1})}
 }else if(CFG.template==="classroom"){
  reg("classroom");
@@ -450,13 +493,18 @@ if(CFG.template==="road"){
      if(!(REG.road>0))roadStrip(.7);
      var cc=car(x==0&&have===0?0:Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,(have+i)%2?Math.PI:0,req.color||CFG.carColor,req.kind);
      anim.push({o:cc,k:"drive",p:(have+i)*1.7,baseX:cc.position.x,lane:cc.position.z,dir:(have+i)%2?-1:1});
-   }else if(req.kind==="bike"){
+   }else if(req.kind==="bike"||req.kind==="cycle"){
      if(!(REG.road>0))roadStrip(.7);
-     genericObject("bike",Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,req.color);
+     genericObject(req.kind,Math.max(-3.6,Math.min(3.6,x)),(have+i)%2?1.45:.05,req.color);
    }else genericObject(req.kind,x,z,req.color);
   }
  });
- window.__kelikSceneVerified=(CFG.requested||[]).every(function(r){return (REG[r.kind]||0)>=(r.count||1)});
+ window.__kelikSceneVerified=(CFG.requested||[]).every(function(r){
+   if((REG[r.kind]||0)<(r.count||1))return false;
+   if(r.color==null)return true;
+   var cols=REGC[r.kind]||[];
+   return cols.length>0&&cols.every(function(c){return c===r.color});
+ });
 })();
 var dragging=false,lx=0,ly=0,auto=true;
 addEventListener("pointerdown",function(e){dragging=true;auto=false;lx=e.clientX;ly=e.clientY});
@@ -485,11 +533,11 @@ window.__kelikSceneReady=true;
 `;
 }
 
-function buildSceneHtml(prompt, opts = {}) {
-  const cfg = parseScene(prompt);
+function buildSceneHtml(prompt, opts = {}, cfgOverride = null) {
+  const cfg = cfgOverride || parseScene(prompt);
   const threeTag = opts.threeSource
-    ? "<script>\n" + String(opts.threeSource).replace(/<\/script>/gi, "<\\/script>") + "\n</script>"
-    : '<script src="' + esc(opts.threeUrl || "/vendor/three.min.js") + '"></script>';
+    ? "<script>\n" + String(opts.threeSource).replace(/<\/script>/gi, "<\\/script>") + "\n<\/script>"
+    : '<script src="' + esc(opts.threeUrl || "/vendor/three.min.js") + '"><\/script>';
   return "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" +
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
     "<title>" + esc(cfg.title) + " — Kelik 3D</title>" +
@@ -498,7 +546,7 @@ function buildSceneHtml(prompt, opts = {}) {
     "#h{position:fixed;right:16px;bottom:14px;z-index:2;color:#fff;background:rgba(10,10,12,.45);padding:7px 12px;border-radius:999px;font-size:12px}" +
     "canvas{display:block;touch-action:none}</style></head><body>" +
     "<div id=\"t\">" + esc(cfg.title) + "</div><div id=\"h\">Drag to look around · Scroll to zoom</div>" +
-    threeTag + "<script>" + sceneRuntime(cfg) + "</script></body></html>";
+    threeTag + "<script>" + sceneRuntime(cfg) + "<\/script></body></html>";
 }
 
 function isSceneRequest(text) {
@@ -531,9 +579,18 @@ function resolveScenePrompt(text, lastPrompt) {
 function handleCommand(text, opts = {}) {
   const prompt = resolveScenePrompt(text, opts.lastScenePrompt || (opts.context && opts.context.lastScenePrompt));
   if (!prompt) return null;
-  const cfg = parseScene(prompt);
-  const html = buildSceneHtml(prompt, opts);
-  const check = verifyScene(cfg, html);
+  let cfg = parseScene(prompt);
+  let html = buildSceneHtml(prompt, opts, cfg);
+  let check = verifyScene(cfg, html);
+  if (!check.ok) {
+    // Rebuild once with the exact requested objects forced:
+    // vehicle kind/colour from the request, never template default.
+    const veh = cfg.requested.find((r) => ["car","bus","truck","van","bike","cycle"].includes(r.kind));
+    cfg = { ...cfg, objects: { ...cfg.objects, car: veh ? veh.kind !== "cycle" && veh.kind !== "bike" : cfg.objects.car },
+      carColor: veh && veh.color != null ? veh.color : cfg.carColor };
+    html = buildSceneHtml(prompt, opts, cfg);
+    check = verifyScene(cfg, html);
+  }
   if (!check.ok) {
     return { reply: urdu(text)
       ? "Yar ye scene sahi nahi ban rahi thi (" + check.missing.join(", ") + " missing tha), is liye ghalat scene nahi dikha raha. Dobara bolo, main theek karke banaunga."

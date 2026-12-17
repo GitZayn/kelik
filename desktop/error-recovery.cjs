@@ -24,6 +24,7 @@
  */
 const workflow = require("./workflow.cjs");
 const learnedSolutions = require("./learned-solutions.cjs");
+const pcTerminal = require("./pc-terminal.cjs");
 
 const HARD_STOP = /\b(permission|allow once|secure card|password|otp|two-factor|passkey|captcha|payment|pay now|card details|approve|ijazat)\b/i;
 const RISKY_KINDS = new Set(["delete-file", "install-software", "make-payment", "publish", "use-login", "register-account"]);
@@ -42,6 +43,7 @@ function plainProgress(step, urdu) {
     search: ["Looking up a fix.", "Hal dhund raha hun."],
     retry: ["Trying another way.", "Dusre tareeke se try kar raha hun."],
     learned: ["Found a fix that worked — saved it for next time.", "Hal mil gaya aur save kar liya, agli dafa foran hoga."],
+    usedLearned: ["I used the method I learned last time.", "Seekha hua tareeqa use kiya."],
     giveup: ["I tried a few ways and it still isn't working. Tell me the exact name/screen and I'll continue from there.",
              "Kai tareeke try kiye, abhi nahi hua. Sahi naam ya screen bata do, wahin se aage karunga."],
   };
@@ -79,15 +81,36 @@ function sanitiseForSearch(text) {
  * Ordered best-first; recovery tries them until one returns
  * useful information.
  */
+/** Roman-Urdu filler + abbreviations -> searchable English.
+ *  "gpu check karo batao" searched raw finds nothing; the
+ *  backend query must be "how to check graphics card driver
+ *  on Windows dxdiag" or learning never starts. */
+function searchTerms(text) {
+  return sanitiseForSearch(text)
+    .replace(/\b(karo|kar do|batao|bata do|kholo|khol do|chalao|dikhao|mera|meri|mujhe|hai|kya|konsa|konsi|please|kelik)\b/gi, " ")
+    .replace(/\bgpu\b/gi, "graphics card driver")
+    .replace(/\bwi-?fi\b/gi, "wifi")
+    .replace(/\s+/g, " ").trim();
+}
 function buildSearchQueries(request, plan, result) {
-  const req = sanitiseForSearch(request);
+  const req = searchTerms(request);
   const kind = (plan && plan.kind) || "";
-  const target = sanitiseForSearch((plan && (plan.target || plan.request)) || "");
+  const target = searchTerms((plan && (plan.target || plan.request)) || "");
   const err = sanitiseForSearch(String((result && result.message) || "")
     .replace(/error:|typeerror:|at\s+\S+:\d+/gi, " "));
   const diag = diagnose(request, plan, result);
   const queries = [];
   const push = (q) => { q = q.replace(/\s+/g, " ").trim(); if (q.length > 8 && !queries.includes(q)) queries.push(q); };
+  // 0. Known PC checks: query that returns the safe command.
+  if (/graphics card|gpu/i.test(req))
+    push("how to check graphics card driver version on Windows dxdiag Win32_VideoController"),
+    push("what is dxdiag");
+  if (/wifi/i.test(req) && /signal|channel/i.test(req))
+    push("how to check wifi signal strength and channel on Windows netsh wlan show interfaces"),
+    push("what is netsh wlan show interfaces");
+  if (/\bip address\b/i.test(req))
+    push("how to check my IP address on Windows ipconfig"),
+    push("what is ipconfig");
   // 1. How to do the task itself.
   push(`how to ${req}`);
   // 2. How to fix this exact failure.
@@ -101,7 +124,7 @@ function buildSearchQueries(request, plan, result) {
   // 5. Cause-specific last resort.
   if (diag.cause === "not-found") push(`how to find ${target || req}`);
   if (diag.cause === "blocked") push(`how to ${req} when blocked`);
-  return queries.slice(0, 4);
+  return queries.slice(0, 5);
 }
 
 /** A search answer is useful only if it carries information,
@@ -172,6 +195,89 @@ function problemKey(request, plan, errorText) {
 function verifiedOk(result) {
   return !!(result && result.ok
     && !(result.verification && result.verification.verified === false));
+}
+
+
+/**
+ * Apply a learned/searched method to a plan so the STEPS
+ * actually change (Zain: "seekhta nahi kaheen se" — saving a
+ * method that never changes the next run is not learning).
+ * Only allow-listed safe terminal ops and official URLs from
+ * the method change the route; anything else rides as
+ * recoveryHint for executor kinds that consume it. Returns
+ * null when the method cannot change this plan at all, so
+ * callers never claim "seekha hua tareeqa use kiya" falsely.
+ */
+const HINT_KINDS = new Set(["pc-terminal", "unknown", "question",
+  "windows-search", "mouse", "keyboard", "open-app", "search-web"]);
+function planWithLearnedMethod(plan, method, request) {
+  if (!plan || !method) return null;
+  const hint = String(method);
+  const op = pcTerminal.learnedHintOp(hint);
+  if (op && HINT_KINDS.has(plan.kind)) {
+    return { changed: plan.kind !== "pc-terminal" || plan.recoveryHint !== hint,
+      op, plan: { ...plan, kind: "pc-terminal",
+        request: request || plan.request, target: request || plan.target,
+        recoveryHint: hint, __learnedMethod: hint } };
+  }
+  const foundUrl = (hint.match(/https?:\/\/[^\s)]+/) || [])[0];
+  if (foundUrl && ["open-app", "mouse", "search-web", "unknown"].includes(plan.kind)
+      && /open|kholo|use|chalao|website|site/i.test(request || plan.request || "")) {
+    const target = foundUrl.replace(/[.,;]+$/, "");
+    return { changed: plan.kind !== "open-website" || plan.target !== target,
+      op: "open-website", plan: { ...plan, kind: "open-website", target,
+        destination: "chrome", recoveryHint: hint, __learnedMethod: hint } };
+  }
+  if (HINT_KINDS.has(plan.kind) && plan.recoveryHint !== hint)
+    return { changed: true, op: null,
+      plan: { ...plan, recoveryHint: hint, __learnedMethod: hint } };
+  return null;
+}
+
+/**
+ * Lookup BEFORE the task runs (not only after it fails):
+ * second run of the same task starts from the learned
+ * method and never repeats the first failure. Returns
+ * {entry, plan, changed, op} or null.
+ */
+function lookupBeforeTask(opts = {}) {
+  const library = resolveLibrary(opts);
+  if (!library || !opts.plan) return null;
+  let entry = null;
+  try { entry = library.lookup({ request: opts.request, plan: opts.plan }); } catch {}
+  if (!entry) {
+    // Same task, parser kind changed since it was learned
+    // (windows-search -> pc-terminal): signature carries the
+    // kind, so try the sibling kinds before giving up.
+    for (const kind of ["pc-terminal", "windows-search", "unknown",
+        "mouse", "keyboard", "open-app", "search-web", "question"]) {
+      if (kind === opts.plan.kind) continue;
+      try {
+        entry = library.lookup({ request: opts.request,
+          plan: { ...opts.plan, kind } });
+      } catch {}
+      if (entry) break;
+    }
+  }
+  if (!entry || !entry.method) return null;
+  const applied = planWithLearnedMethod(opts.plan, entry.method, opts.request);
+  if (!applied) return null;
+  return { entry, library, ...applied };
+}
+
+/** Success/failure counts for a pre-task learned method. */
+function recordLearnedOutcome(hit, result, plan) {
+  if (!hit || !hit.entry || !hit.library) return { recorded: false };
+  if (result && (result.cancelled || result.timedOut || result.needsPermission))
+    return { recorded: false, reason: "not-an-outcome" };
+  try {
+    if (verifiedOk(result))
+      return hit.library.recordOutcome(hit.entry.signature,
+        { ok: true, verified: true,
+          proof: result.verification && result.verification.evidence });
+    if (isHardStop(result, plan)) return { recorded: false, reason: "hard-stop" };
+    return hit.library.recordOutcome(hit.entry.signature, { ok: false });
+  } catch { return { recorded: false, reason: "store-error" }; }
 }
 
 /**
@@ -294,8 +400,10 @@ async function recover(opts) {
         } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
       }
       const contributed = await maybeContribute(opts, savedEntry, rawLog);
-      say("learned");
+      say(strategy.name === "learned" ? "usedLearned" : "learned");
       return { result: last, recovered: true, strategy: strategy.name, workflow: wf,
+        usedLearned: strategy.name === "learned",
+        learnedMethod: strategy.hint || hint || "",
         learned: savedEntry ? { signature: savedEntry.signature, status: savedEntry.status } : null,
         contributed, progress };
     }
@@ -367,7 +475,7 @@ async function learnUnknown(opts) {
           queries: [], findings: hit.method, learned: hit });
       if (verifiedOk(reused)) {
         try { library.recordOutcome(hit.signature, { ok: true, verified: true }); } catch {}
-        return reused;
+        return { ...reused, usedLearned: true, learnedMethod: hit.method };
       }
       if (!isHardStop(reused, plan)) {
         try { library.recordOutcome(hit.signature, { ok: false }); } catch {}
@@ -390,17 +498,21 @@ async function learnUnknown(opts) {
   }
   const result = await attempt("unknown-learned", hint,
     { diagnosis: { cause: "unknown-task", kind: "unknown" }, queries, findings: hint });
+  let learnedSaved = false;
   if (library && hint && verifiedOk(result) && !isHardStop(result, plan)) {
     try {
       const saved = library.saveVerified(successEntry(
         { ...opts, plan }, "unknown-learned", hint, result,
         { cause: "unknown-task" }, "result verified after learning"));
+      learnedSaved = Boolean(saved.saved);
       if (saved.saved) await maybeContribute(opts, saved.entry, rawLog);
       else rawLog(`learned save rejected: ${saved.reason}`);
     } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
   }
-  return result;
+  return result && typeof result === "object"
+    ? { ...result, learnedMethod: hint || "", learnedSaved } : result;
 }
 
 module.exports = { recover, learnUnknown, isHardStop, plainProgress, problemKey,
-  diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk, learnedSolutions };
+  diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk, learnedSolutions,
+  planWithLearnedMethod, lookupBeforeTask, recordLearnedOutcome, searchTerms };

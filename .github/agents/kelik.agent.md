@@ -92,7 +92,7 @@ Browser use must be at least 90% correct on measured, checkable tasks, with zero
 
 ## VS Code and MCP
 
-- Kelik 3.20.72, spec 3.20. VS Code extension: editors/vscode (kelik-3.20.72.vsix), grammar generated from grammar.json, language server `kelik lsp`.
+- Kelik 3.20.73, spec 3.20. VS Code extension: editors/vscode (kelik-3.20.73.vsix), grammar generated from grammar.json, language server `kelik lsp`.
 - MCP in VS Code (.vscode/mcp.json): server `kelik` via command `kelik` args `["mcp"]`, or the hosted Kelik MCP where available. Approve tools per server/per tool; ask before send/post/pay/delete. Secrets and OAuth tokens stay local, never in chat or logs.
 - Exa MCP (https://mcp.exa.ai/mcp) answers search in chat when approved; Canva MCP (https://mcp.canva.com/mcp) signs in through Canva's own page in the user's browser.
 

@@ -121,13 +121,27 @@ function dueSchedules(now = Date.now()) {
   for (const s of data.schedules) {
     if (s.enabled && s.nextAt <= now) {
       due.push(s);
-      data.notifications.push({ id: `n-${Date.now()}-${s.id}`, at: now, text: s.kind === "reminder" ? `Reminder: ${s.task}` : `Scheduled task due: ${s.task}`, read: false });
+      data.notifications.push({ id: `n-${now}-${s.id}`, at: now, dueAt: s.nextAt, task: s.task, kind: s.kind,
+        overdue: now - s.nextAt > 90000,
+        text: s.kind === "reminder" ? `Reminder: ${s.task}` : `Scheduled task due: ${s.task}`, read: false });
       if (s.repeat === "once") s.enabled = false;
       else s.nextAt = nextRun(s, new Date(now));
     }
   }
   if (due.length) save(data);
   return due;
+}
+
+function pendingNotifications() {
+  return load().notifications.filter((n) => !n.read);
+}
+function ackNotifications(ids) {
+  const want = new Set(Array.isArray(ids) ? ids : []);
+  const data = load(); let n = 0;
+  for (const note of data.notifications)
+    if (!note.read && (want.size === 0 || want.has(note.id))) { note.read = true; note.deliveredAt = Date.now(); n++; }
+  if (n) save(data);
+  return n;
 }
 
 /* ---------------- file creation + self-check ---------------- */
@@ -412,4 +426,4 @@ async function handleCommand(text, ctx = {}) {
   return null;
 }
 
-module.exports = { parseSchedule, parseRelativeDelay, nextRun, addSchedule, dueSchedules, createFile, verifyFile, fileDownload, makeDraft, makeIcs, makeVideo, startJob, jobStatus, handleCommand, load, save };
+module.exports = { parseSchedule, parseRelativeDelay, nextRun, addSchedule, dueSchedules, pendingNotifications, ackNotifications, createFile, verifyFile, fileDownload, makeDraft, makeIcs, makeVideo, startJob, jobStatus, handleCommand, load, save };

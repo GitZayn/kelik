@@ -114,9 +114,34 @@ function createSkills(opts = {}) {
       if (!c.ok) return { saved: false, reason: "personal-data", reasons: c.reasons };
       elements.push(c.text);
     }
+    // A backend-search method already learned for this task
+    // must survive the skill save (Zain: "seekhta nahi" —
+    // generic "kind: target" steps used to overwrite the
+    // dxdiag/netsh method, so the next run changed nothing).
+    let method = "";
+    let learnedHit = null;
+    if (input.method) {
+      const mc = learned.cleanField(input.method, 900);
+      if (mc.ok) method = mc.text;
+    }
+    if (library) {
+      try {
+        let hit = library.lookup({ request: input.request, plan });
+        if (!hit) for (const kind of ["pc-terminal", "windows-search",
+            "unknown", "mouse", "keyboard", "open-app", "search-web"]) {
+          hit = library.lookup({ request: input.request, plan: { ...plan, kind } });
+          if (hit) break;
+        }
+        if (hit && hit.method && !/^[a-z-]+: .*verify completion proof/i.test(hit.method)) {
+          learnedHit = hit;
+          if (!method) method = hit.method;
+        }
+      } catch {}
+    }
     const name = cleanName(input.name) || autoName(input.request, plan);
     if (!name) return { saved: false, reason: "no-name" };
-    const signature = learned.taskSignature({ request: input.request, plan }) ||
+    const signature = (learnedHit && learnedHit.signature)
+      || learned.taskSignature({ request: input.request, plan }) ||
       `skill:${crypto.createHash("sha256").update(normName(name)).digest("hex").slice(0, 24)}`;
     const data = load();
     const existing = data.skills.find((s) => s.signature === signature || normName(s.name) === normName(name));
@@ -128,7 +153,9 @@ function createSkills(opts = {}) {
       kind: String(plan.kind || "task"),
       target: (learned.cleanField(plan.target || "", 200).text) || "",
       request: (learned.cleanField(input.request || plan.request || "", 200).text) || "",
-      steps, elements, proof: proof.text,
+      steps: method && (!input.steps || !input.steps.length)
+        ? [method.slice(0, 300)] : steps,
+      method, elements, proof: proof.text,
       status: "verified",
       source: existing && existing.source === "central" ? "central" : "local",
       successCount: (existing ? existing.successCount || 0 : 0) + 1,
@@ -143,12 +170,22 @@ function createSkills(opts = {}) {
     let learnedSaved = false;
     if (library) {
       try {
-        const r = library.saveVerified({
-          verified: true, request: input.request, plan, signature,
-          method: steps.join(" -> "), steps, elements, proof: proof.text,
-          source: "skill",
-        });
-        learnedSaved = Boolean(r && r.saved);
+        if (learnedHit && method === learnedHit.method) {
+          // Same learned entry: count the success, do not
+          // create a duplicate under a new-kind signature.
+          const r = library.recordOutcome(learnedHit.signature,
+            { ok: true, verified: true, proof: proof.text });
+          learnedSaved = Boolean(r && r.recorded);
+        } else {
+          const r = library.saveVerified({
+            verified: true, request: input.request, plan, signature,
+            method: method || steps.join(" -> "),
+            steps: method ? [method.slice(0, 300)] : steps,
+            elements, proof: proof.text,
+            source: method ? "recovery" : "skill",
+          });
+          learnedSaved = Boolean(r && r.saved);
+        }
       } catch { /* skill save must not fail on library */ }
     }
     return { saved: true, skill: clone(skill), relearned: Boolean(existing && existing.status === "failed"), learnedSaved };
@@ -211,12 +248,25 @@ function createSkills(opts = {}) {
     const skill = find(query);
     if (!skill) return null;
     const guarded = GUARDED_RE.test(`${skill.name} ${skill.steps.join(" ")} ${skill.target}`);
+    // Learned method changes the run steps (dxdiag/netsh class
+    // method -> pc-terminal), not just a label on the plan.
+    let methodPlan = null;
+    if (skill.method) {
+      try {
+        const applied = require("./error-recovery.cjs")
+          .planWithLearnedMethod({ kind: skill.kind, target: skill.target,
+            request: skill.request || skill.name }, skill.method, skill.request || skill.name);
+        if (applied) methodPlan = applied.plan;
+      } catch {}
+    }
     return {
       skill,
       plan: {
         kind: skill.kind, target: skill.target, request: skill.request || skill.name,
+        ...(methodPlan || {}),
         summary: `Skill: ${skill.name}`, __skillId: skill.id,
         __skillProof: skill.proof, __skillSteps: skill.steps,
+        ...(skill.method ? { recoveryHint: skill.method, __learnedMethod: skill.method } : {}),
         needsPermission: guarded, scope: guarded ? `skill:${skill.id}` : undefined,
       },
       needsPermission: guarded,

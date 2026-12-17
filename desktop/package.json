@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.72",
+  "version": "3.20.73",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -52,6 +52,7 @@
       "main.cjs",
       "music-beat.cjs",
       "pc-terminal.cjs",
+      "windows-capabilities.cjs",
       "pose-action.cjs",
       "pose-retarget.cjs",
       "preload.cjs",
@@ -107,7 +108,12 @@
       "vendor/three.min.js",
       "vendor/LICENSE-three.txt",
       "discovery-engine.cjs",
-      "skills.cjs"
+      "skills.cjs",
+      "task-record.cjs",
+      "agent-contract.cjs",
+      "verify-interface.cjs",
+      "planner.cjs",
+      "release-gate.cjs"
     ],
     "extraResources": [
       {
