@@ -26,6 +26,15 @@ const { secureCards: defaultSecureCards } = require("./secure-password.cjs");
 const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
+const assistant = require("./assistant-features.cjs");
+const twoPlayer = require("./two-player-games.cjs");
+const scene3d = require("./scene3d.cjs");
+let gameState = twoPlayer.freshState();
+try { const fs2=require("node:fs"); const gf=require("node:path").join(process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"),"games.json"); const saved=JSON.parse(fs2.readFileSync(gf,"utf8")); if(saved&&saved.score) gameState=saved; } catch {}
+function saveGames(){ try { const fs2=require("node:fs"); const dir=process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"); fs2.mkdirSync(dir,{recursive:true}); fs2.writeFileSync(require("node:path").join(dir,"games.json"), JSON.stringify(gameState)); } catch {} }
+// Scheduled tasks/reminders tick while Kelik is open; due items
+// become notifications the user can ask for in chat.
+setInterval(() => { try { assistant.dueSchedules(); } catch {} }, 30000).unref?.();
 const os = require("node:os");
 const path = require("node:path");
 
@@ -572,7 +581,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         try {
           const data = JSON.parse(body || "{}");
           const wav = Buffer.from(String(data.wavBase64 || ""), "base64");
-          const result = await withTimeout(options.engine.transcribe(wav), 45000, "Transcription");
+          const result = await withTimeout(options.engine.transcribe(wav, { partial: !!data.partial }), 45000, "Transcription");
           json(res, result.unavailable ? 501 : 200, result);
         } catch {
           json(res, 200, { ok: false, error: "Kelik could not transcribe that. Speak again." });
@@ -655,7 +664,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               try { options.stopSpeak(); } catch {}
             }
           });
-          const result = await withTimeout(options.speak(String(data.text || ""), data.preview && typeof data.preview === "object" ? data.preview : undefined), 20000, "Windows voice");
+          // Timeout scales with reply length: a fixed 20s cut
+          // long replies off mid-speech (Zain: bolte bolte ruk jata hai).
+          const speakText = String(data.text || "");
+          const result = await withTimeout(options.speak(speakText, data.preview && typeof data.preview === "object" ? data.preview : undefined),
+            Math.min(600000, Math.max(30000, speakText.length * 220 + 20000)), "Windows voice");
           speakDone = true;
           json(res, result.unavailable ? 501 : 200, result);
         } catch { json(res, 200, { ok: false, error: "Windows voice could not speak. The reply is on screen." }); }
@@ -876,6 +889,29 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       json(res, 200, { events: pcTerminal.terminalEvents(since) });
       return;
     }
+    if (req.method === "GET" && req.url.startsWith("/api/scene3d/download")) {
+      try {
+        const prompt = new URL(req.url, "http://127.0.0.1").searchParams.get("prompt") || "3d nature scene";
+        const threeSource = require("node:fs").readFileSync(path.join(__dirname, "vendor", "three.min.js"), "utf8");
+        const html = scene3d.buildSceneHtml(prompt, { threeSource });
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-disposition": "attachment; filename=\"kelik-3d-scene.html\"", "cache-control": "no-store" });
+        res.end(html);
+      } catch (e) { logError("scene3d_download_failed", e, "/api/scene3d/download"); json(res, 500, { ok: false }); }
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/game-move") {
+      // Tap move: board updates in place, NO chat message recorded.
+      readBody(req, (body) => {
+        try {
+          const data = JSON.parse(body || "{}");
+          const gr = twoPlayer.handleCommand(String(data.move || "").trim(), gameState);
+          if (!gr || !gr.reply) { json(res, 200, { reply: "", boardHtml: "" }); return; }
+          gameState = gr.state; saveGames();
+          json(res, 200, { reply: gr.reply, boardHtml: gr.boardHtml || "" });
+        } catch (e) { logError("game_move_failed", e, "/api/game-move"); json(res, 500, { reply: "", boardHtml: "" }); }
+      });
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/voice") {
       readBody(req, async (body) => {
         let task = null;
@@ -974,6 +1010,44 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             if (task) tasks.finish(task); return;
           }
+          // 3D scene maker: describe -> diorama preview + download.
+          if (typeof data.text === "string" && data.text.trim()) {
+            try {
+              const sr = scene3d.handleCommand(data.text.trim(), { threeUrl: "/vendor/three.min.js" });
+              if (sr && sr.scene) {
+                json(res, 200, { reply: sr.reply, scene: sr.scene, chatId: recordChat(sr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "scene3d", request: data.text.trim(), summary: sr.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch (e) { logError("scene3d_failed", e, "/api/voice"); }
+          }
+          // Two-player games (Kelik vs user): tic-tac-toe,
+          // chess, dice race, number guessing. Chat+voice.
+          if (typeof data.text === "string" && data.text.trim()) {
+            try {
+              const gr = twoPlayer.handleCommand(data.text.trim(), gameState);
+              if (gr && gr.reply) { gameState = gr.state; saveGames();
+                json(res, 200, { reply: gr.reply, boardHtml: gr.boardHtml || "", chatId: recordChat(gr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "game", request: data.text.trim(), summary: gr.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch (e) { logError("game_failed", e, "/api/voice"); }
+          }
+          // Muse-like assistant features: schedules/reminders,
+          // email+calendar (connected token or honest draft/.ics),
+          // file creation, background jobs, video. Self-checked.
+          if (typeof data.text === "string" && data.text.trim()) {
+            try {
+              const st = options.settings ? (options.settings.load() || {}) : {};
+              const conn = st.connectors || {};
+              const r = await assistant.handleCommand(data.text.trim(), {
+                gmailToken: conn.gmail && conn.gmail.accessToken,
+                calendarToken: conn.calendar && conn.calendar.accessToken,
+              });
+              if (r && r.reply) {
+                json(res, 200, { reply: r.reply, chatId: recordChat(r.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: r.kind || "assistant", request: data.text.trim(), summary: r.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch (e) { logError("assistant_failed", e, "/api/voice"); }
+          }
           // Leads research (options.leads): search + live-check
           // each business, WhatsApp-evidence / major-flaw gates,
           // dedupe memory on this PC, draft for approval.
@@ -1025,6 +1099,25 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 if (task) tasks.finish(task); return;
               }
             }
+          }
+          // Long-term memory: stated durable facts (mera naam X
+          // hai / business / preference / decision) are kept on
+          // this PC only, corrections replace old values, recall
+          // ("mera naam kya hai") works in a brand-new chat, and
+          // "bhool jao X" deletes. Secrets never save. A fact
+          // inside a longer task saves quietly, routing continues.
+          if (typeof data.text === "string" && data.text.trim()
+            && typeof voice.durableMemoryReply === "function" && options.settings) {
+            try {
+              const settings = options.settings.load() || {};
+              const state = settings.longMemory || { consent: false, items: [] };
+              const r = voice.durableMemoryReply(state, data.text.trim());
+              if (r && r.nextState) options.settings.save({ ...settings, longMemory: r.nextState });
+              if (r && r.reply) {
+                json(res, 200, { reply: r.reply, chatId: recordChat(r.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: r.reply }, card: null });
+                if (task) tasks.finish(task); return;
+              }
+            } catch { /* memory must never break chat */ }
           }
           // Remember-that: "remember that X" / "yaad rakho X".
           // The command approves this one item, but saving still

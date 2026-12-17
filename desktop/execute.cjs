@@ -637,9 +637,10 @@ function kelikBrowserAdapter(deps, openExternal) {
   };
 }
 function stepResult(result, plan) {
-  const ticks = ((result && result.steps) || [])
+  const wantSteps = /\b(step by step|steps|detail|details|explain|batao kya kiya)\b/i.test(String((plan && plan.request) || ""));
+  const ticks = wantSteps ? ((result && result.steps) || [])
     .filter((s) => s.verified && ["open", "type", "cursor+click", "verify"].includes(s.action))
-    .map((s) => `✓ ${s.narration || s.action}`);
+    .map((s) => `✓ ${s.narration || s.action}`) : [];
   const tickText = ticks.length ? `\n${[...new Set(ticks)].slice(-6).join("\n")}` : "";
   return { ...result, message: `${result.message}${result.ok ? chromeFallbackNote(plan) : ""}${tickText}` };
 }

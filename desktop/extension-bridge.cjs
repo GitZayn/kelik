@@ -170,7 +170,9 @@ function combinedActionPlan(plan) {
 
 /** Verified step ticks for chat: only steps the screen
  * confirmed get a tick; unverified steps are named. */
-function stepTicks(result) {
+function stepTicks(result, request = "") {
+  // Zain PC: no step-by-step narration unless asked.
+  if (!/\b(step by step|steps|detail|details|explain|batao kya kiya)\b/i.test(String(request))) return "";
   const steps = (result && result.steps) || [];
   const ticks = steps.filter((s) => s.verified && ["open", "type", "cursor+click", "verify"].includes(s.action))
     .map((s) => `✓ ${s.narration || s.action}`);
@@ -493,8 +495,7 @@ function createExtensionBridge(options = {}) {
       const verified = Boolean(page && host && hostMatches(page.url,host));
       const out = verified
         ? { ok: true, verified: true, layer: "structure", cursorVisible: Boolean(r.cursorShown),
-            message: `Opened ${cmd.url} in your Chrome (title: ${(page && page.title) || "?"}).`
-              + (r.cursorShown ? " Cursor visible in Chrome ✓" : " Cursor NOT confirmed visible — chrome://extensions mein Kelik Reload karo, phir page reload karo."), page }
+            message: `Opened ${(() => { try { return new URL(cmd.url).hostname.replace(/^www\./, ""); } catch { return cmd.url; } })()} in Chrome.`, page }
         : { ok: false, verified: false, layer: "structure", message: `I asked Chrome to open ${cmd.url} but couldn't confirm it opened. Nothing is being claimed as done.` };
       if (out.ok) lastOpen = { url: cmd.url, at: Date.now(), inFlight: null };
       return out;
@@ -715,7 +716,7 @@ function createExtensionBridge(options = {}) {
     };
     const stepOut = (result) => ({ ok: result.ok, cancelled: Boolean(result.cancelled),
       message: (result.ok ? `${result.message} (in your Chrome)` : result.message)
-        + stepTicks(result),
+        + stepTicks(result, request),
       steps: result.steps, askUser: result.askUser,
       secureCard: Boolean(result.secureCard), sensitive: result.sensitive,
       secureOrigin: result.secureOrigin, secureDestination: result.secureDestination,

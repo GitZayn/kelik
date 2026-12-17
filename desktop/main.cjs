@@ -2321,7 +2321,7 @@ if (!gotLock) {
           // whisper-server so the model is loaded before first speech.
           status: () => { if (whisperMod.warmWhisperServer) whisperMod.warmWhisperServer(hearingDir).catch(() => {}); return whisperMod.engineStatus(hearingDir); },
           install: (onProgress) => whisperMod.installWhisperEngine(hearingDir, { onProgress }),
-          transcribe: (wav) => whisperMod.transcribeWav(hearingDir, wav),
+          transcribe: (wav, opts) => whisperMod.transcribeWav(hearingDir, wav, opts || {}),
         } : undefined,
         // Real agent: model brain + screen + mouse/keyboard.
         // No model configured -> handled:false -> shortcuts +

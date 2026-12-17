@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.69",
+  "version": "3.20.70",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -34,6 +34,7 @@
       "click-finder.cjs",
       "error-log.cjs",
       "error-recovery.cjs",
+      "assistant-features.cjs",
       "execute.cjs",
       "extension-bridge.cjs",
       "form-filler.cjs",
@@ -57,6 +58,7 @@
       "step-browser.cjs",
       "task-log.cjs",
       "task-manager.cjs",
+      "two-player-games.cjs",
       "robot.html",
       "motion-curves.json",
       "assets/avatar/3d/ATTRIBUTION.md",
@@ -95,7 +97,10 @@
           "**/*.js"
         ]
       },
-      "!**/*.map"
+      "!**/*.map",
+      "scene3d.cjs",
+      "vendor/three.min.js",
+      "vendor/LICENSE-three.txt"
     ],
     "extraResources": [
       {
