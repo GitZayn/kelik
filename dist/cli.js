@@ -1687,6 +1687,9 @@ async function runVoicePlanHere(plan) {
         const { executePlan } = requireHere(path.join(here, "..", "desktop", "execute.cjs"));
         let shown = "";
         const result = await executePlan(plan, {
+            // Combined PC + online tasks: backend search answers
+            // the online half with a source (non-private query).
+            webSearch: (q) => answerFromWeb(q),
             openExternal: (url) => new Promise((resolve, reject) => {
                 const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
                 const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -1723,6 +1726,7 @@ function agentHostHere(confirmRisky) {
     const requireHere = createRequire(import.meta.url);
     const { createAgentHost } = requireHere(path.join(here, "..", "desktop", "agent-host.cjs"));
     return createAgentHost({
+        webSearch: (q) => answerFromWeb(q),
         openExternal: (url) => new Promise((resolve, reject) => {
             const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
             const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];

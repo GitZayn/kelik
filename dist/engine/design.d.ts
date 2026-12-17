@@ -255,3 +255,15 @@ export declare function designForBrief(brief: Brief): DesignPlan & {
     fingerprint: string;
     referenceMode: boolean;
 };
+/**
+ * Three distinct design options for one brief (Zain 2026-12-18:
+ * "ek hi design"). Option 1 is the chosen plan; options 2-3 are
+ * the next layout archetypes for the same business — different
+ * hero/nav/sections, not recolours. Deterministic.
+ */
+export declare function designOptions(brief: Brief): {
+    label: string;
+    layoutArchetype: string;
+    hero: HeroVariant;
+    fingerprint: string;
+}[];

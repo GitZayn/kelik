@@ -51,7 +51,9 @@ export const WHISPER_DOWNLOAD_MB = Math.round((WHISPER_ENGINE.binaryBytes + WHIS
  */
 export const WHISPER_PROMPT = "Kelik, close Chrome, open Chrome, play Pasoori, play a song on YouTube, " +
     "open Notepad and type hello, create a website, search, click, scroll, " +
-    "move the mouse, settings, help, stop listening, Chrome band karo, Pasoori chalao.";
+    "move the mouse, settings, help, stop listening, Chrome band karo, Pasoori chalao, "
+    + "Vercel kholo, kelik project kholo, gana chalao, gana badlo, website banao, "
+    + "mujhe batao, kya haal hai, shukriya, ruk jao, phir se bolo, awaz band karo.";
 export function whisperPaths(dir) {
     const engineDir = join(dir, "engine");
     return {

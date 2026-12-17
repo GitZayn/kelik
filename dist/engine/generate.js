@@ -186,7 +186,11 @@ function heroKind(ctx) {
     const raw = `${ctx.design.layout.hero} ${designField(ctx, ["heroStyle", "heroVariant", "heroLayout"])}`.toLowerCase();
     if (/magazine|offset|asym|collage|overlap/.test(raw))
         return "magazine";
-    if (/editorial|cent|serif|minimal|classic/.test(raw))
+    // Centred classic is its OWN layout (Zain 2026-12-18: editorial
+    // rendered centred, so every site looked like one template).
+    if (/centred|centered|classic/.test(raw))
+        return "centred";
+    if (/editorial|serif|minimal/.test(raw))
         return "editorial";
     if (/full|bleed|immersive|cinematic|image|dark|banner/.test(raw))
         return "fullbleed";
@@ -460,7 +464,7 @@ function iconChip(ctx, icon, label, url, dark = false) {
 }
 /** Section heading block: kicker eyebrow + H2 (+ optional intro). */
 function sectionHead(ctx, kicker, heading, intro) {
-    const centred = heroKind(ctx) === "editorial";
+    const centred = heroKind(ctx) === "centred";
     const lines = [
         ...block("P", null, [`TEXT ${q(kicker.toUpperCase())}`, `CLASS "eyebrow"`]),
         `H2 ${q(heading)}`,
@@ -742,6 +746,20 @@ function faqSection(ctx, alt = true) {
     ], fxLines(ctx, "section"), [], alt);
 }
 function servicesGrid(ctx, services) {
+    const kind = heroKind(ctx);
+    if (kind === "editorial" || kind === "magazine") {
+        // Ruled list rows, not cards — section composition follows
+        // the layout archetype, not one card grid for every site.
+        return services.flatMap((service, i) => block("DIV", null, [
+            `CLASS "service-row"`,
+            ...(kind === "magazine"
+                ? block("P", null, [`TEXT ${q(String(i + 1).padStart(2, "0"))}`, `CLASS "eyebrow"`])
+                : []),
+            `H3 ${q(service.name)}`,
+            ...(service.description ? [`P ${q(service.description)}`] : []),
+            ...(service.price ? block("P", null, [`TEXT ${q(service.price)}`, `CLASS "price-line"`]) : []),
+        ]));
+    }
     const lines = [];
     for (const row of chunkColumns(services)) {
         if (row.length === 1) {
@@ -974,7 +992,7 @@ function homeBody(ctx) {
     const wordsLine = heroFx.find((l) => l.includes("REVEAL WORDS"));
     const sectionFx = wordsLine ? heroFx.filter((l) => l !== wordsLine) : heroFx;
     const heroCopy = (extra = []) => block("DIV", null, [
-        `CLASS "${kind === "editorial" ? "hero-editorial" : dark ? "hero-copy-dark" : "hero-copy"}"`,
+        `CLASS "${kind === "editorial" ? "hero-editorial" : kind === "centred" ? "hero-centred" : dark ? "hero-copy-dark" : "hero-copy"}"`,
         ...(wordsLine ? [wordsLine] : []),
         ...block("P", null, [
             `TEXT ${q(kind === "magazine" ? `01 — ${eyebrow}` : eyebrow)}`,
@@ -1014,21 +1032,48 @@ function homeBody(ctx) {
         }
         heroBody = [...heroCopy(), ...stats];
     }
-    else if (kind === "editorial") {
-        const minimal = /minimal/.test(String(ctx.design.layout.hero));
-        const photo = photoBlock(ctx, 0, false, minimal ? "4/3" : "16/9", "4/3");
+    else if (kind === "centred") {
+        const photo = photoBlock(ctx, 0, false, "16/9", "4/3");
         heroProps.push(`ALIGN "center"`, `PADDINGSMALL "44px 0"`);
         heroBody = [
             ...heroCopy(),
             ...stats,
             ...(photo.length > 0
-                ? block("DIV", null, [
-                    `CLASS "hero-photo"`,
-                    ...(minimal ? [`MAXWIDTH "560px"`, `MARGIN "0 auto"`] : []),
-                    ...photo,
-                ])
+                ? block("DIV", null, [`CLASS "hero-photo"`, ...photo])
                 : []),
         ];
+    }
+    else if (kind === "editorial") {
+        // Editorial is NOT centred: left-aligned oversized copy in a
+        // wide column, photo offset in the narrow column, stats as a
+        // ruled row under the copy. Visibly unlike centred classic.
+        const minimal = /minimal/.test(String(ctx.design.layout.hero));
+        const photo = photoBlock(ctx, 0, false, minimal ? "4/3" : "3/4", "4/3");
+        heroProps.push(`PADDINGSMALL "44px 0"`);
+        heroBody = minimal
+            ? [
+                ...heroCopy(),
+                ...stats,
+                ...(photo.length > 0
+                    ? block("DIV", null, [
+                        `CLASS "hero-photo"`, `MAXWIDTH "560px"`, `MARGIN "0 auto"`,
+                        ...photo,
+                    ])
+                    : []),
+            ]
+            : photo.length > 0
+                ? [
+                    ...block("COLUMNS", null, [
+                        `RATIOS "7fr,5fr"`, `VALIGN "center"`, `GAP "48px"`,
+                        ...heroCopy(),
+                        ...block("DIV", null, [
+                            `CLASS "editorial-offset"`,
+                            ...block("DIV", null, [`CLASS "hero-photo"`, ...photo]),
+                        ]),
+                    ]),
+                    ...stats,
+                ]
+                : [...heroCopy(), ...stats];
     }
     else {
         // Magazine offset: wide copy column, tall photo, second photo
@@ -1044,16 +1089,20 @@ function homeBody(ctx) {
                 ? block("DIV", null, [`CLASS "magazine-card"`, `P ${q(fact)}`])
                 : [];
         heroProps.push(`PADDINGSMALL "40px 0"`);
-        heroBody = main.length > 0
-            ? block("COLUMNS", null, [
-                `RATIOS "7fr,5fr"`, `VALIGN "center"`, `GAP "40px"`,
-                ...heroCopy(stats),
-                ...block("DIV", null, [
-                    ...block("DIV", null, [`CLASS "hero-photo"`, ...main]),
-                    ...offset,
-                ]),
-            ])
-            : [...heroCopy(), ...stats];
+        const ticker = block("DIV", null, [
+            `CLASS "magazine-ticker"`,
+            `TEXT ${q([brief.name, brief.location?.city, ...(brief.services ?? []).slice(0, 3).map((x) => x.name)].filter(Boolean).join("  ·  ").toUpperCase())}`,
+        ]);
+        heroBody = [...ticker, ...(main.length > 0
+                ? block("COLUMNS", null, [
+                    `RATIOS "7fr,5fr"`, `VALIGN "center"`, `GAP "40px"`,
+                    ...heroCopy(stats),
+                    ...block("DIV", null, [
+                        ...block("DIV", null, [`CLASS "hero-photo"`, ...main]),
+                        ...offset,
+                    ]),
+                ])
+                : [...heroCopy(), ...stats])];
     }
     lines.push(...sectionBlock(heroBody, sectionFx, heroProps));
     // Segments are built per band so the page alternates plain /
@@ -1159,7 +1208,7 @@ function homeBody(ctx) {
 /** Inner-page hero: kicker + H1 + intro, in the plan's alignment. */
 function pageHead(ctx, kicker, heading, intro) {
     return block("DIV", null, [
-        `CLASS "${heroKind(ctx) === "editorial" ? "hero-editorial" : "hero-copy"}"`,
+        `CLASS "${heroKind(ctx) === "editorial" ? "hero-editorial" : heroKind(ctx) === "centred" ? "hero-centred" : "hero-copy"}"`,
         ...block("P", null, [`TEXT ${q(kicker.toUpperCase())}`, `CLASS "eyebrow"`]),
         `H1 ${q(heading)}`,
         ...(intro ? block("P", null, [`TEXT ${q(intro)}`, `CLASS "hero-sub"`]) : []),
@@ -1576,12 +1625,24 @@ function layoutFile(ctx) {
             ]),
         ])
         : block("NAV", null, ['ARIA "Primary"', ...ctx.pages.filter((pg) => pg.nav !== false && pg.kind !== "404").slice(0, 7).flatMap((pg) => link(navLabel(pg.label), pg.path))]);
+    const hKind = heroKind(ctx);
+    const brandText = hKind === "magazine" ? brief.name.toUpperCase() : brief.name;
     const headerChildren = [
-        ...link(brief.name, "index.html", [`SIZE "20px"`, `WEIGHT "800"`, `COLOR ${q(design.layout.headerDark ? "#FFFFFF" : palette.ink)}`]),
+        ...link(brandText, "index.html", [
+            `SIZE ${q(hKind === "magazine" ? "20px" : hKind === "editorial" ? "23px" : "20px")}`,
+            `WEIGHT "800"`,
+            ...(hKind === "magazine" ? [`LETTERSPACING "0.03em"`] : []),
+            ...(hKind === "editorial" ? [`FONT ${q(fontStack(design.typography.heading))}`] : []),
+            `COLOR ${q(design.layout.headerDark ? "#FFFFFF" : palette.ink)}`,
+        ]),
         ...navBlock,
     ];
     if (brief.contact?.phone) {
         headerChildren.push(...pill(ctx, `Call ${phoneDisplay(ctx)}`, telHref(brief.contact.phone), palette.accent, palette.onAccent, [`ICON "phone"`, `ICONSIZE "16px"`]));
+    }
+    else if (hKind === "split" || hKind === "fullbleed" || hKind === "magazine") {
+        // Action-led headers carry the CTA; centred/editorial stay quiet.
+        headerChildren.push(...pill(ctx, brief.hero?.primaryCta ?? ctx.pack.cta, pagePath(ctx, "contact"), palette.accent, palette.onAccent));
     }
     const footerHead = (text) => block("P", null, [`TEXT ${q(text)}`, `CLASS "footer-head"`]);
     const socialChips = [
@@ -1777,8 +1838,30 @@ function stylesFile(ctx) {
             ...cls("hero-copy", [`MAXWIDTH "640px"`]),
             ...cls("hero-copy-dark", [`MAXWIDTH "760px"`, `COLOR "#FFFFFF"`]),
             ...cls("hero-editorial", [
+                `MAXWIDTH "680px"`, `ALIGN "left"`,
+                `BORDERLEFT ${q(`4px solid ${palette.accent}`)}`,
+                `PADDINGLEFT "28px"`, `PADDINGTOP "12px"`, `PADDINGBOTTOM "8px"`,
+                ...block("MOBILE", null, [`PADDINGLEFT "18px"`]),
+            ]),
+            ...cls("hero-centred", [
                 `MAXWIDTH "840px"`, `MARGIN "0 auto"`, `ALIGN "center"`,
                 `PADDINGTOP "20px"`, `PADDINGBOTTOM "8px"`,
+            ]),
+            ...cls("editorial-offset", [
+                `MARGINTOP "36px"`,
+                ...block("MOBILE", null, [`MARGINTOP "16px"`]),
+            ]),
+            ...cls("magazine-ticker", [
+                `BACKGROUND ${q(dark)}`, `COLOR "#FFFFFF"`,
+                `PADDING "10px 18px"`, `SIZE "13px"`, `WEIGHT "800"`,
+                `LETTERSPACING "0.14em"`, `ALIGN "center"`,
+                `MARGINBOTTOM "28px"`, `RADIUS ${q(design.layout.cardRadius)}`,
+                ...block("MOBILE", null, [`SIZE "11px"`, `LETTERSPACING "0.05em"`, `PADDING "10px 12px"`]),
+            ]),
+            ...cls("service-row", [
+                `DISPLAY "flex"`, `WRAP "true"`, `GAP "8px 28px"`,
+                `BORDERTOP ${q(`1px solid ${palette.cardBorder}`)}`,
+                `PADDING "22px 4px"`, `ALIGN "left"`,
             ]),
             ...cls("hero-sub", [`SIZE "19px"`, `LINEHEIGHT "1.65"`]),
             ...cls("section-head", [`MAXWIDTH "760px"`]),
