@@ -1,0 +1,1115 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kelik Robot Simulator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:#fdf6ec;color:#173f2c}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}
+.badge{display:inline-block;background:#173f2c;color:#fff;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700}
+.badge.warn{background:#f2b544;color:#173f2c}
+h1{margin:8px 0 4px;font-size:34px}.sub{color:#5b7263;max-width:760px}
+.grid{display:grid;grid-template-columns:1fr 360px;gap:18px;margin-top:16px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:#fffaf2;border:1px solid #e5d3b3;border-radius:16px;padding:16px;margin-bottom:16px}
+label{font-weight:700;display:block;margin:12px 0 6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+input[type=text],input[type=password],select{padding:10px;border:1px solid #d8c6a8;border-radius:10px;background:#fff;color:#173f2c}
+button{border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer;background:#f3e3c8;color:#173f2c}
+button.go{background:#ff7a59;color:#fff}button.stop{background:#d92d20;color:#fff;width:100%;padding:14px}
+button:disabled{opacity:.45;cursor:not-allowed}
+video{width:100%;max-height:560px;object-fit:contain;border-radius:12px;background:#111;margin-top:8px}
+canvas.robot{width:100%;max-width:400px;height:auto;border:1px solid #d8c6a8;border-radius:12px;background:linear-gradient(180deg,#f7ecd9 0%,#efe0c6 78%,#e3d0ac 78.2%,#e3d0ac 100%)}
+.dim{color:#5b7263;font-size:14px}.trow{border:1px solid #e5d3b3;border-radius:12px;padding:10px;margin:8px 0;background:#fff}
+.speech{color:#b44a2e}pre{white-space:pre-wrap;background:#173f2c;color:#fdf6ec;border-radius:12px;padding:14px}
+a{color:#b44a2e;font-weight:700}
+</style></head><body><div class="wrap">
+<h1>Kelik Robot Simulator</h1>
+<p class="sub"><a href="/">← Chat</a> · <a href="/settings">Settings</a></p>
+<div class="card">
+<div class="row"><input type="text" id="rcmd" placeholder="Command: wave / dance / walk / stop" style="flex:1;min-width:220px">
+<button class="go" id="rcmdbtn">Send</button></div>
+<div id="rcmdout" class="dim"></div></div>
+<div class="grid"><div>
+<div class="card">
+<label>Video or camera</label>
+<input type="file" id="rfile" accept="video/mp4,video/quicktime,video/webm,.mov">
+<div class="row"><button id="rcamera">Camera</button>
+<button id="rcapture">Detect action</button>
+<label style="margin:0;font-weight:400"><input type="checkbox" id="rauto"> Auto</label>
+<label style="margin:0;font-weight:400"><input type="checkbox" id="rcloud"> Cloud vision</label>
+<label style="margin:0;font-weight:400"><input type="checkbox" id="rmimic" checked> Copy body</label>
+<label style="margin:0;font-weight:400"><input type="checkbox" id="rmirror"> Mirror</label></div>
+<video id="rvideo" controls playsinline muted style="display:none"></video>
+<div id="rlocal" class="dim">Loading pose detection…</div>
+<div id="rstatus" class="dim"></div>
+<div id="rsetstatus" class="dim"></div>
+<label>Timeline</label>
+<div class="row"><select id="rlabel"></select>
+<input type="text" id="rspeech" placeholder="Spoken line (optional)" style="flex:1;min-width:160px">
+<button id="radd">Add</button></div>
+<div id="rtimeline"></div>
+</div>
+<details class="card"><summary><b>Lessons &amp; learning</b></summary>
+<div class="row"><label style="margin:0;font-weight:400"><input type="checkbox" id="rsync"> Learning sync (opt-in, text only)</label>
+<button id="rsyncpause">Pause</button><button id="rsyncflush">Send now</button>
+<button id="rsyncdelete">Delete pending</button></div>
+<div id="rsyncstatus" class="dim"></div>
+<div class="row"><input type="text" id="rlessonname" placeholder="Lesson name" style="flex:1;min-width:180px">
+<button id="rsave">Save lesson</button></div>
+<div id="rlessons"></div><div id="rexport"></div>
+</details></div>
+<div><div class="card">
+<canvas class="robot" id="rcanvas" width="480" height="614"></canvas>
+<div class="dim">3D avatar (simulator, not a real robot). Character: Microsoft Rocketbox, MIT License © 2020 Microsoft.</div>
+<div id="rfps" class="dim"></div>
+<div id="rlivestatus" class="dim"></div>
+<div class="row"><button class="go" id="rlive" disabled>Live with me</button>
+<label style="margin:0;font-weight:400"><input type="checkbox" id="rrecord"> Record live actions</label></div>
+<label>Music dance</label>
+<div class="row"><input type="file" id="rsong" accept="audio/*">
+<button id="rmic">Microphone</button></div>
+<audio id="raudio" controls style="width:100%;display:none"></audio>
+<div id="rmusicstatus" class="dim"></div>
+<div class="row"><button class="stop" id="rstop">■ STOP</button></div>
+<button id="rreset">Reset</button>
+<label>Tilt: <span id="rtiltval">0°</span></label>
+<input type="range" id="rtilt" min="0" max="45" step="1" value="0" style="width:100%">
+<label>Safety</label>
+<div>
+<label style="font-weight:400"><input type="checkbox" class="rsafety"> Area is clear</label>
+<label style="font-weight:400"><input type="checkbox" class="rsafety"> I know where STOP is</label>
+<label style="font-weight:400"><input type="checkbox" class="rsafety"> I am watching</label>
+<label><input type="checkbox" id="rapprove"> Approve</label>
+</div>
+<div class="row"><button class="go" id="rplan">Make plan</button>
+<button class="go" id="rrun" disabled>Run</button>
+<button id="rdemo">Demo</button></div>
+<div id="rplanout"></div>
+</div></div></div>
+<pre id="out"></pre>
+</div>
+<script src="/vendor/avatar3d.js"></script>
+<script>
+"use strict";
+const $=(id)=>document.getElementById(id);
+const video=$("rvideo"),canvas=$("rcanvas");let ctx=null;/* 2D ctx lazily, only if 3D fails (a canvas gets one context type) */
+/* Realistic 3D avatar (Rocketbox MIT + three.js). If WebGL/model
+   fails, the old 2D puppet below stays as honest fallback. */
+if(window.KelikAvatar3D)window.KelikAvatar3D.init(canvas);
+const esc=(s)=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ACTIONS=["wave","raise_hand","nod","step","walk","turn","look","sit","stand","dance","fall","get_up","unknown"];
+$("rlabel").innerHTML=ACTIONS.slice(0,12).map(a=>`<option value="${a}">${a}</option>`).join("");
+let entries=[],plan=[],running=false,runToken=0,stream=null,autoTimer=null,startedAt=Date.now();
+const pose={x:0,armR:15,armL:-15,head:0,legL:6,legR:-6,bob:0,tilt:0,face:1,fall:0};
+function out(t){$("out").textContent=t;}
+async function rapi(path,body){
+  const r=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
+  return r.json();
+}
+/* Local pose detection (MediaPipe, bundled, offline, no cap).
+   Cloud vision optional; cap hit -> fall back here. */
+let poseLandmarker=null,poseReady=false,poseHistory=[],lastLocal=null,poseTimer=null,lastCloudSig="";
+let liveMode=false,smoothedLm=null,retargeter=null,retargetActive=false,lastPoseAt=0,liveAction="unknown",faceLandmarker=null,faceReady=false,lastRecorded="",lastMimic="";
+async function initLocalPose(){
+  try{
+    await new Promise((res,rej)=>{const s=document.createElement("script");
+      s.src="/pose-action.cjs";s.onload=res;s.onerror=rej;document.head.appendChild(s);});
+    await new Promise((res)=>{const s=document.createElement("script");
+      s.src="/pose-retarget.cjs";s.onload=res;s.onerror=res;document.head.appendChild(s);});
+    if(window.PoseRetarget)retargeter=window.PoseRetarget.createRetargeter({mirror:false});
+    const vision=await import("/vendor/mediapipe/vision_bundle.mjs");
+    const fileset=await vision.FilesetResolver.forVisionTasks("/vendor/mediapipe/wasm");
+    /* CPU delegate measured ~40ms/frame; GPU delegate measured
+       ~1000ms on software GL and is unproven on user PCs, so CPU
+       is the fast, predictable choice here. */
+    poseLandmarker=await vision.PoseLandmarker.createFromOptions(fileset,{
+      baseOptions:{modelAssetPath:"/vendor/mediapipe/pose_landmarker_lite.task",delegate:"CPU"},
+      runningMode:"VIDEO",numPoses:1,
+      minPoseDetectionConfidence:0.5,minPosePresenceConfidence:0.5,minTrackingConfidence:0.5});
+    poseReady=true;
+    try{
+      faceLandmarker=await vision.FaceLandmarker.createFromOptions(fileset,{
+        baseOptions:{modelAssetPath:"/vendor/mediapipe/face_landmarker.task",delegate:"CPU"},
+        runningMode:"VIDEO",numFaces:1,outputFaceBlendshapes:true});
+      faceReady=true;
+    }catch(e){faceReady=false;}
+    $("rlocal").innerHTML="Pose detection ready.";
+    clearInterval(poseTimer);
+    /* Inference on a reused 320px canvas: pose lite model input is
+       small anyway, full-res video upload was pure lag. Adaptive
+       loop: next tick scheduled after work finishes, interval
+       follows measured inference time (never queues up). */
+    const inferCanvas=document.createElement("canvas");
+    const inferCtx=inferCanvas.getContext("2d",{willReadFrequently:false});
+    let inferMs=40,lastDomAt=0,lastFaceAt=0,lastFpsAt=0;
+    const poseTick=()=>{
+      const tickStart=performance.now();
+      if(poseReady&&video.videoWidth&&!video.paused&&!video.ended){
+      try{
+        const t0=performance.now();
+        const iw=320,ih=Math.max(1,Math.round(320*video.videoHeight/video.videoWidth));
+        if(inferCanvas.width!==iw||inferCanvas.height!==ih){inferCanvas.width=iw;inferCanvas.height=ih;}
+        inferCtx.drawImage(video,0,0,iw,ih);
+        const r=poseLandmarker.detectForVideo(inferCanvas,performance.now());
+        let lm=r&&r.landmarks&&r.landmarks[0];
+        const t=stream?(Date.now()-startedAt)/1000:(video.currentTime||0);
+        if(lm&&liveMode){
+          // Smooth landmarks (EMA) so the robot does not jitter.
+          if(!smoothedLm||smoothedLm.length!==lm.length)smoothedLm=lm.map(p=>({...p}));
+          else smoothedLm=lm.map((p,i)=>({x:smoothedLm[i].x*0.5+p.x*0.5,
+            y:smoothedLm[i].y*0.5+p.y*0.5,visibility:p.visibility}));
+          lm=smoothedLm;
+        }
+        if(lm)poseHistory.push({t,landmarks:lm});
+        poseHistory=poseHistory.filter(f=>t-f.t<=3.5).slice(-20);
+        lastLocal=window.PoseAction.classifyPose(lm||null,poseHistory);
+        const latency=Math.round(performance.now()-t0);
+        if(performance.now()-lastDomAt>300){lastDomAt=performance.now();
+        $("rlocal").innerHTML="Local detection (offline): <b>"+esc(lastLocal.action)+"</b> · confidence "+
+          Math.round(lastLocal.confidence*100)+"% — "+esc(lastLocal.reason);}
+        if(!liveMode&&!stream&&$("rmimic").checked&&safetyOk()&&lm&&retargeter){
+          /* Bones copy the person in the video frame by frame —
+             bending, turning (full 360), falling, dancing. */
+          const rt=retargeter.update(lm,{aspect:video.videoWidth/Math.max(1,video.videoHeight)});
+          retargetActive=Boolean(rt.active&&window.KelikAvatar3D&&window.KelikAvatar3D.retarget(rt,face));
+          if(retargetActive){lastPoseAt=performance.now();readFace();}
+          if(lastLocal.person&&lastLocal.action!=="unknown"&&lastLocal.action!==lastMimic){
+            lastMimic=lastLocal.action;
+            addEntry({t,action:lastLocal.action,source:"video pose ("+Math.round(lastLocal.confidence*100)+"%)"});}
+        } else if(!liveMode&&!stream&&$("rmimic").checked&&safetyOk()&&
+            lastLocal.person&&lastLocal.action!=="unknown"&&performance.now()-lastPoseAt>900){
+          /* No readable pose: staged fallback only. */
+          retargetActive=false;
+          const phase=(performance.now()/1700)%1;
+          if(lastLocal.action==="fall")startFallImitation();
+          else if(!fallAnim)poseFor(lastLocal.action,phase);
+        }
+        if(liveMode){
+          if(Math.abs(pose.tilt)>15){stopLive("Tilt over 15° — auto-stop.");return}
+          liveAction=lastLocal.person?lastLocal.action:"unknown";
+          const phase=(performance.now()/1400)%1;
+          readFace();
+          if(lm&&retargeter){
+            const rt=retargeter.update(lm,{aspect:video.videoWidth/Math.max(1,video.videoHeight)});
+            retargetActive=Boolean(rt.active&&window.KelikAvatar3D&&window.KelikAvatar3D.retarget(rt,face));
+            if(retargetActive)lastPoseAt=performance.now();
+          }
+          if(!retargetActive&&performance.now()-lastPoseAt>900){
+            if(lm)mirrorBody(lm);
+            if(liveAction==="dance"||liveAction==="wave")poseFor(liveAction,phase);
+            else if(lm)draw();
+            else if(liveAction!=="unknown")poseFor(liveAction,phase);
+          }
+          if($("rrecord").checked&&liveAction!=="unknown"&&liveAction!==lastRecorded){
+            lastRecorded=liveAction;
+            addEntry({t,action:liveAction,source:"live record (local pose)"});
+          }
+          $("rlivestatus").innerHTML="LIVE: <b>"+esc(liveAction)+"</b> · confidence "+
+            Math.round(lastLocal.confidence*100)+"% · ~"+latency+"ms";
+        }
+      }catch(e){}
+      inferMs=inferMs*0.7+(performance.now()-tickStart)*0.3;
+      }
+      if(performance.now()-lastFpsAt>500){lastFpsAt=performance.now();
+        const av=window.KelikAvatar3D;
+        if(av&&av.ready)$("rfps").textContent="Render "+av.fps+" fps · pose "+av.poseRate+"/s · inference "+Math.round(inferMs)+"ms";}
+      poseTimer=setTimeout(poseTick,Math.max(16,Math.min(66,inferMs*0.6)));
+    };
+    poseTick();
+  }catch(e){
+    $("rlocal").textContent="Pose detection failed: "+(e&&e.message?e.message:e);
+  }
+}
+/* Mirror Zain's body: arm angles, head tilt, sway, bob from pose
+   landmarks (mirrored like a mirror: his left = avatar right). */
+function mirrorBody(lm){
+  const ang=(a,b)=>Math.atan2(b.x-a.x,Math.max(0.02,b.y-a.y))*180/Math.PI;
+  const bend=(a,b,c)=>{
+    const v1=[a.x-b.x,a.y-b.y],v2=[c.x-b.x,c.y-b.y];
+    const d=(v1[0]*v2[0]+v1[1]*v2[1])/
+      Math.max(0.0001,Math.hypot(...v1)*Math.hypot(...v2));
+    return Math.acos(Math.max(-1,Math.min(1,d)))*180/Math.PI;};
+  neutral0();
+  // mirrored: his left arm drives avatar right arm
+  if(lm[11]&&lm[13]&&lm[15]){
+    T.shR=Math.max(-30,Math.min(130,Math.abs(ang(lm[11],lm[15]))*0.85));
+    T.elR=Math.max(0,Math.min(70,(180-bend(lm[11],lm[13],lm[15]))*0.6));}
+  if(lm[12]&&lm[14]&&lm[16]){
+    T.shL=Math.max(-130,Math.min(30,-Math.abs(ang(lm[12],lm[16]))*0.85));
+    T.elL=-Math.max(0,Math.min(70,(180-bend(lm[12],lm[14],lm[16]))*0.6));}
+  if(lm[7]&&lm[8])face.headTilt=Math.max(-18,Math.min(18,(lm[8].y-lm[7].y)*160));
+  if(lm[0]&&lm[11]&&lm[12])T.head=Math.max(-16,Math.min(16,
+    (lm[0].x-(lm[11].x+lm[12].x)/2)*150))+(face.headTilt||0)*0.4;
+  if(lm[23]&&lm[24]){T.rootX=((lm[23].x+lm[24].x)/2-0.5)*44;
+    T.hip=T.rootX*0.22;T.torso=-T.rootX*0.16;pose.sway=T.rootX;}
+  if(lm[23]&&lm[25]&&lm[27]){
+    T.thighL=Math.max(-22,Math.min(22,(lm[25].x-lm[23].x)*150));
+    T.shinL=Math.max(0,Math.min(55,(180-bend(lm[23],lm[25],lm[27]))*0.6));}
+  if(lm[24]&&lm[26]&&lm[28]){
+    T.thighR=Math.max(-22,Math.min(22,(lm[26].x-lm[24].x)*150));
+    T.shinR=-Math.max(0,Math.min(55,(180-bend(lm[24],lm[26],lm[28]))*0.6));}
+  if(lm[23]&&lm[24]&&lm[11]&&lm[12]){
+    const hipY=(lm[23].y+lm[24].y)/2,shY=(lm[11].y+lm[12].y)/2;
+    T.rootY=Math.max(-8,Math.min(42,((hipY-shY)-0.30)*160));}
+}
+/* Face expression: MediaPipe Face Landmarker blendshapes when the
+   bundled model loads; honest fallback = pose mouth/eye geometry
+   (smile + head tilt only, no blink claim). */
+let lastFaceReadAt=0;
+function readFace(){
+  if(performance.now()-lastFaceReadAt<400)return; /* face is slow; 4/s is plenty */
+  lastFaceReadAt=performance.now();
+  if(faceReady&&faceLandmarker){
+    try{
+      const r=faceLandmarker.detectForVideo(video,performance.now());
+      const cats=r&&r.faceBlendshapes&&r.faceBlendshapes[0]&&r.faceBlendshapes[0].categories;
+      if(cats){
+        const get=(n)=>{const c=cats.find(c=>c.categoryName===n);return c?c.score:0;};
+        face.smile=Math.max(get("mouthSmileLeft"),get("mouthSmileRight"));
+        face.mouthOpen=get("jawOpen");
+        face.brow=get("browInnerUp");
+        face.blink=Math.max(get("eyeBlinkLeft"),get("eyeBlinkRight"));
+        return;
+      }
+    }catch(e){}
+  }
+  const lm=smoothedLm;
+  if(lm&&lm[9]&&lm[10]&&lm[2]&&lm[5]){
+    const mouthW=Math.abs(lm[10].x-lm[9].x),eyeD=Math.max(0.01,Math.abs(lm[5].x-lm[2].x));
+    face.smile=Math.max(0,Math.min(1,(mouthW/eyeD-0.55)*1.6));
+  }
+}
+function frameSignatureNow(){
+  const c=document.createElement("canvas");c.width=16;c.height=16;
+  const g=c.getContext("2d");g.drawImage(video,0,0,16,16);
+  const px=g.getImageData(0,0,16,16).data,gray=[];
+  for(let i=0;i<px.length;i+=4)gray.push((px[i]+px[i+1]+px[i+2])/3);
+  return window.PoseAction?window.PoseAction.frameSignature(gray):"";
+}
+/* Animated adult Pakistani man avatar (simulator, not a photo and
+   not a metal robot): dark green shalwar kameez, black headphones,
+   hair + beard, normal human body. Face expression (smile, mouth
+   open, brows, blink, head tilt) comes from local face detection
+   in Live Mode; mouth also moves while speaking/music plays. */
+const face={smile:0.35,mouthOpen:0,brow:0,blink:0,headTilt:0,speaking:0};
+/* Cloth motion: spring-lag physics for kameez hem, sleeves and
+   shalwar folds. Cloth follows body/arms/steps/beat with delay and
+   overshoot, so dance makes the clothes visibly move. */
+const cloth={hem:0,hemV:0,sleeveL:0,sleeveLV:0,sleeveR:0,sleeveRV:0,
+  fold:0,foldV:0,lastT:0,lastArmL:0,lastArmR:0,lastX:0};
+function clothStep(){
+  const now=performance.now();
+  const dt=Math.min(0.05,Math.max(0.008,(now-(cloth.lastT||now))/1000));
+  cloth.lastT=now;
+  const spring=(pos,vel,target,k,damp)=>{
+    const a=(target-pos)*k-vel*damp;
+    vel+=a*dt;pos+=vel*dt;return[pos,vel];};
+  const bodyVel=(pose.x-cloth.lastX)/Math.max(dt,0.01);cloth.lastX=pose.x;
+  [cloth.hem,cloth.hemV]=spring(cloth.hem,cloth.hemV,
+    (pose.sway||0)*1.15-bodyVel*0.045,90,7);
+  const armVelL=(pose.armL-cloth.lastArmL)/Math.max(dt,0.01);
+  const armVelR=(pose.armR-cloth.lastArmR)/Math.max(dt,0.01);
+  cloth.lastArmL=pose.armL;cloth.lastArmR=pose.armR;
+  [cloth.sleeveL,cloth.sleeveLV]=spring(cloth.sleeveL,cloth.sleeveLV,
+    Math.max(-16,Math.min(16,-armVelL*0.02)),120,8);
+  [cloth.sleeveR,cloth.sleeveRV]=spring(cloth.sleeveR,cloth.sleeveRV,
+    Math.max(-16,Math.min(16,-armVelR*0.02)),120,8);
+  [cloth.fold,cloth.foldV]=spring(cloth.fold,cloth.foldV,
+    (pose.legL-pose.legR)*0.35+(pose.sway||0)*0.5,80,6.5);
+}
+let fallAnim=null,lastFallAt=0;
+function startFallImitation(){
+  const now=performance.now();
+  if(fallAnim||now-lastFallAt<3500)return;
+  lastFallAt=now;const t0=now;
+  out("Fall detected.");
+  const frame=(now2)=>{const p=Math.min(1,(now2-t0)/3400);poseFor("fall",p);
+    if(p<1&&fallAnim)fallAnim=requestAnimationFrame(frame);
+    else{fallAnim=null;neutral();out("Done.");}};
+  fallAnim=requestAnimationFrame(frame);
+}
+/* Reference-derived avatar layers (Zain's chosen generated
+   reference, cut out + rigged; simulator, not a photo/real robot).
+   Same face/hair/beard, dark green shalwar kameez, Peshawari
+   chappal, watch, no headphones. Vector avatar below is only a
+   fallback while layers load. */
+const AVATAR_LAYERS=[
+ ["leg_right_thigh",344,1009,468,1090],
+ ["leg_right_shin",228,1390,448,1500],
+ ["leg_left_thigh",582,1009,688,1090],
+ ["leg_left_shin",589,1390,692,1500],
+ ["kurta_lower",345,979,595,1060],
+ ["torso_upper",382,374,595,1060],
+ ["arm_right_upper",311,443,420,505],
+ ["arm_right_forearm",291,750,360,820],
+ ["arm_left_upper",729,438,798,505],
+ ["arm_left_forearm",729,760,862,830],
+ ["head",436,96,590,430]];
+const avatarImgs={};let avatarReady=0;
+for(const [name] of AVATAR_LAYERS){const im=new Image();
+  im.onload=()=>{avatarReady++;draw();};
+  im.src="/assets/avatar/"+name+".png";avatarImgs[name]=im;}
+/* Jointed puppet animation: spring-damped joints with follow-through.
+   Targets (T) are set by actions; current joints (J) chase them with
+   per-joint stiffness, so head/arms/cloth lag and settle naturally
+   instead of sliding rigidly. FK chains move child pivots. */
+const JOINT_KEYS=["rootX","rootY","hip","torso","head","headY","shR","elR","shL","elL",
+  "thighR","shinR","thighL","shinL","scale"];
+const J={},JV={},T={};
+for(const k of JOINT_KEYS){J[k]=k==="scale"?1:0;JV[k]=0;T[k]=k==="scale"?1:0;}
+const clothLag={kurta:0,kurtaV:0,sleeveR:0,sleeveRV:0,sleeveL:0,sleeveLV:0,lastRootX:0,lastT:0};
+function springTo(key,target,k,damp,dt){
+  const a=(target-J[key])*k-JV[key]*damp;JV[key]+=a*dt;J[key]+=JV[key]*dt;}
+const JOINT_LIMITS={rootX:[-90,90],rootY:[-16,110],hip:[-75,35],torso:[-45,40],
+  head:[-30,30],headY:[-4,12],shR:[-45,165],elR:[-80,80],shL:[-165,45],elL:[-80,80],
+  thighR:[-40,45],shinR:[-65,45],thighL:[-45,40],shinL:[-45,65],scale:[0.72,1.05]};
+function jointsStep(){
+  for(const k in JOINT_LIMITS){const[lo,hi]=JOINT_LIMITS[k];
+    T[k]=Math.max(lo,Math.min(hi,T[k]));}
+  const now=performance.now();
+  const dt=Math.min(0.04,Math.max(0.004,(now-(clothLag.lastT||now))/1000));
+  clothLag.lastT=now;
+  springTo("rootX",T.rootX,55,11,dt);springTo("rootY",T.rootY,70,12,dt);
+  springTo("hip",T.hip,58,9,dt);springTo("torso",T.torso,42,7.2,dt);
+  springTo("head",T.head,52,7.6,dt);springTo("headY",T.headY,70,11,dt);
+  springTo("shR",T.shR,75,9,dt);springTo("elR",T.elR,95,8.5,dt);
+  springTo("shL",T.shL,75,9,dt);springTo("elL",T.elL,95,8.5,dt);
+  springTo("thighR",T.thighR,80,12,dt);springTo("shinR",T.shinR,85,12,dt);
+  springTo("thighL",T.thighL,80,12,dt);springTo("shinL",T.shinL,85,12,dt);
+  springTo("scale",T.scale,40,10,dt);
+  const rootVel=(J.rootX-clothLag.lastRootX)/Math.max(dt,0.01);
+  clothLag.lastRootX=J.rootX;
+  const spr=(pos,vel,target,k,damp)=>{const a=(target-pos)*k-vel*damp;
+    vel+=a*dt;pos+=vel*dt;return[pos,vel];};
+  [clothLag.kurta,clothLag.kurtaV]=spr(clothLag.kurta,clothLag.kurtaV,
+    Math.max(-18,Math.min(18,-rootVel*0.09+J.hip*0.45)),30,4.4);
+  [clothLag.sleeveR,clothLag.sleeveRV]=spr(clothLag.sleeveR,clothLag.sleeveRV,
+    Math.max(-14,Math.min(14,-JV.elR*0.08)),46,5);
+  [clothLag.sleeveL,clothLag.sleeveLV]=spr(clothLag.sleeveL,clothLag.sleeveLV,
+    Math.max(-14,Math.min(14,-JV.elL*0.08)),46,5);
+}
+const HIP_C=[578,1090],WAIST=[595,1060],NECK=[590,430],
+  SH_R=[420,505],EL_R=[360,820],SH_L=[798,505],EL_L=[862,830],
+  HIP_R=[468,1090],KNEE_R=[448,1500],HIP_L=[688,1090],KNEE_L=[692,1500];
+function layerChains(breath){
+  const idleT=performance.now()/1000;
+  const idle=(Math.abs(T.hip)+Math.abs(T.torso)+Math.abs(T.rootX))<2?1:0;
+  const sway=Math.sin(idleT*0.9)*1.1*idle, armSway=Math.sin(idleT*0.9+0.6)*1.6*idle;
+  const hip=J.hip+sway,torso=J.torso+breath-sway*0.7,head=J.head+sway*0.5;
+  return {
+   leg_right_thigh:[[HIP_C,hip],[HIP_R,J.thighR]],
+   leg_right_shin:[[HIP_C,hip],[HIP_R,J.thighR],[KNEE_R,J.shinR+clothLag.kurta*0.22]],
+   leg_left_thigh:[[HIP_C,hip],[HIP_L,J.thighL]],
+   leg_left_shin:[[HIP_C,hip],[HIP_L,J.thighL],[KNEE_L,J.shinL+clothLag.kurta*0.22]],
+   kurta_lower:[[HIP_C,hip],[WAIST,clothLag.kurta]],
+   torso_upper:[[HIP_C,hip],[WAIST,torso]],
+   arm_left_upper:[[HIP_C,hip],[WAIST,torso],[SH_L,J.shL]],
+   arm_left_forearm:[[HIP_C,hip],[WAIST,torso],[SH_L,J.shL],[EL_L,J.elL+clothLag.sleeveL+armSway]],
+   arm_right_upper:[[HIP_C,hip],[WAIST,torso],[SH_R,J.shR]],
+   arm_right_forearm:[[HIP_C,hip],[WAIST,torso],[SH_R,J.shR],[EL_R,J.elR+clothLag.sleeveR-armSway]],
+   head:[[HIP_C,hip],[WAIST,torso],[NECK,head]]};
+}
+function chainTransform(chain,px,py){
+  let x=px,y=py,total=0;
+  // apply rotations from outermost joint inward: transform joint
+  // points progressively so child pivots follow parents (FK).
+  let pts=chain.map(([j,a])=>({jx:j[0],jy:j[1],a}));
+  for(let i=0;i<pts.length;i++){
+    const {jx,jy,a}=pts[i],r=a*Math.PI/180,cos=Math.cos(r),sin=Math.sin(r);
+    const dx=x-jx,dy=y-jy;x=jx+dx*cos-dy*sin;y=jy+dx*sin+dy*cos;total+=a;
+    for(let k=i+1;k<pts.length;k++){
+      const ddx=pts[k].jx-jx,ddy=pts[k].jy-jy;
+      pts[k].jx=jx+ddx*cos-ddy*sin;pts[k].jy=jy+ddx*sin+ddy*cos;}
+  }
+  return[x,y,total];
+}
+function drawAvatarLayers(W,H){
+  if(avatarReady<AVATAR_LAYERS.length)return false;
+  jointsStep();
+  const t=performance.now()/1000;
+  const breath=Math.sin(t*1.7)*0.7*(pose.fall>0.5?0.4:1);
+  const scale=(412/2048)*J.scale;
+  const ox=180-578*scale+J.rootX, oy=H-24-2007*scale+J.rootY+Math.sin(t*1.7)*0.9;
+  const chains=layerChains(breath);
+  for(const [name,fx,fy,px,py] of AVATAR_LAYERS){
+    const im=avatarImgs[name];if(!im.naturalWidth)continue;
+    const [tx,ty,total]=chainTransform(chains[name],px,py);
+    ctx.save();
+    ctx.translate(ox+tx*scale,oy+ty*scale+(name==="head"?J.headY:0));
+    ctx.rotate(total*Math.PI/180);
+    if(name==="kurta_lower")ctx.transform(1,0,clothLag.kurta*0.0034,1,0,0);
+    ctx.drawImage(im,(fx-px)*scale,(fy-py)*scale,
+      im.naturalWidth*scale,im.naturalHeight*scale);
+    ctx.restore();
+  }
+  // expression overlays follow the transformed head
+  const [hx,hy]=chainTransform(chains.head,590,250);
+  const fx=ox+hx*scale, fy=oy+hy*scale+J.headY;
+  if(face.blink>0.6||((performance.now()%3400)<120)){
+    ctx.strokeStyle="rgba(70,45,30,.85)";ctx.lineWidth=2;ctx.lineCap="round";
+    for(const ex of[-38,38]){ctx.beginPath();
+      ctx.moveTo(fx+ex*scale-7,fy);ctx.lineTo(fx+ex*scale+7,fy);ctx.stroke();}
+  }
+  const open=Math.max(face.mouthOpen||0,face.speaking?Math.abs(Math.sin(performance.now()/130))*0.5:0);
+  if(open>0.28&&Math.abs(J.hip)<25){const [mx,my]=chainTransform(chains.head,590,322);
+    ctx.fillStyle="rgba(90,40,32,.9)";ctx.beginPath();
+    ctx.ellipse(ox+mx*scale,oy+my*scale+J.headY,6,2+open*4,0,0,7);ctx.fill();}
+  return true;
+}
+function draw(){
+  if(window.KelikAvatar3D&&!window.KelikAvatar3D.failed){
+    if(window.KelikAvatar3D.ready){
+      if(retargetActive&&window.KelikAvatar3D.retargeting)window.KelikAvatar3D.setFace(face);
+      else if(liveMode)window.KelikAvatar3D.mirror(T,face);
+      else window.KelikAvatar3D.setFace(face);
+    }
+    return; /* 3D loading/ready owns the canvas */
+  }
+  if(!ctx)ctx=canvas.getContext("2d");
+  const W=360,H=460;
+  ctx.clearRect(0,0,W,H);
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,"#f7ecd9");bg.addColorStop(1,"#efe0c6");
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#e3d0ac";ctx.fillRect(0,H-34,W,34);
+  ctx.fillStyle="rgba(90,70,40,.18)";
+  ctx.beginPath();ctx.ellipse(180+J.rootX-(pose.fall||0)*40,H-26,
+    86+(pose.fall||0)*55,12,0,0,7);ctx.fill();
+  clothStep();
+  if(drawAvatarLayers(W,H)){
+    ctx.fillStyle="#5b7263";ctx.font="13px system-ui";
+    ctx.fillText("Tilt: "+Math.round(pose.tilt)+"°"+(pose.fall>0.5?"  GIR GAYA (simulator)":Math.abs(pose.tilt)>15?"  AUTO-STOP":""),10,20);
+    return;
+  }
+  const cx=180+pose.x, bob=pose.bob;
+  const hipY=268+bob, shY=150+bob;
+  ctx.save();ctx.translate(cx,H-30);ctx.rotate(((pose.tilt||0)-(pose.fall||0)*76)*Math.PI/180);ctx.translate(-cx,-(H-30));
+  const skin="#c98a5e",skinD="#a96f47",green="#14402e",greenD="#0d2f21",greenL="#1d5a40";
+  const seg=(x1,y1,ang,len)=>{const a=ang*Math.PI/180;
+    return[x1+Math.sin(a)*len,y1+Math.cos(a)*len];};
+  const limb=(x1,y1,ang1,len1,ang2,len2,w1,w2,col)=>{
+    const [ex,ey]=seg(x1,y1,ang1,len1);const [hx,hy]=seg(ex,ey,ang2,len2);
+    ctx.strokeStyle=col;ctx.lineCap="round";
+    ctx.lineWidth=w1;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(ex,ey);ctx.stroke();
+    ctx.lineWidth=w2;ctx.beginPath();ctx.moveTo(ex,ey);ctx.lineTo(hx,hy);ctx.stroke();
+    return{ex,ey,hx,hy};};
+  const hand=(x,y,ang)=>{
+    ctx.save();ctx.translate(x,y);ctx.rotate(ang*Math.PI/180);
+    ctx.fillStyle=skin;ctx.beginPath();ctx.ellipse(0,7,8,11,0,0,7);ctx.fill();
+    ctx.strokeStyle=skin;ctx.lineWidth=3.4;ctx.lineCap="round";
+    for(let i=-1;i<=2;i++){ctx.beginPath();ctx.moveTo(i*4.4-2,13);
+      ctx.lineTo(i*5-2,24-Math.abs(i)*1.6);ctx.stroke();}
+    ctx.beginPath();ctx.moveTo(8,6);ctx.lineTo(15,13);ctx.stroke();
+    ctx.restore();};
+  const shoe=(x,y,dir)=>{
+    ctx.fillStyle="#8a5a33";ctx.beginPath();
+    ctx.ellipse(x+dir*10,y,24,8,0,0,7);ctx.fill();
+    ctx.fillStyle="#6e4525";ctx.beginPath();
+    ctx.ellipse(x+dir*4,y-6,15,7,0,Math.PI,0);ctx.fill();};
+  // legs: dark green shalwar (loose, tapered) + Peshawari chappal
+  const legL=limb(cx-20,hipY,pose.legL,74,pose.legL*0.55,72,30,20,green);
+  const legR=limb(cx+20,hipY,pose.legR,74,pose.legR*0.55,72,30,20,greenD);
+  ctx.strokeStyle="rgba(0,0,0,"+Math.min(0.4,0.14+Math.abs(cloth.fold)*0.01)+")";
+  ctx.lineWidth=2.4;ctx.lineCap="round";
+  for(const leg of[legL,legR]){
+    ctx.beginPath();ctx.moveTo(leg.ex-6,leg.ey-8);
+    ctx.quadraticCurveTo(leg.ex+cloth.fold*0.6,leg.ey+30,leg.hx-4,leg.hy-6);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(leg.ex+7,leg.ey-4);
+    ctx.quadraticCurveTo(leg.ex+7+cloth.fold*0.4,leg.ey+34,leg.hx+6,leg.hy-8);ctx.stroke();
+  }
+  shoe(legL.hx,legL.hy+4,-1);shoe(legR.hx,legR.hy+4,1);
+  // kameez: long tunic to below knees, slight flare + shading
+  const sway=(pose.sway||0)+cloth.hem;
+  const kg=ctx.createLinearGradient(cx-58,0,cx+58,0);
+  kg.addColorStop(0,greenD);kg.addColorStop(0.45,greenL);kg.addColorStop(1,greenD);
+  ctx.fillStyle=kg;ctx.beginPath();
+  ctx.moveTo(cx-52,shY-6);
+  ctx.quadraticCurveTo(cx,shY-18,cx+52,shY-6);
+  ctx.lineTo(cx+58+sway,hipY+62);
+  ctx.quadraticCurveTo(cx,hipY+74,cx-58+sway,hipY+62);
+  ctx.closePath();ctx.fill();
+  ctx.strokeStyle="rgba(0,0,0,.25)";ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(cx-58+sway,hipY+58);ctx.lineTo(cx+58+sway,hipY+58);ctx.stroke();
+  // collar, placket buttons, chest pocket
+  ctx.fillStyle=greenD;ctx.beginPath();
+  ctx.ellipse(cx,shY-8,17,9,0,0,Math.PI);ctx.fill();
+  ctx.strokeStyle="rgba(0,0,0,.35)";ctx.beginPath();
+  ctx.moveTo(cx,shY-4);ctx.lineTo(cx,shY+58);ctx.stroke();
+  ctx.fillStyle="#d8c6a8";
+  for(let i=0;i<4;i++){ctx.beginPath();ctx.arc(cx,shY+8+i*15,2.4,0,7);ctx.fill();}
+  ctx.strokeStyle="rgba(255,255,255,.16)";ctx.strokeRect(cx+18,shY+26,26,30);
+  // cloth folds: shading lines that shift/deepen with cloth motion
+  const foldA=Math.min(0.34,0.10+Math.abs(cloth.hemV)*0.004+Math.abs(cloth.fold)*0.006);
+  ctx.lineWidth=2;
+  for(let i=-2;i<=2;i++){
+    ctx.strokeStyle=i%2?"rgba(0,0,0,"+foldA+")":"rgba(255,255,255,"+(foldA*0.55)+")";
+    ctx.beginPath();
+    ctx.moveTo(cx+i*19,shY+44);
+    ctx.quadraticCurveTo(cx+i*21+cloth.fold*0.5,hipY+6,
+      cx+i*23+cloth.hem*0.85,hipY+60);
+    ctx.stroke();
+  }
+  // arms: green sleeves, skin hands with fingers
+  const armL=limb(cx-50,shY+4,pose.armL,62,pose.armL+(pose.elbowL||0)+cloth.sleeveL,58,25,19+Math.abs(cloth.sleeveL)*0.35,green);
+  const armR=limb(cx+50,shY+4,pose.armR,62,pose.armR+(pose.elbowR||0)+cloth.sleeveR,58,25,19+Math.abs(cloth.sleeveR)*0.35,greenD);
+  hand(armL.hx,armL.hy,pose.armL+(pose.elbowL||0)+cloth.sleeveL);
+  hand(armR.hx,armR.hy,pose.armR+(pose.elbowR||0)+cloth.sleeveR);
+  // neck + head (adult face, hair, beard, headphones)
+  const hx=cx+Math.sin(pose.head*Math.PI/180)*12, hy=shY-52+Math.abs(Math.cos(pose.head*Math.PI/180))*3;
+  ctx.fillStyle=skinD;ctx.fillRect(hx-10,hy+30,20,26);
+  ctx.save();ctx.translate(hx,hy);ctx.rotate((face.headTilt||0)*Math.PI/180);
+  const fg=ctx.createRadialGradient(-8,-14,8,0,0,46);
+  fg.addColorStop(0,"#dda878");fg.addColorStop(1,skin);
+  ctx.fillStyle=fg;ctx.beginPath();ctx.ellipse(0,0,30,38,0,0,7);ctx.fill();
+  // ears
+  ctx.fillStyle=skin;ctx.beginPath();ctx.ellipse(-30,2,6,10,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(30,2,6,10,0,0,7);ctx.fill();
+  // hair
+  ctx.fillStyle="#1c1713";ctx.beginPath();
+  ctx.ellipse(0,-26,31,19,0,Math.PI*0.95,Math.PI*2.05);ctx.fill();
+  ctx.beginPath();ctx.ellipse(-16,-32,17,11,-0.5,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(10,-36,19,10,0.25,0,7);ctx.fill();
+  // beard + moustache
+  ctx.fillStyle="rgba(28,23,19,.92)";ctx.beginPath();
+  ctx.ellipse(0,27,24,15,0,0.15*Math.PI,0.85*Math.PI);ctx.fill();
+  ctx.beginPath();ctx.ellipse(0,17,13,4.6,0,0,7);ctx.fill();
+  // brows (raise with expression)
+  const browY=-11-(face.brow||0)*6;
+  ctx.strokeStyle="#241b14";ctx.lineWidth=3.6;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(-19,browY);ctx.quadraticCurveTo(-11,browY-3,-4,browY);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(4,browY);ctx.quadraticCurveTo(11,browY-3,19,browY);ctx.stroke();
+  // eyes: white, iris looks with head, blink closes lids
+  const blink=(face.blink>0.6)||((performance.now()%3400)<130);
+  for(const s of[-1,1]){
+    const ex=s*12+Math.sin(pose.head*Math.PI/180)*3;
+    if(blink){ctx.strokeStyle="#3a2a1c";ctx.lineWidth=2.4;
+      ctx.beginPath();ctx.moveTo(ex-6,-3);ctx.lineTo(ex+6,-3);ctx.stroke();}
+    else{
+      ctx.fillStyle="#fff";ctx.beginPath();ctx.ellipse(ex,-3,6.4,4.4,0,0,7);ctx.fill();
+      ctx.fillStyle="#3b2413";ctx.beginPath();ctx.arc(ex,-3,3,0,7);ctx.fill();
+      ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(ex+1,-4.4,1.1,0,7);ctx.fill();
+    }
+  }
+  // nose
+  ctx.strokeStyle=skinD;ctx.lineWidth=2.2;ctx.beginPath();
+  ctx.moveTo(1,0);ctx.quadraticCurveTo(4,9,0,12);ctx.stroke();
+  // mouth: smile curve + open jaw (speaking / expression / music)
+  const open=Math.max(face.mouthOpen||0,face.speaking?Math.abs(Math.sin(performance.now()/130))*0.55:0);
+  const smile=face.smile??0.35;
+  ctx.fillStyle="#7a3b2e";ctx.beginPath();
+  ctx.ellipse(0,21+open*3,7+smile*6,2+open*7,0,0,7);ctx.fill();
+  if(open<0.25){ctx.strokeStyle="#8a4636";ctx.lineWidth=2.6;ctx.beginPath();
+    ctx.arc(0,16-smile*3,8+smile*6,0.2*Math.PI,0.8*Math.PI);ctx.stroke();}
+  else{ctx.fillStyle="#fff";ctx.fillRect(-6,17,12,3);}
+  ctx.restore();
+  ctx.restore();
+  ctx.fillStyle="#5b7263";ctx.font="13px system-ui";
+  ctx.fillText("Tilt: "+Math.round(pose.tilt)+"°"+(Math.abs(pose.tilt)>15?"  AUTO-STOP":""),10,20);
+}
+function neutral0(){
+  Object.assign(pose,{armR:14,armL:-14,elbowL:-8,elbowR:8,head:0,
+    legL:5,legR:-5,bob:0,face:1,sway:0,fall:0});
+  for(const k of JOINT_KEYS)T[k]=k==="scale"?1:0;
+}
+function neutral(){neutral0();pose.x=0;if(window.KelikAvatar3D&&window.KelikAvatar3D.ready)window.KelikAvatar3D.neutral(face);draw();}
+const smooth=(x)=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
+const lerp=(a,b,t)=>a+(b-a)*t;
+function keyframes(p,frames){
+  // frames: [[p,{joint:val,...}],...] smoothstep-blended
+  let a=frames[0],b=frames[frames.length-1];
+  for(let i=0;i<frames.length-1;i++)
+    if(p>=frames[i][0]&&p<=frames[i+1][0]){a=frames[i];b=frames[i+1];break;}
+  const t=smooth((p-a[0])/Math.max(0.0001,b[0]-a[0]));
+  for(const k of JOINT_KEYS)
+    T[k]=lerp(a[1][k]??(k==="scale"?1:0),b[1][k]??(k==="scale"?1:0),t);
+}
+/* Real human motion curves: CMU Graphics Lab Motion Capture
+   Database. Attribution: The data used in this project was obtained
+   from mocap.cs.cmu.edu. The database was created with funding from
+   NSF EIA-0196217. Free for all uses incl. commercially-sold
+   products; curves ship inside Kelik, never sold as a motion pack.
+   Normalized joint channels drive the puppet joints (springs +
+   cloth lag on top), blended with authored staging for fall. */
+let motionCurves=null;
+fetch("/motion-curves.json").then(r=>r.json()).then(d=>{motionCurves=d;}).catch(()=>{});
+function mocap(clip,p){
+  if(!motionCurves||!motionCurves.clips[clip])return null;
+  const ch=motionCurves.clips[clip].channels;
+  const n=ch.rootX.length,x=((p%1)+1)%1*(n-1),i=Math.floor(x),f=x-i;
+  const out={};
+  for(const k in ch){const v=ch[k];
+    const p0=v[Math.max(0,i-1)],p1=v[i],p2=v[Math.min(n-1,i+1)],p3=v[Math.min(n-1,i+2)];
+    out[k]=0.5*((2*p1)+(-p0+p2)*f+(2*p0-5*p1+4*p2-p3)*f*f+
+      (-p0+3*p1-3*p2+p3)*f*f*f);}
+  return out;
+}
+function applyMocap(clip,p,gains){
+  const m=mocap(clip,p);if(!m)return false;
+  for(const k in gains)if(T[k]!==undefined&&m[k]!==undefined)T[k]+=m[k]*gains[k];
+  return true;
+}
+function poseFor(action,p){
+  const s=Math.sin(p*Math.PI*2),c=Math.cos(p*Math.PI*2),up=Math.sin(p*Math.PI);
+  neutral0();
+  if(action==="wave"){
+    // forearm wave from the elbow, wrist follow-through via springs,
+    // slight weight shift + head tilt toward the hand
+    const e=smooth(Math.min(1,p*2.6))*(p>0.88?1-smooth((p-0.88)/0.12)*0.25:1);
+    T.shR=(112+Math.sin(p*Math.PI*4)*5)*e-6*(1-e);T.elR=(52+s*24)*e;
+    T.head=6*e+s*2.5;T.torso=3*e;T.rootX=5*e+s*2;T.hip=2*e;
+    T.elL=-9-s*5;T.shL=-7-s*3;T.headY=Math.abs(s)*1.5;T.rootY=-2*e;
+    face.smile=Math.max(face.smile,0.65);
+  }
+  else if(action==="raise_hand"){
+    const e=smooth(up);T.shR=128*e;T.elR=34*e;T.head=5*e;T.torso=2.5*e;
+    T.rootX=4*e;T.rootY=-3*e;
+  }
+  else if(action==="nod"){
+    const n=Math.pow(Math.abs(s),1.4);
+    T.head=n*9;T.headY=n*5;T.torso=n*4.5;T.shR=n*3;T.shL=n*3;
+    T.rootY=n*2;face.smile=Math.max(face.smile,0.5);
+  }
+  else if(action==="step"||action==="walk"){
+    // weight shift side to side, knees bend on the swinging leg,
+    // planted leg straight, arms counter-swing, head stabilises
+    T.thighR=s*13;T.thighL=-s*13;
+    T.shinR=-Math.max(0,-c)*30-4;T.shinL=Math.max(0,c)*30+4;
+    T.rootX=s*7;T.rootY=-Math.abs(c)*5+2;T.hip=s*4.5;T.torso=-s*3;
+    T.head=s*1.5;T.shL=s*16;T.elL=-(12+Math.max(0,s)*12);
+    T.shR=-s*16;T.elR=12+Math.max(0,-s)*12;
+  }
+  else if(action==="turn"){
+    T.hip=s*16;T.torso=s*10;T.head=s*14;T.rootX=s*6;
+    T.thighR=s*8;T.shinR=-Math.max(0,s)*20;T.shinL=Math.max(0,-s)*20;
+    T.shL=s*12;T.shR=-s*12;T.elR=14;T.elL=-14;
+  }
+  else if(action==="look"){T.head=s*13;T.torso=s*4;T.rootX=s*3;}
+  else if(action==="sit"){
+    const e=smooth(up);
+    T.rootY=e*40;T.thighR=e*17;T.thighL=-e*17;
+    T.shinR=-e*30;T.shinL=e*30;T.torso=e*7;T.head=-e*4;
+    T.shR=e*26;T.elR=e*30;T.shL=-e*26;T.elL=-e*30;
+  }
+  else if(action==="sway"){
+    T.rootX=s*9;T.hip=s*5;T.torso=-s*4;T.head=s*6;
+    T.rootY=-Math.abs(c)*3;T.shL=-24+s*9;T.elL=-26;T.shR=24+s*7;T.elR=26;
+    T.shinR=-(6+Math.max(0,s)*10);T.shinL=6+Math.max(0,-s)*10;
+    face.smile=Math.max(face.smile,0.6);
+  }
+  else if(action==="dance"){
+    // hip sway + knee bounce on the beat, torso counter-lean,
+    // arms alternate, head bobs, kurta lags behind (cloth spring)
+    const bounce=Math.abs(c);
+    T.rootX=s*15;T.hip=s*8;T.torso=-s*6.5;T.head=s*7;
+    T.rootY=-bounce*8+3;T.headY=bounce*2.5;
+    T.thighR=s*12;T.thighL=-s*12;
+    T.shinR=-(12+Math.max(0,-c)*26);T.shinL=12+Math.max(0,c)*26;
+    T.shR=64+s*40;T.elR=44+c*24;
+    T.shL=-(64-s*40);T.elL=-(44-c*24);
+    face.smile=Math.max(face.smile,0.8);
+  }
+  else if(action==="fall"){
+    // staged: anticipation -> knees buckle -> collapse -> lie ->
+    // push up -> kneel -> stand with settle. Not a rotating plank:
+    // hips drop first, torso curves, legs fold, arms sprawl.
+    keyframes(p,[
+      [0,{}],
+      [0.12,{rootX:5,rootY:-4,hip:-4,torso:-5,head:-6,shR:30,elR:26,
+        shL:-30,elL:-26,thighR:5,thighL:-5,shinR:-9,shinL:9}],
+      [0.30,{rootX:-6,rootY:34,hip:8,torso:20,head:11,headY:6,
+        shR:56,elR:38,shL:-56,elL:-40,thighR:18,thighL:-15,
+        shinR:-46,shinL:42,scale:0.96}],
+      [0.46,{rootX:22,rootY:72,hip:-26,torso:8,head:16,headY:4,
+        shR:92,elR:30,shL:-38,elL:-46,thighR:22,thighL:-10,
+        shinR:-52,shinL:36,scale:0.85}],
+      [0.60,{rootX:36,rootY:94,hip:-46,torso:-16,head:18,headY:2,
+        shR:98,elR:24,shL:-48,elL:-38,thighR:24,thighL:-12,
+        shinR:-54,shinL:44,scale:0.78}],
+      [0.72,{rootX:38,rootY:97,hip:-48,torso:-18,head:19,
+        shR:100,elR:20,shL:-50,elL:-34,thighR:25,thighL:-11,
+        shinR:-55,shinL:45,scale:0.77}],
+      [0.84,{rootX:24,rootY:66,hip:-24,torso:-26,head:9,
+        shR:46,elR:42,shL:-34,elL:-30,thighR:20,thighL:-14,
+        shinR:-50,shinL:30,scale:0.88}],
+      [0.93,{rootX:8,rootY:34,hip:-7,torso:15,head:5,headY:3,
+        shR:20,elR:28,shL:-20,elL:-28,thighR:15,thighL:-12,
+        shinR:-42,shinL:22,scale:0.96}],
+      [1,{}]]);
+    pose.fall=p<0.52?smooth(p/0.52):p<0.80?1:1-smooth((p-0.80)/0.20);
+    face.smile=0.08;face.mouthOpen=pose.fall*0.5;face.brow=pose.fall*0.8;
+  }
+  else if(action==="get_up"){
+    keyframes(p,[
+      [0,{rootX:38,rootY:97,hip:-48,torso:-18,head:19,shR:100,elR:20,
+        shL:-50,elL:-34,thighR:25,thighL:-11,shinR:-55,shinL:45,scale:0.77}],
+      [0.35,{rootX:22,rootY:62,hip:-22,torso:-26,head:9,shR:46,elR:42,
+        shL:-34,elL:-30,thighR:20,thighL:-14,shinR:-50,shinL:30,scale:0.89}],
+      [0.65,{rootX:8,rootY:34,hip:-7,torso:15,head:5,headY:3,shR:20,
+        elR:28,shL:-20,elL:-28,thighR:15,thighL:-12,shinR:-42,shinL:22,scale:0.96}],
+      [1,{}]]);
+    pose.fall=1-smooth(p);
+  }
+  else if(action==="stand"){/* neutral breathing only */}
+  // Real CMU mocap timing/phase on top of authored staging.
+  if(action==="wave")applyMocap("wave",p,{elR:16,wrR:0,shR:7,head:4,torso:3,rootX:3,rootY:2,elL:5});
+  else if(action==="dance"||action==="sway")
+    applyMocap("dance",p,{hip:6,torso:5,head:5,rootX:7,rootY:4,shR:8,elR:13,shL:9,elL:13,thighR:7,thighL:7,shinR:9,shinL:9});
+  else if(action==="walk"||action==="step")
+    applyMocap("walk",p,{hip:4,torso:3,head:2,rootX:4,rootY:3,shR:7,elR:9,shL:9,elL:9,thighR:9,thighL:9,shinR:12,shinL:12});
+  else if(action==="sit")applyMocap("sit_stand",p,{torso:6,head:4,shR:8,elR:9,shL:8,elL:9,thighR:8,thighL:8,shinR:10,shinL:10});
+  else if(action==="fall"||action==="get_up")
+    // CMU 113_08 lay-down/get-up timing for limbs/torso/head;
+    // authored staging keeps root/hip/scale safe and readable.
+    applyMocap("get_up",action==="fall"?p:0.45+p*0.55,
+      {torso:4,head:3,shR:6,elR:7,shL:6,elL:7,thighR:5,thighL:5,shinR:6,shinL:6});
+  if(window.KelikAvatar3D&&window.KelikAvatar3D.ready)
+    window.KelikAvatar3D.pose(action,p,T,face);
+  draw();
+}
+function renderTimeline(){
+  $("rtimeline").innerHTML=entries.length?entries.map((e,i)=>
+    `<div class="trow"><b>${Math.round(e.t)}s</b>
+     <select data-fix="${i}">${ACTIONS.map(a=>`<option value="${a}" ${a===e.action?"selected":""}>${a}</option>`).join("")}</select>
+     <span class="dim">${esc(e.source)}</span>
+     ${e.description?`<br>${esc(e.description)}`:""}
+     ${e.speech?`<br><span class="speech">"${esc(e.speech)}"</span>`:""}
+     <button data-del="${i}">Delete</button></div>`).join("")
+    :'<div class="dim">No actions yet.</div>';
+  $("rtimeline").querySelectorAll("[data-fix]").forEach(sel=>sel.onchange=()=>{
+    entries[Number(sel.dataset.fix)].action=sel.value;
+    entries[Number(sel.dataset.fix)].source="manual correction";
+    plan=[];syncRun();renderTimeline();});
+  $("rtimeline").querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
+    entries.splice(Number(b.dataset.del),1);plan=[];syncRun();renderTimeline();});
+}
+function safetyOk(){
+  return [...document.querySelectorAll(".rsafety")].every(c=>c.checked)&&$("rapprove").checked;
+}
+function syncRun(){
+  $("rrun").disabled=!(plan.length&&safetyOk()&&!running&&!liveMode);
+  $("rlive").disabled=!safetyOk()&&!liveMode;
+  $("rlive").textContent=liveMode?"Stop live":"Live with me";
+}
+function stopLive(reason){
+  if(!liveMode)return;
+  liveMode=false;smoothedLm=null;neutral();syncRun();
+  $("rlivestatus").textContent=""+(reason||"");
+  out(""+(reason||""));
+}
+$("rlive").onclick=async()=>{
+  if(liveMode){stopLive("");return}
+  if(!safetyOk()){out("Tick all safety boxes and Approve first.");return}
+  if(!stream){
+    try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+      video.srcObject=stream;video.style.display="";await video.play();startedAt=Date.now();
+    }catch(e){$("rlivestatus").textContent="Camera failed: "+(e&&e.message?e.message:e);return}
+  }
+  liveMode=true;poseHistory=[];smoothedLm=null;syncRun();
+  if(!$("rmirror").checked){$("rmirror").checked=true;if(retargeter)retargeter.setMirror(true);}
+  $("rlivestatus").textContent="LIVE — move, the avatar copies you.";
+  out("Live on.");
+};
+document.querySelectorAll(".rsafety").forEach(c=>c.onchange=syncRun);
+$("rapprove").onchange=syncRun;
+function stopRun(reason){runToken++;const was=running;running=false;if(fallAnim){cancelAnimationFrame(fallAnim);fallAnim=null;}
+  if(liveMode)stopLive(reason);
+  if(musicMode)stopMusic(reason);
+  neutral();syncRun();
+  out("STOP: "+reason+"");}
+$("rmirror").onchange=()=>{if(retargeter)retargeter.setMirror($("rmirror").checked);};
+$("rstop").onclick=()=>{retargetActive=false;if(retargeter)retargeter.reset();stopRun("Stopped.");};
+$("rreset").onclick=()=>{stopRun("Robot reset.");pose.x=0;pose.tilt=0;
+  $("rtilt").value=0;$("rtiltval").textContent="0°";draw();};
+$("rtilt").oninput=(e)=>{pose.tilt=Number(e.target.value);
+  $("rtiltval").textContent=pose.tilt+"°";draw();
+  if(Math.abs(pose.tilt)>15&&(running||liveMode))stopRun("Tilt "+pose.tilt+"° — auto-stop.");};
+async function makePlan(){
+  const r=await rapi("/api/robot/plan",{entries});
+  plan=r.plan||[];
+  $("rplanout").innerHTML=
+    (plan.length?plan.map((s,i)=>`<div class="trow">${i+1}. <b>${esc(s.label)}</b> <span class="dim">${esc(s.joints)} · verify: ${esc(s.verify)}</span></div>`).join("")
+      :'<div class="dim">Plan khali hai — pehle action seekho.</div>')+
+    (r.refused&&r.refused.length?r.refused.map(x=>`<div class="trow"><b>Refused:</b> ${esc(x.label)} — ${esc(x.reason)}</div>`).join(""):"");
+  syncRun();
+  out(plan.length?`Plan ready: ${plan.length} steps.`:"No plan.");
+  return plan;
+}
+$("rplan").onclick=makePlan;
+$("rrun").onclick=async()=>{
+  if(!plan.length||running)return;
+  running=true;syncRun();const token=++runToken;let passed=0;
+  for(const step of plan){
+    if(token!==runToken)return;
+    out(step.label+"…");
+    const dur=step.action==="walk"?2600:step.action==="fall"?3400:1700,startX=pose.x,t0=performance.now();
+    await new Promise(res=>{
+      const frame=(now)=>{if(token!==runToken){res();return}
+        const p=Math.min(1,(now-t0)/dur);poseFor(step.action,p);
+        if(step.action==="walk")pose.x=startX+p*46;
+        if(p<1)requestAnimationFrame(frame);else res();};
+      requestAnimationFrame(frame);});
+    if(token!==runToken)return;
+    if(Math.abs(pose.tilt)>15){stopRun("Tilt — auto-stop.");return}
+    entries.forEach(e=>{if(Math.abs(e.t-step.t)<0.01)e.outcome="simulated pass, tilt "+Math.round(pose.tilt)+"deg";});
+    passed++;neutral();
+  }
+  running=false;syncRun();
+  out(`Done — ${passed}/${plan.length} steps.`);
+};
+function addEntry(e){entries.push(e);entries.sort((a,b)=>a.t-b.t);plan=[];syncRun();renderTimeline();}
+$("radd").onclick=()=>{addEntry({t:(Date.now()-startedAt)/1000,action:$("rlabel").value,
+  speech:$("rspeech").value.trim(),source:"manual"});$("rspeech").value="";
+  out("Added.");};
+$("rfile").onchange=()=>{const f=$("rfile").files[0];if(!f)return;
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;}
+  video.src=URL.createObjectURL(f);video.style.display="";startedAt=Date.now();
+  $("rstatus").textContent=f.name;};
+$("rcamera").onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+    video.srcObject=stream;video.style.display="";await video.play();startedAt=Date.now();
+    $("rstatus").textContent="Camera on.";
+  }catch(e){$("rstatus").textContent="Camera failed: "+(e&&e.message?e.message:e);}};
+async function capture(){
+  if(!video.videoWidth){$("rstatus").textContent="Play a video or turn the camera on first.";return}
+  const t=stream?(Date.now()-startedAt)/1000:(video.currentTime||0);
+  let local=lastLocal;
+  if(poseReady){
+    try{
+      const r=poseLandmarker.detectForVideo(video,performance.now());
+      const lm=r&&r.landmarks&&r.landmarks[0];
+      if(lm)poseHistory.push({t,landmarks:lm});
+      local=window.PoseAction.classifyPose(lm||null,poseHistory);
+      lastLocal=local;
+    }catch(e){}
+  }
+  let addedLocal=false;
+  if(local&&local.person&&local.action!=="unknown"){
+    addEntry({t,action:local.action,description:local.reason,
+      speech:$("rspeech").value.trim(),
+      source:"local pose (offline, "+Math.round(local.confidence*100)+"%)"});
+    addedLocal=true;
+    $("rstatus").textContent="Detected: "+local.action+
+      " ("+Math.round(local.confidence*100)+"%).";
+  }else if(local){
+    $("rstatus").textContent="Local detection: "+local.reason;
+  }
+  if(!$("rcloud").checked){
+    if(!addedLocal&&!local)$("rstatus").textContent="Pose detection not ready yet.";
+    return;
+  }
+  const sig=frameSignatureNow();
+  if(sig&&lastCloudSig&&window.PoseAction.signatureDistance(sig,lastCloudSig)<0.03){
+    $("rstatus").textContent="Same frame — cloud skipped.";
+    return;
+  }
+  const c=document.createElement("canvas");
+  const scale=Math.min(1,640/video.videoWidth);
+  c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);
+  c.getContext("2d").drawImage(video,0,0,c.width,c.height);
+  const jpeg=c.toDataURL("image/jpeg",0.72).split(",")[1];
+  $("rstatus").textContent="Asking cloud vision…";
+  const r=await rapi("/api/robot/vision",{imageBase64:jpeg,t});
+  if(r.ok){
+    lastCloudSig=sig;
+    if(!addedLocal||r.action!==local.action){
+      addEntry({t,action:r.action,description:r.description||"",speech:$("rspeech").value.trim(),
+        source:"Kelik vision ("+(r.route||"")+")"+(r.cached?", cached frame":"")});
+    }
+    $("rstatus").textContent=`Cloud: ${r.action}${r.dangerous?" — dangerous, refused":""}.`;
+  }else if(r.capped){
+    $("rcloud").checked=false;
+    $("rstatus").textContent="Free vision limit reached — using local detection. "+
+      ""+
+      "";
+  }else{
+    $("rstatus").textContent="Cloud vision failed: "+(r.error||"unknown")+
+      "";
+  }
+}
+$("rcapture").onclick=capture;
+$("rauto").onchange=()=>{clearInterval(autoTimer);
+  if($("rauto").checked){
+    let lastAction="";
+    autoTimer=setInterval(()=>{
+      if(lastLocal&&lastLocal.person&&lastLocal.action!=="unknown"&&lastLocal.action!==lastAction){
+        lastAction=lastLocal.action;capture();
+      }
+    },2000);
+  }};
+async function robotCommand(text){
+  const r=await rapi("/api/robot/command",{text});
+  const m=r.mini||{};
+  $("rcmdout").innerHTML=`<b>${esc(m.model||"Kelik Mini")}</b> intent: <b>${esc(m.intent||"?")}</b> · confidence ${m.confidence??"?"}% · slots ${esc(JSON.stringify(m.slots||{}))}<br>`+
+    `Command: <b>${esc(r.command)}</b>${r.reason?" — "+esc(r.reason):""}`;
+  if(r.command==="stop"){stopRun("Stopped by command.");return}
+  if(r.command==="learn"){await capture();return}
+  if(r.action&&r.action!=="unknown"){
+    addEntry({t:(Date.now()-startedAt)/1000,action:r.action,speech:text,source:"robot command"});
+    await makePlan();
+    out("Plan ready.");
+  }else out(r.reason||"Command not understood.");
+}
+$("rcmdbtn").onclick=()=>{const v=$("rcmd").value.trim();if(v)robotCommand(v);};
+$("rcmd").onkeydown=(e)=>{if(e.key==="Enter")$("rcmdbtn").click();};
+async function refreshLessons(){
+  const r=await rapi("/api/robot/lessons",{});
+  $("rlessons").innerHTML=(r.lessons||[]).length?r.lessons.map(l=>
+    `<div class="trow"><b>${esc(l.title)}</b> <span class="dim">${l.entries} actions · ${esc(String(l.createdAt||"").slice(0,10))}</span>
+     <button data-ropen="${l.id}">Open</button>
+     <button data-rexport="${l.id}">Training export</button>
+     <button data-rdel="${l.id}">Delete</button></div>`).join("")
+    :'<div class="dim">No saved lessons.</div>';
+  $("rlessons").querySelectorAll("[data-ropen]").forEach(b=>b.onclick=async()=>{
+    const g=await rapi("/api/robot/lesson-get",{id:b.dataset.ropen});
+    if(g.ok){entries=g.lesson.timeline||[];plan=[];syncRun();renderTimeline();
+      out("Lesson loaded: "+g.lesson.title);}});
+  $("rlessons").querySelectorAll("[data-rdel]").forEach(b=>b.onclick=async()=>{
+    await rapi("/api/robot/lesson-delete",{id:b.dataset.rdel});refreshLessons();});
+  $("rlessons").querySelectorAll("[data-rexport]").forEach(b=>b.onclick=()=>showRobotExport(b.dataset.rexport));
+}
+function showRobotExport(id){
+  $("rexport").innerHTML=`<div class="trow"><b>Training export</b>
+    <div class="dim">Text only (.jsonl).</div>
+    <label>Licence / rights <input type="text" id="rexlicence" placeholder="own-video / CC-BY" style="width:200px"></label>
+    <label style="display:block;margin:6px 0;font-weight:400"><input type="checkbox" id="rexconsent"> I have the rights to use this for training.</label>
+    <div class="row"><button class="go" id="rexgo" disabled>Download export</button>
+    <button id="rexcancel">Cancel</button></div></div>`;
+  const sync=()=>{$("rexgo").disabled=!($("rexconsent").checked&&$("rexlicence").value.trim())};
+  $("rexconsent").onchange=sync;$("rexlicence").oninput=sync;
+  $("rexcancel").onclick=()=>{$("rexport").innerHTML=""};
+  $("rexgo").onclick=async()=>{
+    const r=await rapi("/api/robot/lesson-export",{id,consent:true,licence:$("rexlicence").value.trim()});
+    if(!r.ok){out("Export failed: "+(r.error||"unknown"));return}
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([r.jsonl],{type:"application/x-ndjson"}));
+    a.download=r.filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    $("rexport").innerHTML="";
+    out("Exported: "+r.filename+" ("+r.rowCount+" rows).");};
+}
+$("rsave").onclick=async()=>{
+  if(!entries.length){out("Timeline is empty.");return}
+  const r=await rapi("/api/robot/lesson-save",{title:$("rlessonname").value.trim()||"Robot lesson",timeline:entries});
+  out(r.ok?"Lesson saved."+(r.learningSyncQueued?" Queued "+r.learningSyncQueued+" text items.":""):"Save failed.");
+  refreshLessons();refreshSync();};
+$("rdemo").onclick=()=>{
+  entries=[
+    {t:0,action:"wave",speech:"hello Kelik",source:"demo lesson (labels typed, not detected)"},
+    {t:2,action:"nod",speech:"yes",source:"demo lesson (labels typed, not detected)"},
+    {t:4,action:"walk",speech:"come here",source:"demo lesson (labels typed, not detected)"},
+    {t:7,action:"raise_hand",speech:"",source:"demo lesson (labels typed, not detected)"},
+  ];
+  startedAt=Date.now();renderTimeline();makePlan();
+  out("Demo loaded.");};
+async function refreshSync(){
+  try{const r=await rapi("/api/robot/learning-sync",{action:"status"});
+    const s=r.learningSync||{};
+    $("rsync").checked=!!s.enabled;
+    $("rsyncpause").textContent=s.paused?"Resume":"Pause";
+    $("rsyncstatus").innerHTML="Sync <b>"+(s.enabled?(s.paused?"ON (paused)":"ON"):"OFF")+"</b> · pending: <b>"+s.pending+
+      "</b> · uploaded: <b>"+s.uploaded+"</b>"+(s.lastSyncAt?" · last upload "+esc(String(s.lastSyncAt).slice(0,16).replace("T"," ")):"")+
+      (s.enabled&&!s.hasToken?"<br>Not logged in — data stays pending.":"")+
+      (s.lastError?"<br>"+esc(s.lastError):"")+"<br>"+esc(s.note||"");
+  }catch(e){}
+}
+$("rsync").onchange=async()=>{
+  await rapi("/api/robot/learning-sync",{action:"toggle",enabled:$("rsync").checked});
+  out($("rsync").checked?"Learning sync on."
+    :"Learning sync off.");
+  refreshSync();};
+$("rsyncpause").onclick=async()=>{
+  const r=await rapi("/api/robot/learning-sync",{action:"status"});
+  await rapi("/api/robot/learning-sync",{action:"pause",paused:!(r.learningSync||{}).paused});
+  refreshSync();};
+$("rsyncflush").onclick=async()=>{
+  const r=await rapi("/api/robot/learning-sync",{action:"flush"});
+  out(r.flush&&r.flush.status==="uploaded"?"Uploaded: "+r.flush.uploaded+" items."
+    :"Upload failed — pending. "+((r.flush&&r.flush.error)||""));
+  refreshSync();};
+$("rsyncdelete").onclick=async()=>{
+  await rapi("/api/robot/learning-sync",{action:"delete-pending"});
+  out("Pending data deleted.");refreshSync();};
+
+/* Music Dance: local WebAudio beat detection. Song file or mic
+   (permission first). BPM is an honest local estimate; nothing is
+   uploaded and the song is not identified. */
+let audioCtx=null,analyser=null,beatTracker=null,musicMode=false,musicStream=null,
+    musicPhase=0,lastBeatAt=0,currentBpm=null,currentEnergy=0;
+async function ensureBeat(){
+  if(!window.MusicBeat){
+    await new Promise((res,rej)=>{const sc=document.createElement("script");
+      sc.src="/music-beat.cjs";sc.onload=res;sc.onerror=rej;document.head.appendChild(sc);});
+  }
+  if(!beatTracker)beatTracker=window.MusicBeat.createBeatTracker();
+}
+function musicLoop(){
+  if(!musicMode||!analyser)return;
+  const data=new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(data);
+  // RMS loudness drives beat detection (clearer onsets than bass bins)
+  let sum=0;
+  for(let i=0;i<data.length;i++){const v=(data[i]-128)/128;sum+=v*v;}
+  const energy=Math.min(1,Math.sqrt(sum/data.length)*2.4);
+  const t=audioCtx?audioCtx.currentTime:performance.now()/1000;
+  const r=beatTracker.push(t,energy);
+  currentEnergy=energy;
+  if(r.bpm)currentBpm=r.bpm;
+  if(r.beat)lastBeatAt=t;
+  const beatLen=currentBpm?60/currentBpm:0.6;
+  musicPhase=((t-lastBeatAt)/beatLen)%1;
+  const style=window.MusicBeat.danceStyle(currentBpm,energy);
+  face.speaking=energy>0.25?1:0;
+  face.smile=Math.max(face.smile,0.55);
+  if(style==="slow-sway"){poseFor("sway",(t*0.28)%1);}
+  else{
+    poseFor("dance",musicPhase);
+    if(style==="fast-bounce")T.rootY-=Math.abs(Math.sin(musicPhase*Math.PI))*7;
+    if(style==="step-sway"){const sw=Math.sin(musicPhase*Math.PI*2);
+      T.thighL=sw*14;T.thighR=-sw*14;
+      T.shinL=Math.max(0,sw)*24;T.shinR=-Math.max(0,-sw)*24;}
+  }
+  $("rmusicstatus").innerHTML="BPM: <b>"+
+    (currentBpm||"detecting")+"</b> · style: <b>"+esc(style)+
+    "</b> · energy "+Math.round(energy*100)+"% · beats "+r.beats+(r.beat?" · <b>BEAT</b>":"")+
+    "";
+  setTimeout(musicLoop,33);
+}
+async function startMusic(sourceNode){
+  await ensureBeat();
+  if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  await audioCtx.resume();
+  analyser=audioCtx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=0.35;
+  sourceNode.connect(analyser);
+  beatTracker.reset();currentBpm=null;musicMode=true;lastBeatAt=audioCtx.currentTime;
+  musicLoop();
+}
+function stopMusic(reason){
+  if(!musicMode)return;
+  musicMode=false;face.speaking=0;
+  const a=$("raudio");if(a&&!a.paused)a.pause();
+  if(musicStream){musicStream.getTracks().forEach(t=>t.stop());musicStream=null;}
+  neutral();
+  $("rmusicstatus").textContent=""+(reason||"");
+}
+$("rsong").onchange=async()=>{
+  const f=$("rsong").files[0];if(!f)return;
+  if(!safetyOk()){out("Tick all safety boxes and Approve first.");return}
+  const a=$("raudio");a.src=URL.createObjectURL(f);a.style.display="";
+  if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(!a._srcNode)a._srcNode=audioCtx.createMediaElementSource(a);
+  a._srcNode.connect(audioCtx.destination);
+  await a.play();
+  await startMusic(a._srcNode);
+  out("Playing: "+f.name);
+};
+$("rmic").onclick=async()=>{
+  if(!safetyOk()){out("Tick all safety boxes and Approve first.");return}
+  try{
+    musicStream=await navigator.mediaDevices.getUserMedia({audio:true});
+    if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    await startMusic(audioCtx.createMediaStreamSource(musicStream));
+    out("Listening…");
+  }catch(e){$("rmusicstatus").textContent="Microphone failed: "+(e&&e.message?e.message:e);}
+};
+neutral();renderTimeline();refreshLessons();refreshSync();initLocalPose();
+(function avatarLoop(){draw();requestAnimationFrame(avatarLoop);})();
+</script></body></html>

@@ -53,6 +53,17 @@ const NEXT_STEPS = {
     unknown_noise: "That sounded like background noise, not a command.",
     open_browser: "Open Kelik Browser in the side panel.",
     conversation_chat: "Talk naturally: chat, feelings, opinions and follow-ups, not only commands.",
+    robot_wave: "Robot Simulator: wave hand.",
+    robot_raise_hand: "Robot Simulator: raise hand.",
+    robot_nod: "Robot Simulator: nod head.",
+    robot_walk: "Robot Simulator: walk forward.",
+    robot_step: "Robot Simulator: take one step.",
+    robot_turn: "Robot Simulator: turn around.",
+    robot_look: "Robot Simulator: look around.",
+    robot_sit: "Robot Simulator: sit down.",
+    robot_stand: "Robot Simulator: stand up.",
+    robot_stop: "Robot Simulator: stop moving.",
+    robot_learn: "Robot Simulator: watch and learn the action.",
 };
 let active = {
     version: KELIK_MINI_META.version,

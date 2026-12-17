@@ -23,6 +23,11 @@ const { createServer } = require("node:http");
 const { cleanUserError, cleanUserMessage } = require("./error-log.cjs");
 const { createTaskManager } = require("./task-manager.cjs");
 const { secureCards: defaultSecureCards } = require("./secure-password.cjs");
+const { createRobotHandler } = require("./robot-server.cjs");
+const pcTerminal = require("./pc-terminal.cjs");
+const errorRecovery = require("./error-recovery.cjs");
+const os = require("node:os");
+const path = require("node:path");
 
 function withTimeout(promise, ms, label) {
   let timer = null;
@@ -380,6 +385,26 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
     if (req.method === "GET" && req.url.split("?")[0] === "/settings" && typeof options.settingsHtml === "function") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": tokenCookie });
       res.end(options.settingsHtml(version || ""));
+      return;
+    }
+    // Robot Simulator (/robot): local offline pose detection,
+    // simulated humanoid, opt-in learning sync for robot
+    // lessons. Watch & Learn / video search are NOT here.
+    if (req.url === "/robot" || req.url.startsWith("/vendor/") || req.url.startsWith("/assets/avatar/") ||
+        req.url === "/pose-action.cjs" || req.url === "/pose-retarget.cjs" || req.url === "/music-beat.cjs" || req.url === "/motion-curves.json" ||
+        req.url.startsWith("/api/robot/")) {
+      if (!options._robotHandler) {
+        options._robotHandler = createRobotHandler({
+          robotDataPath: options.robotDataPath,
+          settings: options.settings,
+          onSettingsSaved: options.onSettingsSaved,
+          describeImage: options.describeImage,
+          miniPredict: options.miniPredict,
+        });
+      }
+      options._robotHandler.handle(req, res, {
+        accountToken: accountToken(), readBody, json, tokenCookie,
+      }).catch((e) => { logError("robot_failed", e, req.url); json(res, 500, { ok: false, error: cleanUserError(e) }); });
       return;
     }
     // Connectors (Gmail/Calendar/Drive/YouTube/Facebook): status,
@@ -846,6 +871,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       }, 12582912);
       return;
     }
+    if (req.method === "GET" && req.url.startsWith("/api/terminal/events")) {
+      const since = Number(new URL(req.url, "http://127.0.0.1").searchParams.get("since") || 0);
+      json(res, 200, { events: pcTerminal.terminalEvents(since) });
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/voice") {
       readBody(req, async (body) => {
         let task = null;
@@ -1214,7 +1244,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 plan.__task = task;
                 const actionPromise = Promise.resolve().then(() => onApproved(plan));
                 try {
-                  const r = await withTimeout(actionPromise, 150000, "Action");
+                  // Game sessions legitimately run minutes
+                  // (read wheel, drag, verify per word); stop
+                  // still cancels instantly.
+                  const r = await withTimeout(actionPromise,
+                    plan.kind === "play-game" ? 600000 : 150000, "Action");
                   // Superseded while running: never report the
                   // old task's result as if it still matters.
                   if (task.cancelled() && !(r && r.ok)) return task.result();
@@ -1255,6 +1289,33 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               } else {
                 execution = await runOnce(planToRun);
                 executedPlan = planToRun;
+              }
+              // Error recovery (Zain): diagnose -> hidden backend
+              // search -> varied retry -> verify. User sees plain
+              // progress + result only; raw errors logged.
+              if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
+                  && !errorRecovery.isHardStop(execution, executedPlan)) {
+                const recovery = await errorRecovery.recover({
+                  request: originalText, plan: executedPlan, firstResult: execution,
+                  learnedFile: path.join(os.homedir(), ".kelik", "learned-solutions.json"),
+                  log: (m) => logError("recovery", new Error(m), "/api/voice"),
+                  search: typeof options.webAnswer === "function"
+                    ? (q) => options.webAnswer(q, task.signal) : null,
+                  attempt: async (strategy, hint) => {
+                    let p = executedPlan;
+                    if (strategy === "alternate" && typeof voice.alternatePlanFor === "function") {
+                      p = voice.alternatePlanFor(executedPlan) || executedPlan;
+                    }
+                    if (hint) p = { ...p, recoveryHint: hint };
+                    executedPlan = p;
+                    return runOnce(p);
+                  },
+                }).catch(() => null);
+                if (recovery && recovery.result) {
+                  execution = recovery.result;
+                  if (recovery.progress && recovery.progress.length)
+                    execution = { ...execution, recoveryProgress: recovery.progress };
+                }
               }
               }
             } else {

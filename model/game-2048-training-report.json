@@ -1,0 +1,240 @@
+{
+  "date": "2026-12-17",
+  "method": "expectimax solver + heuristic weight tuning by self-play simulation (not neural training)",
+  "baselines": {
+    "random": {
+      "games": 200,
+      "meanScore": 1085,
+      "medianScore": 1040,
+      "bestScore": 2888,
+      "meanMoves": 117,
+      "maxTileDistribution": {
+        "16": 2,
+        "32": 9,
+        "64": 81,
+        "128": 90,
+        "256": 18
+      },
+      "reach2048Rate": 0
+    },
+    "greedy": {
+      "games": 200,
+      "meanScore": 2960,
+      "medianScore": 2696,
+      "bestScore": 7532,
+      "meanMoves": 251,
+      "maxTileDistribution": {
+        "64": 13,
+        "128": 75,
+        "256": 87,
+        "512": 25
+      },
+      "reach2048Rate": 0
+    }
+  },
+  "tuning": [
+    {
+      "name": "base",
+      "weights": {
+        "empty": 270,
+        "merge": 700,
+        "mono": 47,
+        "smooth": 12,
+        "corner": 900,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 12818,
+      "medianScore": 12360,
+      "bestScore": 19788,
+      "meanMoves": 769,
+      "maxTileDistribution": {
+        "256": 1,
+        "512": 2,
+        "1024": 11
+      },
+      "reach2048Rate": 0
+    },
+    {
+      "name": "empty-heavy",
+      "weights": {
+        "empty": 420,
+        "merge": 700,
+        "mono": 47,
+        "smooth": 12,
+        "corner": 900,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 16045,
+      "medianScore": 15980,
+      "bestScore": 27896,
+      "meanMoves": 930,
+      "maxTileDistribution": {
+        "256": 1,
+        "512": 1,
+        "1024": 10,
+        "2048": 2
+      },
+      "reach2048Rate": 0.143
+    },
+    {
+      "name": "merge-heavy",
+      "weights": {
+        "empty": 270,
+        "merge": 1100,
+        "mono": 47,
+        "smooth": 12,
+        "corner": 900,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 15011,
+      "medianScore": 15424,
+      "bestScore": 25560,
+      "meanMoves": 869,
+      "maxTileDistribution": {
+        "512": 3,
+        "1024": 9,
+        "2048": 2
+      },
+      "reach2048Rate": 0.143
+    },
+    {
+      "name": "corner-heavy",
+      "weights": {
+        "empty": 270,
+        "merge": 700,
+        "mono": 47,
+        "smooth": 12,
+        "corner": 1600,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 17153,
+      "medianScore": 16204,
+      "bestScore": 34936,
+      "meanMoves": 966,
+      "maxTileDistribution": {
+        "512": 3,
+        "1024": 7,
+        "2048": 4
+      },
+      "reach2048Rate": 0.286
+    },
+    {
+      "name": "mono-heavy",
+      "weights": {
+        "empty": 270,
+        "merge": 700,
+        "mono": 90,
+        "smooth": 12,
+        "corner": 900,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 17999,
+      "medianScore": 16368,
+      "bestScore": 36844,
+      "meanMoves": 1017,
+      "maxTileDistribution": {
+        "256": 2,
+        "512": 2,
+        "1024": 6,
+        "2048": 4
+      },
+      "reach2048Rate": 0.286
+    },
+    {
+      "name": "snake-heavy",
+      "weights": {
+        "empty": 270,
+        "merge": 700,
+        "mono": 47,
+        "smooth": 12,
+        "corner": 900,
+        "snake": 2.5,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 19199,
+      "medianScore": 15944,
+      "bestScore": 35648,
+      "meanMoves": 1055,
+      "maxTileDistribution": {
+        "256": 1,
+        "512": 4,
+        "1024": 3,
+        "2048": 6
+      },
+      "reach2048Rate": 0.429
+    },
+    {
+      "name": "balanced-2",
+      "weights": {
+        "empty": 340,
+        "merge": 900,
+        "mono": 60,
+        "smooth": 12,
+        "corner": 1200,
+        "snake": 1,
+        "sum": 11
+      },
+      "games": 14,
+      "meanScore": 10862,
+      "medianScore": 11336,
+      "bestScore": 27504,
+      "meanMoves": 657,
+      "maxTileDistribution": {
+        "128": 1,
+        "256": 4,
+        "512": 3,
+        "1024": 4,
+        "2048": 2
+      },
+      "reach2048Rate": 0.143
+    }
+  ],
+  "bestVariant": "snake-heavy",
+  "bestWeights": {
+    "empty": 270,
+    "merge": 700,
+    "mono": 47,
+    "smooth": 12,
+    "corner": 900,
+    "snake": 2.5,
+    "sum": 11
+  },
+  "shippedWeights": {
+    "empty": 270,
+    "merge": 700,
+    "mono": 47,
+    "smooth": 12,
+    "corner": 900,
+    "snake": 2.5,
+    "sum": 11
+  },
+  "note": "best tuning variant (snake-heavy, snake=2.5) applied to shipped DEFAULT_WEIGHTS in desktop/game-2048.cjs",
+  "solverFinalUnseenSeeds": {
+    "games": 40,
+    "meanScore": 20720,
+    "medianScore": 16372,
+    "bestScore": 67660,
+    "meanMoves": 1129,
+    "maxTileDistribution": {
+      "256": 1,
+      "512": 5,
+      "1024": 19,
+      "2048": 14,
+      "4096": 1
+    },
+    "reach2048Rate": 0.375
+  },
+  "datasetRows": 9049,
+  "transferLessons": 7
+}
