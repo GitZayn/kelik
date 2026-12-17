@@ -21,7 +21,7 @@ export { repairProjectFiles, type AppliedFix, type RepairIteration, type RepairO
 export { qaProjectFiles, QA_VIEWPORTS, TAP_TARGET_MIN, OVERFLOW_TOLERANCE, type QaCheck, type QaOptions, type QaReport, type QaScreenshot, type QaStatus, } from "./qa.js";
 export { deployPlan, deployProject, type DeployPlan, type DeployResult, type DeployTarget, } from "./deploy.js";
 export { buildToolManifest, type EngineTool, type EngineToolManifest } from "./manifest.js";
-export { DESIGN_PALETTES, DESIGN_PAGE_FOCUS, DESIGN_STYLES, UK_DESIGN_PRIORS, parseDesignDirection, ukPriorSectionOrder, type DesignDirection, type DesignStyleDirection, } from "./design.js";
+export { DESIGN_PALETTES, DESIGN_PAGE_FOCUS, DESIGN_STYLES, UK_DESIGN_PRIORS, designOptions, parseDesignDirection, ukPriorSectionOrder, type DesignDirection, type DesignStyleDirection, } from "./design.js";
 /** Validate a brief against the known industry packs. */
 export declare function validateBrief(input: unknown): BriefValidation;
 /**
