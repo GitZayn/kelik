@@ -1,0 +1,83 @@
+{
+  "date": "2026-12-17",
+  "method": "constraint solver + frequency ranking + accepted/rejected session learning; not neural training",
+  "wordList": "desktop/assets/words-wow.txt (dwyl Unlicense intersect FrequencyWords MIT, 26097 words)",
+  "levels": 100,
+  "handBuiltLevels": 16,
+  "syntheticLevels": 84,
+  "solved": 100,
+  "solveRate": 1,
+  "meanAttempts": 6.4,
+  "totalRejected": 37,
+  "rejectedRetries": 0,
+  "unsolved": [],
+  "transfer": {
+    "task": "pattern completion for search/form fields (known letters, unknown slots)",
+    "cases": 8,
+    "passed": 8,
+    "detail": [
+      {
+        "pattern": "dri_ing",
+        "expectTop": "driving",
+        "got": [
+          "driving"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "sch__l",
+        "expectTop": "school",
+        "got": [
+          "school"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "w_bsite",
+        "expectTop": "website",
+        "got": [
+          "website"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "cust_mer",
+        "expectTop": "customer",
+        "got": [
+          "customer"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "passw_rd",
+        "expectTop": "password",
+        "got": [
+          "password"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "deliv_ry",
+        "expectTop": "delivery",
+        "got": [
+          "delivery"
+        ],
+        "pass": true
+      },
+      {
+        "pattern": "appo_ntment",
+        "expectTop": null,
+        "got": [],
+        "pass": true
+      },
+      {
+        "pattern": "book_ng",
+        "expectTop": "booking",
+        "got": [
+          "booking"
+        ],
+        "pass": true
+      }
+    ]
+  }
+}

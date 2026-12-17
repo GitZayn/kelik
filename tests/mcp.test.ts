@@ -91,7 +91,7 @@ describe("MCP protocol", () => {
     expect(badShape?.error?.code).toBe(-32600);
   });
 
-  it("lists all eight tools with JSON schemas", async () => {
+  it("lists all tools with JSON schemas", async () => {
     const res = await rpc("tools/list");
     const tools = (res.result as { tools: { name: string; description: string; inputSchema: { type: string } }[] }).tools;
     expect(tools.map((t) => t.name)).toEqual([
@@ -106,6 +106,9 @@ describe("MCP protocol", () => {
       "kelik_agent",
       "kelik_permission",
       "kelik_voice",
+      "kelik_review",
+      "kelik_fix",
+      "kelik_proof",
     ]);
     for (const t of tools) {
       expect(t.description.length).toBeGreaterThan(40);
