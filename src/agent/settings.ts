@@ -35,7 +35,11 @@ export interface KelikSettings {
     /** Explicit consent: share masked chat text for Thursday
      * Mini training, deleted after the run (max 14 days).
      * Off by default; off = chats stay on this device. */
-    shareChats: boolean };
+    shareChats: boolean;
+    /** Explicit consent: robot lesson text labels (action/
+     * speech/corrections, never raw video/frames/audio) upload
+     * to the central learning dataset. Off by default. */
+    robotSync: boolean };
   /** Opt-in screen learning, OFF by default. */
   screenLearning: { enabled: boolean; notes: ScreenNote[] };
   /** Connected apps (Gmail/Calendar/Drive/YouTube/Facebook). Tokens local-only, redacted. */
@@ -57,7 +61,7 @@ export function defaultSettings(): KelikSettings {
     privacy: { telemetry: false, screenCapture: false, saveHistory: true, localOnly: true },
     account: { name: "", email: "" },
     history: [],
-    learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false },
+    learning: { enabled: true, corrections: [], history: [], shareSignals: false, shareChats: false, robotSync: false },
     screenLearning: { enabled: false, notes: [] },
     connectors: {},
     longMemory: defaultLongMemory(),
@@ -124,6 +128,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
       enabled: (s.learning as Record<string, any> | undefined)?.enabled !== false,
       shareSignals: (s.learning as Record<string, any> | undefined)?.shareSignals === true,
       shareChats: (s.learning as Record<string, any> | undefined)?.shareChats === true,
+      robotSync: (s.learning as Record<string, any> | undefined)?.robotSync === true,
       corrections: Array.isArray((s.learning as Record<string, any> | undefined)?.corrections)
         ? ((s.learning as Record<string, any>).corrections as any[])
             .filter((c) => c && typeof c.heard === "string" && typeof c.meant === "string")
@@ -183,6 +188,7 @@ export function exportSettings(s: KelikSettings): string {
   // Chat-sharing consent is given on this device only: a
   // backup must never switch it on somewhere else.
   clean.learning.shareChats = false;
+  clean.learning.robotSync = false;
   delete clean.model.apiKey; // a backup may be shared; the key never travels
   delete clean.voice.azureKey;
   for (const c of Object.values(clean.connectors)) { if (c) { delete c.accessToken; delete c.refreshToken; } }
@@ -250,6 +256,7 @@ export function importSettings(json: string): KelikSettings {
   // Restoring a backup is not consent: chat sharing stays off
   // until the user turns it on themselves in Settings.
   restored.learning.shareChats = false;
+  restored.learning.robotSync = false;
   return restored;
 }
 
