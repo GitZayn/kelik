@@ -49,7 +49,7 @@ describe("two-player games", () => {
     expect(G._test.diceMove(14, 3).pos).toBe(7);
     expect(G._test.diceMove(98, 5).pos).toBe(97);
     let s = G.freshState();
-    let r = G.handleCommand("ludo khelo mere sath", s); s = r.state;
+    let r = G.handleCommand("dice race khelo mere sath", s); s = r.state;
     r = G.handleCommand("roll", s); s = r.state;
     expect(r.reply).toMatch(/rolled|paasa/);
     expect(r.boardHtml).toContain("Roll dice");
@@ -97,5 +97,75 @@ describe("chess levels (Zain: user select karega kitna hard ho)", () => {
       const m = G._test.chBestMove(JSON.parse(JSON.stringify(st)), lvl);
       expect(m.to).toBe(39); // h4
     }
+  });
+});
+
+describe("more games (Zain: ye games bhi add karo)", () => {
+  it("menu lists all 12 games click-only", () => {
+    const r = G.handleCommand("start:menu", G.freshState());
+    for (const t of ["ttt","chess","dice","guess","ludo","connect4","word","memory","snake","car","quiz","rps"])
+      expect(r.boardHtml).toContain(`start:${t}`);
+  });
+  it("ludo: roll, token out on 6, capture, kelik moves", () => {
+    let s = G.freshState(); let r = G.handleCommand("ludo khelo", s); s = r.state;
+    expect(s.game.type).toBe("ludo"); expect(r.boardHtml).toContain("ludo:roll");
+    s.game.roll = 6; r = G.handleCommand("ludo:token:0", s); s = r.state;
+    expect(s.game.user[0]).toBe(0);
+    const g = { user: [10,-1,-1,-1], kelik: [36,-1,-1,-1] }; // kelik abs (26+36)%52=10
+    const res = G._test.ludoApply(g, "user", 0, 0);
+    expect(res.captured).toBe(1); expect(g.kelik[0]).toBe(-1);
+    expect(G._test.ludoMovable([-1,-1,-1,-1], 3)).toHaveLength(0);
+    expect(G._test.ludoMovable([-1,-1,-1,-1], 6)).toHaveLength(4);
+  });
+  it("connect4: drop, kelik replies, win detection", () => {
+    let s = G.freshState(); let r = G.handleCommand("connect 4 khelo", s); s = r.state;
+    r = G.handleCommand("c4:3", s); s = r.state;
+    expect(s.game.board.filter((v: string) => v === "U")).toHaveLength(1);
+    expect(s.game.board.filter((v: string) => v === "K")).toHaveLength(1);
+    const b = Array(42).fill(""); for (let i = 0; i < 4; i++) b[35 + i] = "U";
+    expect(G._test.C4_WIN(b)).toBe("U");
+  });
+  it("word guess: letter clicks win", () => {
+    let s = G.freshState(); let r = G.handleCommand("word guess game", s); s = r.state;
+    for (const ch of [...new Set(s.game.word.split(""))]) { r = G.handleCommand("word:" + ch, s); s = r.state; }
+    expect(s.score.word.user).toBe(1);
+  });
+  it("memory: pairs by clicking", () => {
+    let s = G.freshState(); let r = G.handleCommand("memory cards game", s); s = r.state;
+    const cards = s.game.cards.slice();
+    for (let i = 0; i < 12; i++) {
+      if (!s.game || s.game.matched.includes(i)) continue;
+      const j = cards.findIndex((v: string, k: number) => k !== i && v === cards[i] && !s.game.matched.includes(k));
+      r = G.handleCommand("memory:" + i, s); s = r.state;
+      r = G.handleCommand("memory:" + j, s); s = r.state;
+    }
+    expect(s.score.memory.user).toBe(1);
+  });
+  it("snake: tick moves, eats, crash ends", () => {
+    let s = G.freshState(); let r = G.handleCommand("snake game khelo", s); s = r.state;
+    expect(r.boardHtml).toContain("data-autotick");
+    s.game.food = [8,7]; r = G.handleCommand("snake:tick", s); s = r.state;
+    expect(s.game.snake).toHaveLength(4);
+    s.game.snake[0] = [14,7]; s.game.dir = [1,0];
+    r = G.handleCommand("snake:tick", s); s = r.state;
+    expect(s.score.snake.kelik).toBe(1);
+  });
+  it("car: lane clicks, tick, crash", () => {
+    let s = G.freshState(); let r = G.handleCommand("car race game", s); s = r.state;
+    r = G.handleCommand("car:left", s); s = r.state; expect(s.game.lane).toBe(0);
+    s.game.obstacles = [{ lane: 0, row: 6 }];
+    r = G.handleCommand("car:tick", s); s = r.state;
+    expect(s.score.car.kelik).toBe(1);
+  });
+  it("quiz: answering all scores", () => {
+    let s = G.freshState(); let r = G.handleCommand("quiz khelo", s); s = r.state;
+    for (const q of G._test.QUIZ) { r = G.handleCommand("quiz:" + q[2], s); s = r.state; }
+    expect(s.score.quiz.user).toBe(1);
+  });
+  it("rps: rounds to match end", () => {
+    let s = G.freshState(); let r = G.handleCommand("rock paper scissors khelo", s); s = r.state;
+    let guard = 0;
+    while (s.game && guard++ < 60) { r = G.handleCommand("rps:rock", s); s = r.state; }
+    expect(s.score.rps.user + s.score.rps.kelik).toBe(1);
   });
 });

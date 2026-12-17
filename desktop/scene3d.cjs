@@ -15,14 +15,18 @@ const TEMPLATES = {
   market:   { label: "Market",   sky: 0xffe3b3, fog: 0xfff0d6, ground: 0xd9b380, base: 0x8d6e63, accent: 0xef476f, roof: 0x06d6a0, wall: 0xfff6e5 },
   interior: { label: "Interior", sky: 0x2b2118, fog: 0x2b2118, ground: 0xb08968, base: 0x6f4e37, accent: 0xffb703, roof: 0x9c6644, wall: 0xf3e5d8 },
   night:    { label: "Night",    sky: 0x0b1026, fog: 0x141b3d, ground: 0x2e4a3a, base: 0x3e2f4f, accent: 0xffd166, roof: 0x5e60ce, wall: 0xe8e6ff },
+  school:   { label: "School",   sky: 0xbfe3ff, fog: 0xd8f0ff, ground: 0x7ec850, base: 0x8a5a3b, accent: 0xffb703, roof: 0x4361ee, wall: 0xfff3d6 },
+  classroom:{ label: "Classroom",sky: 0xf3e5d8, fog: 0xf3e5d8, ground: 0xb08968, base: 0x6f4e37, accent: 0x2a9d8f, roof: 0x9c6644, wall: 0xf7ead9 },
 };
 const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const urdu = (t) => /\b(bana|banao|karo|chahiye|meri|mera|chhoti|choti|ghar|dukan|bazaar|raat|bagh|kamra)\b/i.test(t || "");
+const urdu = (t) => /\b(bana|banao|karo|chahiye|meri|mera|chhoti|choti|ghar|dukan|bazaar|raat|bagh|kamra|ki|ka|ke|ek)\b/i.test(t || "");
 
 function parseScene(prompt) {
   const t = String(prompt || "").toLowerCase();
   let template = "nature";
-  if (/\b(night|raat|stars?|sitare|moon|chand|observatory|galaxy|space)\b/.test(t)) template = "night";
+  if (/\b(class ?room|classroom|jammat|darja)\b/.test(t)) template = "classroom";
+  else if (/\b(school|madrasa|college|university|playground)\b/.test(t)) template = "school";
+  else if (/\b(night|raat|stars?|sitare|moon|chand|observatory|galaxy|space)\b/.test(t)) template = "night";
   else if (/\b(interior|room|kamra|living|bedroom|kitchen|study|fireplace|sofa|library|andar)\b/.test(t)) template = "interior";
   else if (/\b(market|bazaar|shop|dukan|bakery|stall|cafe|chai|tea stall|store)\b/.test(t)) template = "market";
   else if (/\b(town|city|sheher|village|gaon|street|gali|station|train|clock|plaza)\b/.test(t)) template = "town";
@@ -41,7 +45,7 @@ function parseScene(prompt) {
   };
   let title = String(prompt || "My 3D scene")
     .replace(/^(please\s+)?(make|create|build|banao|bana do|bana)\s+(me\s+)?(a\s+|ek\s+)?/i, "")
-    .replace(/\b(3d|three\.?js|scene|diorama|bana do|banao|bana|wali|wala|ko|ki|ka|ek)\b/gi, "").replace(/\s+/g, " ").trim();
+    .replace(/\b(3d|three\.?js|scene|diorama|bana do|banao|bana|dikhao|wali|wala|ko|ki|ka|ek|mein|main)\b/gi, "").replace(/\s+/g, " ").trim();
   if (!title || title.length < 3) title = TEMPLATES[template].label + " diorama";
   title = title.charAt(0).toUpperCase() + title.slice(1, 60);
   return { prompt: String(prompt || ""), template, title, objects, palette: TEMPLATES[template] };
@@ -110,7 +114,48 @@ function stall(x,z,ry,c){var g=new THREE.Group();g.position.set(x,.24,z);g.rotat
  var top=box(2.2,.1,1.35,c,0,1.78,0,g);top.rotation.x=.12;
  for(var i=0;i<5;i++)sph(.16,[0xff5964,0xffd166,0x6ee7a0,0xff9f68,0xc39bff][i],-.65+i*.33,1.02,.18,g);
  return g}
-if(CFG.template==="interior"){
+if(CFG.template==="classroom"){
+ box(10,.3,7.6,0xc9a06c,0,.1,0);box(10,4.8,.3,CFG.palette.wall,0,2.5,-3.8);box(.3,4.8,7.6,0xead9bd,-5,2.5,0);
+ /* blackboard + whiteboard */
+ box(4.6,2.1,.12,0x14532d,-1.4,2.9,-3.6);box(4.8,.14,.16,0x8a5a3b,-1.4,1.82,-3.58);
+ for(var ln=0;ln<4;ln++)box(2.6-ln*.35,.07,.03,0xffffff,-2+ln*.18,3.55-ln*.42,-3.52);
+ box(2.2,2.1,.12,0xffffff,3.1,2.9,-3.6);box(1.5,.09,.03,0x4361ee,3,3.4,-3.52);box(1.1,.09,.03,0xef476f,2.85,2.95,-3.52);
+ /* clock */
+ var ck=cyl(.42,.42,.1,0xffffff,.6,4.35,-3.6,world,28);ck.rotation.x=Math.PI/2;
+ box(.06,.3,.04,0x222222,.6,4.45,-3.53);var ch2=box(.24,.06,.04,0x222222,.7,4.35,-3.53);
+ /* windows on left wall */
+ [-1.8,.6].forEach(function(wz){box(.1,1.9,1.7,0xbfe8ff,-4.82,3,wz);box(.12,.1,1.7,0xffffff,-4.8,3,wz);box(.12,1.9,.1,0xffffff,-4.8,3,wz)});
+ /* teacher desk + chair + globe */
+ box(2.2,.16,1,0x8a5a3b,-1.4,1.05,-2.2);box(2,.85,.85,0xa9744f,-1.4,.55,-2.2);
+ box(.65,.12,.65,0x4361ee,-1.4,.75,-1.25);box(.65,.9,.12,0x4361ee,-1.4,1.25,-.95);
+ sph(.34,0x4cc9f0,-2.15,1.55,-2.2);sph(.16,0x57c46e,-2.05,1.62,-1.95);
+ box(.7,.1,.5,0xef476f,-.75,1.18,-2.2);
+ /* student desks rows */
+ for(var r3=0;r3<3;r3++)for(var c3=0;c3<3;c3++){var dx=-2.9+c3*2.6,dz=-.2+r3*1.55;
+  box(1.35,.12,.8,0xd9b380,dx,.92,dz);box(.1,.85,.7,0x8a5a3b,dx-.58,.45,dz);box(.1,.85,.7,0x8a5a3b,dx+.58,.45,dz);
+  box(.55,.1,.55,[0xef476f,0xffb703,0x06d6a0,0x4cc9f0][(r3+c3)%4],dx,.62,dz+.75);
+  box(.55,.7,.1,[0xef476f,0xffb703,0x06d6a0,0x4cc9f0][(r3+c3)%4],dx,1,dz+1);
+  box(.42,.07,.32,[0xffffff,0xffe5ec,0xdbeafe][(r3*3+c3)%3],dx-.18,1.02,dz);
+  cyl(.05,.05,.22,0xffd166,dx+.35,1.08,dz+.12)}
+ /* bookshelf */
+ box(.4,3,2,0x7a4a2b,4.6,1.7,-1.6);
+ for(var s3=0;s3<3;s3++)for(var b3=0;b3<5;b3++)box(.22,.55,.26,[0xef476f,0xffd166,0x06d6a0,0x4cc9f0,0xc39bff][(s3+b3)%5],4.36,.95+s3*.85,-2.25+b3*.34);
+ critter(3.6,2.6);
+}else if(CFG.template==="school"){
+ house(-.6,-2.2,0,CFG.palette.wall,CFG.palette.roof,true);
+ house(-3.6,-1.4,.35,0xdbeafe,0xef476f);house(2.6,-1.6,-.3,0xffe5ec,0xffb703);
+ /* flag pole */
+ cyl(.05,.07,3.4,0x9ca3af,1.2,1.9,.4);var flag=box(1.05,.62,.05,0x2a9d8f,1.78,3.25,.4);
+ anim.push({o:flag,k:"sway",p:1});
+ /* playground slide + swing */
+ box(.65,.1,2.1,0xef476f,-3.2,.95,2.2).rotation.x=.55;cyl(.06,.06,1.5,0x374151,-3.2,.85,1.35);
+ cyl(.06,.06,1.9,0x374151,2.9,1.15,2);cyl(.06,.06,1.9,0x374151,4.3,1.15,2);
+ box(1.6,.09,.09,0x374151,3.6,2.05,2);box(.62,.09,.5,0xffb703,3.6,.72,2);
+ cyl(.025,.025,1.25,0x6b7280,3.38,1.4,2);cyl(.025,.025,1.25,0x6b7280,3.82,1.4,2);
+ box(6.5,.07,1.15,0xd9b380,0,.27,1.1);
+ tree(-4.6,-2.8,.95);tree(4.6,-2.6,.9,true);tree(-4.8,1,.8);lamp(-1.6,.6);lamp(2,.6);
+ critter(.2,3);critter(-2.2,3.2);
+}else if(CFG.template==="interior"){
  box(9,.3,7,0xb08968,0,.1,0);box(9,4.6,.3,CFG.palette.wall,0,2.4,-3.5);box(.3,4.6,7,0xe9d8c3,-4.5,2.4,0);
  box(2.4,1.7,.1,0x1d3557,1.8,2.9,-3.32);
  for(var i=0;i<26;i++){var st=sph(.035,0xffffff,.8+Math.random()*2,2.3+Math.random()*1.2,-3.24);st.material.emissive=new THREE.Color(0xffffff)}
@@ -220,18 +265,38 @@ function buildSceneHtml(prompt, opts = {}) {
 
 function isSceneRequest(text) {
   const t = String(text || "");
-  return /\b(3d|three\.?js|diorama)\b/i.test(t) &&
-    /\b(make|create|build|generate|bana|banao|dikhao|show)\b/i.test(t);
+  if (/\b(3d|three\.?js|diorama)\b/i.test(t) &&
+    /\b(make|create|build|generate|bana|banao|bana do|dikhao|show|chahiye|wala|wali)\b/i.test(t)) return true;
+  // "school ki 3d scene", "ek 3d school", "3d classroom bana do"
+  if (/\b3d\b/i.test(t) && /\b(school|class ?room|ghar|house|market|bazaar|town|sheher|garden|bagh|room|kamra|night|raat)\b/i.test(t)) return true;
+  return false;
+}
+/* Follow-ups in a scene chat: "school ka class room", "classroom",
+   "banao", "haan bana do" after a scene was asked/built. Returns the
+   prompt to build, or null. Context = last scene prompt (string). */
+function resolveScenePrompt(text, lastPrompt) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  if (isSceneRequest(t)) return t;
+  if (!lastPrompt) return null;
+  const low = t.toLowerCase();
+  if (/^(banao|bana do|bana|haan|han|yes|ok|theek hai|kar do|dikhao)[.! ]*$/i.test(low)) return lastPrompt;
+  if (/\b(class ?room|classroom)\b/i.test(low) && low.split(/\s+/).length <= 6)
+    return "3d classroom scene banao";
+  if (/\b(school|playground)\b/i.test(low) && low.split(/\s+/).length <= 6)
+    return "3d school scene banao";
+  return null;
 }
 function handleCommand(text, opts = {}) {
-  if (!isSceneRequest(text)) return null;
-  const cfg = parseScene(text);
-  const html = buildSceneHtml(text, opts);
-  const reply = urdu(text)
-    ? "3D scene bana di hai — " + cfg.title + ". Preview khul gaya hai, drag karke ghumao. Pasand aye to Download HTML dabao, file offline bhi chalegi."
+  const prompt = resolveScenePrompt(text, opts.lastScenePrompt || (opts.context && opts.context.lastScenePrompt));
+  if (!prompt) return null;
+  const cfg = parseScene(prompt);
+  const html = buildSceneHtml(prompt, opts);
+  const reply = urdu(text) || urdu(prompt)
+    ? "Bana di hai yar — " + cfg.title + " ki 3D scene khul gayi hai. Drag karke ghumao, zoom bhi hota hai. Download HTML dabao to file offline bhi chalegi."
     : "Your 3D scene is ready — " + cfg.title + ". Drag to look around. Download HTML saves one file that also works offline.";
-  return { reply, kind: "scene3d", scene: { title: cfg.title, template: cfg.template, prompt: String(text), html } };
+  return { reply, kind: "scene3d", scene: { title: cfg.title, template: cfg.template, prompt, html } };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { handleCommand, buildSceneHtml, parseScene, isSceneRequest, TEMPLATES };
+  module.exports = { handleCommand, buildSceneHtml, parseScene, isSceneRequest, resolveScenePrompt, TEMPLATES };
 }

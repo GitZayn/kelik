@@ -30,3 +30,29 @@ describe("3D scene maker", () => {
     expect(html).not.toContain("<img src=x");
   });
 });
+
+describe("school/classroom + follow-ups (Zain screenshot 2026-12-17)", () => {
+  it("Roman Urdu school variations build immediately", () => {
+    for (const t of ["ek 3d scene banao school ka", "school ki 3d scene", "ek 3d school", "3d school scene bana do"]) {
+      const r = S.handleCommand(t);
+      expect(r, t).not.toBeNull();
+      expect(r.scene.template).toBe("school");
+      expect(r.reply).toContain("Bana di hai yar");
+      expect(r.reply).not.toMatch(/aapke|pasand hai|chahte hain/i);
+    }
+  });
+  it("classroom template + follow-ups use context", () => {
+    expect(S.handleCommand("3d classroom bana do").scene.template).toBe("classroom");
+    const ctx = { lastScenePrompt: "ek 3d scene banao school ka" };
+    expect(S.handleCommand("school ka class room", ctx).scene.template).toBe("classroom");
+    expect(S.handleCommand("classroom", ctx).scene.template).toBe("classroom");
+    expect(S.handleCommand("banao", ctx).scene.template).toBe("school");
+    expect(S.handleCommand("banao")).toBeNull();
+    expect(S.handleCommand("classroom")).toBeNull();
+  });
+  it("classroom html has blackboard/desks runtime", () => {
+    const html = S.buildSceneHtml("3d classroom scene banao");
+    expect(html).toContain("classroom");
+    expect(html).toContain("__kelikSceneReady");
+  });
+});

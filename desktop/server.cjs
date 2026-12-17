@@ -29,6 +29,7 @@ const errorRecovery = require("./error-recovery.cjs");
 const assistant = require("./assistant-features.cjs");
 const twoPlayer = require("./two-player-games.cjs");
 const scene3d = require("./scene3d.cjs");
+let lastScenePrompt = null; // follow-ups: "classroom", "banao"
 let gameState = twoPlayer.freshState();
 try { const fs2=require("node:fs"); const gf=require("node:path").join(process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"),"games.json"); const saved=JSON.parse(fs2.readFileSync(gf,"utf8")); if(saved&&saved.score) gameState=saved; } catch {}
 function saveGames(){ try { const fs2=require("node:fs"); const dir=process.env.KELIK_HOME||require("node:path").join(require("node:os").homedir(),".kelik"); fs2.mkdirSync(dir,{recursive:true}); fs2.writeFileSync(require("node:path").join(dir,"games.json"), JSON.stringify(gameState)); } catch {} }
@@ -1013,7 +1014,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           // 3D scene maker: describe -> diorama preview + download.
           if (typeof data.text === "string" && data.text.trim()) {
             try {
-              const sr = scene3d.handleCommand(data.text.trim(), { threeUrl: "/vendor/three.min.js" });
+              const sr = scene3d.handleCommand(data.text.trim(), { threeUrl: "/vendor/three.min.js", lastScenePrompt });
+              if (sr && sr.scene) lastScenePrompt = sr.scene.prompt;
               if (sr && sr.scene) {
                 json(res, 200, { reply: sr.reply, scene: sr.scene, chatId: recordChat(sr.reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "scene3d", request: data.text.trim(), summary: sr.reply }, card: null });
                 if (task) tasks.finish(task); return;

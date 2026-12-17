@@ -732,6 +732,9 @@ export function isEverydayCommand(raw) {
     if (parseRememberCommand(raw) || knowledgeRoute(raw) || parseWorkCommand(raw) || parseLeadsCommand(raw))
         return true;
     const plan = parseVoiceIntent(raw);
+    if (plan.kind === "conversation" && /\b(thak gaya|thak gayi|udaas|bore ho raha|tension|pareshan|feel sad|feel tired|feel lonely)\b/i.test(raw)
+        && !/\b(kese ho|kaise ho|how are you|salam|hello|shukriya|thanks|joke|hasao)\b/i.test(raw))
+        return false;
     if (plan.kind === "conversation" && isConversationTalk(raw))
         return true; // greetings/small talk answered locally
     if (plan.kind === "unknown" || plan.kind === "conversation" || plan.kind === "question")
@@ -2163,6 +2166,15 @@ export function voiceInterfaceHtml(version = "") {
   body.light .bar{background:#fff6ea}
 #chatSidebar #themeBtn,#chatSidebar #giftBtn{width:100%;height:auto;border-radius:14px;background:none;justify-content:flex-start;gap:14px;padding:13px 14px;font-size:17px}body.light #chatSidebar #themeBtn,body.light #chatSidebar #giftBtn{background:none;border:0;color:#17352b}
 
+
+  /* Light/full-width fix 2026-12-17 (Zain screenshot) */
+  body{padding-left:24px;padding-right:24px}
+  .topbar{max-width:none;width:100%}
+  #log{max-width:none;width:100%}
+  #typeForm .composerPill{max-width:none}
+  body.light .topbar{background:#fff6ea}
+  @media(max-width:640px){body{padding-left:12px;padding-right:12px}}
+
   /* Full game screen (Zain: khelni chat mein nahi hogi) */
   #gameScreen{display:none;position:fixed;inset:0;box-sizing:border-box;width:100%;z-index:90;background:#0b0b0c;color:#fff;overflow-y:auto;padding:0 16px 40px}
   #gameScreen.open{display:block}
@@ -2513,13 +2525,18 @@ function termPollStart(){
 function termPollStopSoon(){setTimeout(function(){if(termPoll){clearInterval(termPoll);termPoll=null}},2500)}
 
 /* Full game screen: games open here, never in chat bubbles. */
-function gameTitleFor(html){if(/start:ttt/.test(html))return "Games";if(/Tic-tac-toe/.test(html))return "Tic-tac-toe";if(/Chess/.test(html))return "Chess";if(/Dice race/.test(html))return "Dice race";if(/Number guessing/.test(html))return "Number guessing";return "Games"}
-function bindGameBoard(){var bd=document.getElementById("gameBoard");bd.querySelectorAll("[data-move]").forEach(function(btn){btn.addEventListener("click",function(){gameMove(btn.getAttribute("data-move"))})})}
+function gameTitleFor(html){if(/start:ttt/.test(html))return "Games";for(const n of["Tic-tac-toe","Chess","Dice race","Number guessing","Ludo","Connect 4","Word guess","Memory cards","Snake","Car race","Quiz","Rock paper scissors"])if(html.includes(n))return n;return "Games"}
+var gameTickTimer=null;
+function bindGameBoard(){var bd=document.getElementById("gameBoard");bd.querySelectorAll("[data-move]").forEach(function(btn){btn.addEventListener("click",function(){gameMove(btn.getAttribute("data-move"))})});
+  if(gameTickTimer){clearInterval(gameTickTimer);gameTickTimer=null}
+  var at=bd.querySelector("[data-autotick]");
+  if(at){var parts=at.getAttribute("data-autotick").split(":");var move=parts.slice(0,-1).join(":");var ms=+parts[parts.length-1]||500;
+    gameTickTimer=setInterval(function(){if(document.getElementById("gameScreen").classList.contains("open"))gameMove(move)},ms)}}
 function showGameScreen(reply,boardHtml){var gs=document.getElementById("gameScreen");gs.classList.add("open");document.body.style.overflow="hidden";
   document.getElementById("gameStatus").textContent=reply||"";
   document.getElementById("gameTitle").textContent=gameTitleFor(boardHtml||"");
-  document.getElementById("gameBoard").innerHTML=boardHtml||"";bindGameBoard();gs.scrollTop=0}
-function closeGameScreen(){document.getElementById("gameScreen").classList.remove("open");document.body.style.overflow=""}
+  document.getElementById("gameBoard").innerHTML=boardHtml||"";bindGameBoard();if(!/data-autotick/.test(boardHtml||""))gs.scrollTop=0}
+function closeGameScreen(){if(gameTickTimer){clearInterval(gameTickTimer);gameTickTimer=null}document.getElementById("gameScreen").classList.remove("open");document.body.style.overflow=""}
 
 /* 3D scene preview panel */
 var kelikScene=null;
