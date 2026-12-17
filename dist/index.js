@@ -29,6 +29,7 @@ export { parseBudget, parseRequestBudget, pageBudgetBytes, pageBudgetRelaxed, pa
 export { seedRecords, validateRecordValues } from "./data/schema.js";
 export { formConfig, proofFormsClaim, destinationsAttr } from "./forms.js";
 export { applyEdits, applyFix } from "./fixes.js";
+export { reviewProject, fixProject, proofProject, detectStacks } from "./review.js";
 export { createRegistry, } from "./plugins.js";
 export { runBench } from "./bench.js";
 export { voiceToKelik, splitTranscript, closestCommand, resolveColour, normalizeUrl, voiceHelpText, VOICE_COLOURS, VOICE_COMMANDS, } from "./voice.js";

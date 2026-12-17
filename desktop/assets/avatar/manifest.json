@@ -1,0 +1,294 @@
+{
+  "canvas": {
+    "width": 1152,
+    "height": 2048
+  },
+  "source": "imagine_media/media-generation-edit-the-first-image-keep-the-0-41c2f147-ac3d-4795-aeaf-9adf503df6c6.webp",
+  "note": "Generated-reference-derived cutout layers (both arms down, hands visible, watch on viewer-right wrist), not a photo of a real person/robot. Flat 2D puppet. arm_right/leg_right = person right = viewer-left; arm_left/leg_left = viewer-right. Rest pose recomposes the cutout; rounded-cap overlaps duplicate pixels at elbows/knees (arms extend 65px past joint, legs 105px). Thigh top is duplicated kurta cloth behind kurta_lower (hip hidden under kurta). Kurta cloth behind hands inpainted in kurta_lower. Parent distal to proximal: forearm->upper->torso, shin->thigh, head->torso.",
+  "joints": {
+    "neck": [
+      590,
+      430
+    ],
+    "waist": [
+      595,
+      1060
+    ],
+    "shoulder_right": [
+      420,
+      505
+    ],
+    "elbow_right": [
+      360,
+      820
+    ],
+    "shoulder_left": [
+      798,
+      505
+    ],
+    "elbow_left": [
+      862,
+      830
+    ],
+    "hip_right": [
+      468,
+      1090
+    ],
+    "knee_right": [
+      448,
+      1500
+    ],
+    "hip_left": [
+      688,
+      1090
+    ],
+    "knee_left": [
+      692,
+      1500
+    ]
+  },
+  "layers": [
+    {
+      "name": "leg_right_thigh",
+      "file": "leg_right_thigh.png",
+      "draw_order": 10,
+      "offset": [
+        345,
+        1010
+      ],
+      "size": [
+        217,
+        601
+      ],
+      "pivot_full": [
+        468,
+        1090
+      ],
+      "pivot_local": [
+        123,
+        80
+      ]
+    },
+    {
+      "name": "leg_right_shin",
+      "file": "leg_right_shin.png",
+      "draw_order": 11,
+      "offset": [
+        228,
+        1390
+      ],
+      "size": [
+        328,
+        610
+      ],
+      "pivot_full": [
+        448,
+        1500
+      ],
+      "pivot_local": [
+        220,
+        110
+      ]
+    },
+    {
+      "name": "leg_left_thigh",
+      "file": "leg_left_thigh.png",
+      "draw_order": 12,
+      "offset": [
+        584,
+        1010
+      ],
+      "size": [
+        214,
+        601
+      ],
+      "pivot_full": [
+        688,
+        1090
+      ],
+      "pivot_local": [
+        104,
+        80
+      ]
+    },
+    {
+      "name": "leg_left_shin",
+      "file": "leg_left_shin.png",
+      "draw_order": 13,
+      "offset": [
+        588,
+        1390
+      ],
+      "size": [
+        209,
+        616
+      ],
+      "pivot_full": [
+        692,
+        1500
+      ],
+      "pivot_local": [
+        104,
+        110
+      ]
+    },
+    {
+      "name": "kurta_lower",
+      "file": "kurta_lower.png",
+      "draw_order": 20,
+      "offset": [
+        345,
+        980
+      ],
+      "size": [
+        481,
+        488
+      ],
+      "pivot_full": [
+        595,
+        1060
+      ],
+      "pivot_local": [
+        250,
+        80
+      ]
+    },
+    {
+      "name": "torso_upper",
+      "file": "torso_upper.png",
+      "draw_order": 30,
+      "offset": [
+        384,
+        376
+      ],
+      "size": [
+        468,
+        775
+      ],
+      "pivot_full": [
+        595,
+        1060
+      ],
+      "pivot_local": [
+        211,
+        684
+      ]
+    },
+    {
+      "name": "arm_right_upper",
+      "file": "arm_right_upper.png",
+      "draw_order": 40,
+      "offset": [
+        311,
+        444
+      ],
+      "size": [
+        175,
+        447
+      ],
+      "pivot_full": [
+        420,
+        505
+      ],
+      "pivot_local": [
+        109,
+        61
+      ]
+    },
+    {
+      "name": "arm_right_forearm",
+      "file": "arm_right_forearm.png",
+      "draw_order": 41,
+      "offset": [
+        291,
+        750
+      ],
+      "size": [
+        128,
+        495
+      ],
+      "pivot_full": [
+        360,
+        820
+      ],
+      "pivot_local": [
+        69,
+        70
+      ]
+    },
+    {
+      "name": "arm_left_upper",
+      "file": "arm_left_upper.png",
+      "draw_order": 42,
+      "offset": [
+        730,
+        439
+      ],
+      "size": [
+        193,
+        462
+      ],
+      "pivot_full": [
+        798,
+        505
+      ],
+      "pivot_local": [
+        68,
+        66
+      ]
+    },
+    {
+      "name": "arm_left_forearm",
+      "file": "arm_left_forearm.png",
+      "draw_order": 43,
+      "offset": [
+        735,
+        760
+      ],
+      "size": [
+        188,
+        454
+      ],
+      "pivot_full": [
+        862,
+        830
+      ],
+      "pivot_local": [
+        127,
+        70
+      ]
+    },
+    {
+      "name": "head",
+      "file": "head.png",
+      "draw_order": 50,
+      "offset": [
+        436,
+        96
+      ],
+      "size": [
+        250,
+        377
+      ],
+      "pivot_full": [
+        590,
+        430
+      ],
+      "pivot_local": [
+        154,
+        334
+      ]
+    }
+  ],
+  "full": {
+    "file": "full.png",
+    "offset": [
+      228,
+      96
+    ],
+    "size": [
+      695,
+      1910
+    ]
+  }
+}

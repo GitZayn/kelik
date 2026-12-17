@@ -1952,7 +1952,10 @@ function placeholderSvg(ctx, alt, index = 0) {
         .slice(0, 2)
         .map((w) => w.charAt(0).toUpperCase())
         .join("");
-    const label = alt.length > 60 ? `${alt.slice(0, 57)}...` : alt;
+    // Subject text stays in the HTML alt/TODO, never painted
+    // into the artwork — as a hero background it overlapped the
+    // headline (Zain gym screenshot 2026-12-17).
+    void alt;
     // Each generated artwork differs (gradient direction, accent
     // shapes) so sections do not repeat one placeholder image.
     const stops = [
@@ -1974,7 +1977,6 @@ function placeholderSvg(ctx, alt, index = 0) {
         `  <path d="M0 680 L420 470 L760 640 L1200 450 L1200 900 L0 900 Z" fill="#0B1220" opacity="0.42"/>`,
         `  <path d="M0 900 L520 620 L680 620 L1200 900 Z" fill="#0B1220" opacity="0.55"/>`,
         `  <text x="600" y="430" font-family="Arial, sans-serif" font-size="190" font-weight="bold" fill="#FFFFFF" opacity="0.92" text-anchor="middle">${escXml(initials)}</text>`,
-        `  <text x="600" y="510" font-family="Arial, sans-serif" font-size="34" fill="#FFFFFF" text-anchor="middle">${escXml(label)}</text>`,
         `  <text x="600" y="830" font-family="Arial, sans-serif" font-size="24" fill="#FFFFFF" opacity="0.75" text-anchor="middle">Generated artwork — replace with a real photo when available</text>`,
         `</svg>`,
         ``,
