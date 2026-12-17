@@ -144,7 +144,7 @@ describe("API key saved in Settings (local only)", () => {
 });
 
 describe("mouse control", () => {
-  it("physical PC mouse is scope-locked in 3.20.51: honest next-update, no spawn", async () => {
+  it("physical PC mouse runs since scope lock lifted 2026-12-17", async () => {
     const run = async (request: string) => {
       const ran: string[] = [];
       const r = await executePlan({ kind: "mouse", request, target: request }, {
@@ -161,8 +161,8 @@ describe("mouse control", () => {
     };
     for (const req of ["click", "double click", "scroll down", "move the mouse to the centre"]) {
       const { r, script } = await run(req);
-      expect(r.message).toContain("next update");
-      expect(script).toBe("");
+      expect(r.message).not.toContain("next update");
+      expect(script.length).toBeGreaterThan(0); // real mouse script spawned
     }
     expect(parseVoiceIntent("scroll down").kind).toBe("mouse");
     expect(parseVoiceIntent("move the mouse to the centre").kind).toBe("mouse");

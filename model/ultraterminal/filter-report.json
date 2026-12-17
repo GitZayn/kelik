@@ -1,0 +1,38 @@
+{
+ "kept": 913,
+ "train": 821,
+ "test": 92,
+ "stats": {
+  "total": 3923,
+  "lic:MIT": 765,
+  "adm:None": 1892,
+  "excl_not_admissible": 1892,
+  "adm:False": 1114,
+  "excl_usage": 1114,
+  "adm:True": 917,
+  "excl_kaggle": 4,
+  "lic:Apache-2.0": 1881,
+  "lic:ODC-By-1.0": 486,
+  "lic:BSD-3-Clause": 209,
+  "lic:BSD-2-Clause": 41,
+  "lic:CC-BY-4.0 (KL3M Data Project, ALEA Institute); the filings are public records; original task material": 8,
+  "lic:FDIC BankFind data: US Government work, public domain (https://www.fdic.gov/about/website-policies); SEC filing text: CC-BY-4.0 (KL3M Data Project, ALEA Institute); the filings are public records": 2,
+  "lic:U.S. Government works (BLS, Census Bureau), public domain. Original task adaptation.": 34,
+  "lic:CC-BY-4.0 (KL3M Data Project, ALEA Institute); the filings are public records": 5,
+  "lic:CC-BY-4.0": 431,
+  "lic:SEC filings (public records) via the CC0 Hub compilation; original task adaptation": 9,
+  "lic:public domain, US Government works (Census Bureau: https://www.census.gov/about/policies/open-gov/open-data.html; BEA: https://www.bea.gov/open-data; BLS: https://www.bls.gov/opub/copyright-information.htm)": 4,
+  "lic:CC-BY-SA-4.0": 45,
+  "lic:public domain, US Government work (FTA National Transit Database, https://www.transit.dot.gov/ntd)": 3
+ },
+ "pools": {
+  "mimo_cyber": 251,
+  "termgrade": 144,
+  "mimo_code": 249,
+  "mimo_terminal": 29,
+  "tmax_13k": 146,
+  "frontier_synth": 84,
+  "seta_env": 6,
+  "traj2envs_rl": 4
+ }
+}

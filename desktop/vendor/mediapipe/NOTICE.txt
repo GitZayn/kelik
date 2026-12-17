@@ -1,0 +1,12 @@
+Local pose detection uses MediaPipe Pose Landmarker (lite) via
+@mediapipe/tasks-vision 0.10.14, bundled in this installer so it
+works offline with no cloud vision cap.
+MediaPipe is licensed under the Apache License 2.0
+(see LICENSE-mediapipe.txt). Model: pose_landmarker_lite.task
+(float16) from Google's MediaPipe model storage.
+No frames leave the PC for local detection.
+
+Face expression uses MediaPipe Face Landmarker (float16) from the
+same Google MediaPipe model storage, Apache License 2.0, bundled
+for offline use. Blendshapes are read locally; no face data leaves
+the PC and nobody is identified.
