@@ -101,6 +101,7 @@ export { type KnownPages } from "./semantic.js";
 export { seedRecords, validateRecordValues } from "./data/schema.js";
 export { formConfig, proofFormsClaim, destinationsAttr, type FormConfig, type FormDestination, type ProofFormsClaim } from "./forms.js";
 export { applyEdits, applyFix } from "./fixes.js";
+export { reviewProject, fixProject, proofProject, detectStacks, type ReviewReport, type ReviewFinding, type FixResult, type ProofResult } from "./review.js";
 export {
   createRegistry,
   type KelikPlugin,

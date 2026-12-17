@@ -723,10 +723,21 @@ export function parseDesignDirection(brief) {
     ].join(" ").toLowerCase();
     const style = DESIGN_STYLES.find((st) => text.includes(`${st.label.toLowerCase()} style`) || text.includes(st.id.replace(/-/g, " ")));
     const paletteName = Object.keys(DESIGN_PALETTES).find((name) => text.includes(name))
-        ?? (text.includes("black and red") ? "black and white with red" : undefined);
+        // Colour lists in any order/language mix: "black white aur
+        // red colours" is the black/white/red palette (Zain PC
+        // 2026-12-17 — exact-phrase-only parsing dropped it).
+        ?? (/\bblack\b[^.;]*\bwhite\b[^.;]*\bred\b/.test(text) || text.includes("black and red")
+            ? "black and white with red" : undefined)
+        ?? (/\bnavy\b[^.;]*\bamber\b/.test(text) ? "navy and amber" : undefined)
+        ?? (/\bcharcoal\b[^.;]*\blime\b/.test(text) ? "charcoal and lime" : undefined)
+        ?? (/\bteal\b[^.;]*\bcoral\b/.test(text) ? "teal and coral" : undefined);
+    // Page focus is a singular design lead ("home page, bold
+    // style"). A page LIST ("Home, Classes, Trainers, Pricing
+    // aur Contact pages hon") is not a focus — plural "pages"
+    // must never substring-match "contact page".
     const pageFocus = Object.keys(DESIGN_PAGE_FOCUS)
         .sort((a, b) => b.length - a.length)
-        .find((name) => text.includes(name));
+        .find((name) => new RegExp(`\\b${name.replace(/ /g, "\\s+")}(?!s\\b)`).test(text));
     return {
         ...(style ? { style } : {}),
         ...(paletteName ? { paletteName, palette: { ...DESIGN_PALETTES[paletteName] } } : {}),
