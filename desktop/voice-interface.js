@@ -259,12 +259,26 @@ export function parseCombinedPlayQuery(text) {
  */
 export function parseCombinedSiteAction(text) {
     const t = String(text ?? "").trim();
-    const openClause = /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b[^.]*\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\b/i.test(t)
-        || /\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(t);
+    const openClause = /\b(open|kholo|khol do|khol kar|khol ke|launch|go to)\b[^.]*\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm)\b/i.test(t)
+        || /\b(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude|npm)\b[^.]*\b(kholo|khol do|open karo)\b/i.test(t);
     if (!openClause)
         return null;
     if (/\b(kaise|kese|how (do|to|can)|kyun|why)\b/i.test(t))
         return null;
+    // Find-and-open an item on the site (Zain PC 2026-12-17:
+    // "open vercel and find kelik project and open" stopped at
+    // "Already on Vercel"): opening is step one, then click the
+    // named project/repo/item by its visible text.
+    const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(t)
+        || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(t);
+    if (findItem) {
+        const name = findItem[1].trim().toLowerCase()
+            .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
+            .replace(/^\S+\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/, "")
+            .replace(/\s+(and|aur)$/, "").trim();
+        if (name)
+            return { kind: "mouse", target: `click ${name}` };
+    }
     // Type into the site search box, step by step.
     const typeSearch = /\btype\s+(.+?)\s+in(?:to)?\s+(?:the\s+)?search(?:\s+(?:box|bar))?\s*$/i.exec(t)
         || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)\s*$/i.exec(t);
@@ -732,6 +746,9 @@ export function isEverydayCommand(raw) {
     if (parseRememberCommand(raw) || knowledgeRoute(raw) || parseWorkCommand(raw) || parseLeadsCommand(raw))
         return true;
     const plan = parseVoiceIntent(raw);
+    // Feelings-only venting ("yar aj thak gaya hun") is NOT an
+    // everyday command: a configured brain answers it richer,
+    // with the local conversation reply as offline fallback.
     if (plan.kind === "conversation" && /\b(thak gaya|thak gayi|udaas|bore ho raha|tension|pareshan|feel sad|feel tired|feel lonely)\b/i.test(raw)
         && !/\b(kese ho|kaise ho|how are you|salam|hello|shukriya|thanks|joke|hasao)\b/i.test(raw))
         return false;
@@ -837,7 +854,7 @@ export function parseVoiceIntent(raw) {
     // Decision routing wins for PC work the old rules sent to
     // chat/search: files/programs/system run via hidden terminal.
     if (route.surface === "pc-terminal"
-        && ["greeting", "question", "unknown", "search-web", "conversation"].includes(plan.kind)) {
+        && ["greeting", "question", "unknown", "search-web", "conversation", "open-app"].includes(plan.kind)) {
         plan = { ...plan, kind: "pc-terminal", target: plan.request,
             scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
             summary: isRomanUrdu(plan.request)
@@ -1374,12 +1391,25 @@ function parseVoiceIntentInner(raw) {
                 : "Opening the site, then I'll do it step by step with the mouse.",
             reason: "Combined site+action: visible steps, never open-only partial done." };
     }
+    // "open chrome and use chatgpt" (Zain PC): Chrome is the
+    // destination, ChatGPT is the site — never an app named
+    // "Chrome and use chatgpt" sent to the terminal.
+    const chromeSite = /^(?:open|launch|start)\s+(?:google\s+)?chrome\s+(?:and\s+)?(?:use|open|go to|kholo)?\s*(chatgpt|claude|vercel|github|gitlab|youtube|gmail|facebook|instagram|tiktok|netflix|spotify web|whatsapp web|google drive|google calendar|google)\b/i.exec(text)
+        || /^(?:google\s+)?chrome\s+(?:kholo|khol do|open karo)\s+(?:aur\s+)?(chatgpt|claude|vercel|github|youtube|gmail|facebook|instagram)\b/i.exec(text);
+    if (chromeSite) {
+        const siteUrls = { chatgpt: "https://chatgpt.com", claude: "https://claude.ai", vercel: "https://vercel.com", github: "https://github.com", gitlab: "https://gitlab.com", youtube: "https://www.youtube.com", gmail: "https://mail.google.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", tiktok: "https://www.tiktok.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "whatsapp web": "https://web.whatsapp.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com", google: "https://www.google.com" };
+        const site = chromeSite[1].toLowerCase();
+        return { kind: "open-website", request, target: siteUrls[site], destination: "chrome",
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: `Opening ${chromeSite[1]} in your Chrome.`,
+            reason: "Open Chrome and use a named site: Chrome is destination, site is target." };
+    }
     const webService = /^(open|kholo|launch|go to)\s+(google images|google drive|google calendar|vercel|github|gitlab|npm|stack overflow|chatgpt|claude|tiktok|youtube|facebook|instagram|whatsapp web|gmail|geo news|twitter|x|linkedin|netflix|spotify web|google)\b/i.exec(text);
     // A second action after the service ("open youtube and
     // subscribe") is not done by opening alone — let the rules
     // below run that action instead of claiming open = done.
     const webRemainder = webService ? text.slice(webService[0].length) : "";
-    const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
+    const webSecondAction = /\b(and|aur)\b[^.]*\b(play|search|click|find|dhundo|dhund|open|kholo|subscribe|fill|type|add|likho|chalao|lagao|scroll|watch|sign in|log in|register|sign up|form|send|bhejo|bhar)\b/i.test(webRemainder);
     if (webService && !webSecondAction && !/\b(in|on)\s+(youtube|spotify)\b/i.test(text) && !/\b(pc|computer|installed|app on|desktop app)\b/i.test(text)) {
         const urls = { vercel: "https://vercel.com", github: "https://github.com", gitlab: "https://gitlab.com", npm: "https://www.npmjs.com", "stack overflow": "https://stackoverflow.com", chatgpt: "https://chatgpt.com", claude: "https://claude.ai", tiktok: "https://www.tiktok.com", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", "whatsapp web": "https://web.whatsapp.com", gmail: "https://mail.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com", "geo news": "https://www.geo.tv", twitter: "https://x.com", x: "https://x.com", linkedin: "https://www.linkedin.com", netflix: "https://www.netflix.com", "spotify web": "https://open.spotify.com", "google images": "https://images.google.com", google: "https://www.google.com" };
         const svcName = webService[2].toLowerCase();
@@ -1431,6 +1461,18 @@ function parseVoiceIntentInner(raw) {
     // Chrome named around it is only the destination:
     // "chrome mein youtube search karo", "youtube search karo
     // chrome mein", "search youtube in my chrome".
+    // "search vercel and open vercel": the goal is opening the
+    // named site itself, not reading Google results about it.
+    const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(text);
+    if (searchOpen) {
+        const urls2 = { vercel: "https://vercel.com", github: "https://github.com", gitlab: "https://gitlab.com", chatgpt: "https://chatgpt.com", claude: "https://claude.ai", youtube: "https://www.youtube.com", facebook: "https://www.facebook.com", instagram: "https://www.instagram.com", gmail: "https://mail.google.com", tiktok: "https://www.tiktok.com", netflix: "https://www.netflix.com", linkedin: "https://www.linkedin.com" };
+        const svc2 = searchOpen[1].toLowerCase();
+        return { kind: "open-website", request, target: urls2[svc2],
+            ...(/\bchrome\b/i.test(text) ? { destination: "chrome" } : {}),
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: `Opening ${searchOpen[1]} for you.`,
+            reason: "Search-and-open a named site: open the site itself." };
+    }
     const svcText = text
         .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/gi, " ")
         .replace(/\bchrome\s+(pe|par|mein|main|me)\b/gi, " ")
@@ -3367,6 +3409,177 @@ var tr=document.getElementById("testRow"),sb=document.getElementById("chatSideba
     var btn=document.getElementById("themeBtn");if(btn)btn.onclick=function(){var next=document.body.classList.contains("light")?"dark":"light";try{localStorage.setItem("kelik-theme",next)}catch(e){}apply(next)};
   })();
 </script>
+<!-- kelik-library-v1 : Library tab, sent + received images gallery (Zain) -->
+<style>
+#kelikLibrary{position:fixed;inset:0;z-index:70;background:#0b0b0c;color:#f5f5f2;display:none;flex-direction:column;font-family:inherit}
+#kelikLibrary.open{display:flex}
+body.light #kelikLibrary{background:#f7f3ea;color:#17352b}
+#kelikLibrary .libHead{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid rgba(140,140,140,.35);flex-wrap:wrap}
+#kelikLibrary .libHead h2{margin:0;font-size:20px;flex:0 0 auto}
+#kelikLibrary .libBack,#kelikLibrary .libFilter{border:1px solid rgba(140,140,140,.5);background:transparent;color:inherit;border-radius:999px;padding:8px 14px;cursor:pointer;font:inherit}
+#kelikLibrary .libFilter.on{background:#1d5c43;color:#fff;border-color:#1d5c43}
+#kelikLibrary input[type=search],#kelikLibrary input[type=date]{border:1px solid rgba(140,140,140,.5);background:transparent;color:inherit;border-radius:999px;padding:8px 14px;font:inherit;min-width:0}
+#kelikLibrary input[type=search]{flex:1 1 160px}
+#kelikLibrary .libGrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;padding:16px;align-content:start}
+#kelikLibrary .libCard{border:1px solid rgba(140,140,140,.35);border-radius:14px;overflow:hidden;cursor:pointer;background:rgba(140,140,140,.08);padding:0;text-align:left;color:inherit;font:inherit}
+#kelikLibrary .libCard img{display:block;width:100%;height:140px;object-fit:cover}
+#kelikLibrary .libMeta{padding:8px 10px;font-size:12px;line-height:1.45}
+#kelikLibrary .libBadge{display:inline-block;border-radius:999px;padding:1px 8px;font-weight:700;background:#1d5c43;color:#fff}
+#kelikLibrary .libBadge.sent{background:#c2410c}
+#kelikLibrary .libName{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+#kelikLibrary .libEmpty{grid-column:1/-1;text-align:center;opacity:.75;padding:48px 16px}
+#kelikLibView{position:fixed;inset:0;z-index:90;background:rgba(5,10,8,.94);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;color:#fff}
+#kelikLibView.open{display:flex}
+#kelikLibView img{max-width:100%;max-height:76vh;object-fit:contain;border-radius:12px}
+#kelikLibView .libViewMeta{font-size:13px;opacity:.9;text-align:center;max-width:720px;overflow-wrap:anywhere}
+#kelikLibView .libViewBtns{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#kelikLibView button,#kelikLibView a{border:1px solid rgba(255,255,255,.5);background:transparent;color:#fff;border-radius:999px;padding:9px 18px;cursor:pointer;font:inherit;text-decoration:none}
+@media(max-width:520px){#kelikLibrary .libGrid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));padding:12px;gap:10px}#kelikLibrary .libCard img{height:110px}}
+</style>
+<div id="kelikLibrary" role="dialog" aria-label="Library">
+  <div class="libHead">
+    <button class="libBack" id="libBack" type="button">&#8592; Back to chat</button>
+    <h2>Library</h2>
+    <input type="search" id="libSearch" placeholder="Search images" aria-label="Search images">
+    <input type="date" id="libDate" aria-label="Filter by date">
+    <button class="libFilter on" data-libfilter="all" type="button">All</button>
+    <button class="libFilter" data-libfilter="sent" type="button">Sent</button>
+    <button class="libFilter" data-libfilter="received" type="button">Received</button>
+  </div>
+  <div class="libGrid" id="libGrid"></div>
+</div>
+<div id="kelikLibView" role="dialog" aria-label="Image viewer">
+  <img id="libViewImg" alt="Library image, enlarged">
+  <div class="libViewMeta" id="libViewMeta"></div>
+  <div class="libViewBtns">
+    <a id="libDownload" href="#" download="kelik-image.jpg">Download</a>
+    <button id="libDelete" type="button">Delete</button>
+    <button id="libViewClose" type="button">Close</button>
+  </div>
+</div>
+<script>
+(function(){
+if(window.__kelikLibrary)return;window.__kelikLibrary=true;
+var items={},order=[],filter="all",current=null,db=null;
+function deleted(){try{return JSON.parse(localStorage.getItem("kelik-library-deleted")||"{}")}catch(e){return{}}}
+function hash(s){var h=0,i;var sample=s.length+":"+s.slice(0,200)+":"+s.slice(-200);for(i=0;i<sample.length;i++){h=((h<<5)-h+sample.charCodeAt(i))|0}return "img"+(h>>>0).toString(36)+s.length.toString(36)}
+function openDb(cb){if(db)return cb(db);if(!window.indexedDB)return cb(null);
+  var r=indexedDB.open("kelik-library",1);
+  r.onupgradeneeded=function(){r.result.createObjectStore("images",{keyPath:"id"})};
+  r.onsuccess=function(){db=r.result;cb(db)};r.onerror=function(){cb(null)}}
+function persist(it){openDb(function(d){if(!d){try{var all=JSON.parse(localStorage.getItem("kelik-library")||"[]");all=all.filter(function(x){return x.id!==it.id});all.push(it);localStorage.setItem("kelik-library",JSON.stringify(all.slice(-60)))}catch(e){}return}
+  try{d.transaction("images","readwrite").objectStore("images").put(it)}catch(e){}})}
+function unpersist(id){openDb(function(d){if(d){try{d.transaction("images","readwrite").objectStore("images").delete(id)}catch(e){}}
+  try{var all=JSON.parse(localStorage.getItem("kelik-library")||"[]");localStorage.setItem("kelik-library",JSON.stringify(all.filter(function(x){return x.id!==id})))}catch(e){}})}
+function add(src,dir,name,caption,at){
+  if(!src||typeof src!=="string")return;
+  if(!(src.indexOf("data:image/")===0||src.indexOf("http://")===0||src.indexOf("https://")===0||src.indexOf("blob:")===0))return;
+  if(/kelik-mascot|favicon|android-chrome|apple-touch/.test(src))return;
+  var id=dir+"-"+hash(src);
+  if(deleted()[id]||items[id])return;
+  var it={id:id,src:src,dir:dir==="sent"?"sent":"received",name:String(name||"kelik-image.jpg").slice(0,120),
+    caption:String(caption||"").slice(0,300),at:at||Date.now()};
+  items[id]=it;order.push(id);persist(it);
+  if(document.getElementById("kelikLibrary").classList.contains("open"))render();
+}
+window.kelikLibraryAdd=add;
+function load(cb){openDb(function(d){
+  if(!d){try{JSON.parse(localStorage.getItem("kelik-library")||"[]").forEach(function(it){if(it&&it.src&&!items[it.id]){items[it.id]=it;order.push(it.id)}})}catch(e){}return cb()}
+  try{var req=d.transaction("images","readonly").objectStore("images").getAll();
+    req.onsuccess=function(){(req.result||[]).forEach(function(it){if(it&&it.src&&!items[it.id]){items[it.id]=it;order.push(it.id)}});cb()};
+    req.onerror=function(){cb()}}catch(e){cb()}})}
+function fmtDate(at){try{return new Date(at).toLocaleString()}catch(e){return ""}}
+function dayKey(at){var d=new Date(at);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function render(){
+  var grid=document.getElementById("libGrid");if(!grid)return;
+  var q=(document.getElementById("libSearch").value||"").toLowerCase();
+  var day=document.getElementById("libDate").value||"";
+  var list=order.map(function(id){return items[id]}).filter(Boolean)
+    .sort(function(a,b){return b.at-a.at})
+    .filter(function(it){return filter==="all"||it.dir===filter})
+    .filter(function(it){return !day||dayKey(it.at)===day})
+    .filter(function(it){return !q||(it.name+" "+it.caption+" "+it.dir+" "+fmtDate(it.at)).toLowerCase().indexOf(q)>=0});
+  grid.innerHTML="";
+  if(!list.length){var e=document.createElement("div");e.className="libEmpty";
+    e.textContent="No images yet. Images you send and images Kelik sends will appear here.";
+    grid.appendChild(e);return}
+  list.forEach(function(it){
+    var card=document.createElement("button");card.className="libCard";card.type="button";
+    card.setAttribute("data-lib-id",it.id);
+    var img=document.createElement("img");img.src=it.src;img.alt=it.name;img.loading="lazy";
+    var meta=document.createElement("div");meta.className="libMeta";
+    var badge=document.createElement("span");badge.className="libBadge"+(it.dir==="sent"?" sent":"");
+    badge.textContent=it.dir==="sent"?"Sent":"Received";
+    var nm=document.createElement("span");nm.className="libName";nm.textContent=it.name;
+    var dt=document.createElement("span");dt.textContent=fmtDate(it.at);
+    meta.appendChild(badge);meta.appendChild(nm);meta.appendChild(dt);
+    card.appendChild(img);card.appendChild(meta);
+    card.onclick=function(){view(it)};
+    grid.appendChild(card);
+  });
+}
+function view(it){current=it;
+  document.getElementById("libViewImg").src=it.src;
+  document.getElementById("libViewMeta").textContent=
+    (it.dir==="sent"?"Sent":"Received")+" · "+fmtDate(it.at)+" · "+it.name+(it.caption?" · "+it.caption:"");
+  var dl=document.getElementById("libDownload");dl.href=it.src;dl.download=it.name||"kelik-image.jpg";
+  document.getElementById("kelikLibView").classList.add("open");}
+function closeView(){document.getElementById("kelikLibView").classList.remove("open");current=null}
+function harvestDom(root){
+  (root||document).querySelectorAll(".bubble img, #chat img, #log img").forEach(function(img){
+    var src=img.getAttribute("src")||"";if(!src)return;
+    var bubble=img.closest?img.closest(".bubble"):null;
+    var dir=bubble&&bubble.classList.contains("user")?"sent":"received";
+    var nameEl=bubble?bubble.querySelector(".attachedName"):null;
+    add(src,dir,nameEl?nameEl.textContent:(img.alt||"kelik-image.jpg"),bubble?bubble.textContent.slice(0,200):"");
+  });
+}
+function harvestDesktopChats(){
+  if(location.protocol==="file:")return;
+  fetch("/api/chats").then(function(r){return r.ok?r.json():null}).then(function(d){
+    if(!d||!Array.isArray(d.chats))return;
+    d.chats.slice(0,50).forEach(function(c){
+      var id=c.id||c.chatId;if(!id)return;
+      fetch("/api/chats/"+encodeURIComponent(id)).then(function(r){return r.ok?r.json():null}).then(function(dd){
+        var turns=dd&&dd.chat&&dd.chat.turns;if(!Array.isArray(turns))return;
+        turns.forEach(function(t){if(t&&t.image&&t.image.dataUrl)
+          add(t.image.dataUrl,t.role==="user"?"sent":"received",t.image.name||"kelik-image.jpg",t.text||"",t.at||undefined)});
+      }).catch(function(){});
+    });
+  }).catch(function(){});
+}
+function openLibrary(){
+  document.body.classList.remove("sidebar-open");
+  document.getElementById("kelikLibrary").classList.add("open");
+  load(function(){harvestDom();harvestDesktopChats();render();setTimeout(render,600)});
+}
+window.kelikOpenLibrary=openLibrary;
+["tabLibrary","navLibrary"].forEach(function(id){var el=document.getElementById(id);
+  if(el)el.onclick=function(e){e.preventDefault();openLibrary()}});
+document.getElementById("libBack").onclick=function(){
+  document.getElementById("kelikLibrary").classList.remove("open")};
+document.getElementById("libSearch").addEventListener("input",render);
+document.getElementById("libDate").addEventListener("change",render);
+document.querySelectorAll("[data-libfilter]").forEach(function(b){
+  b.onclick=function(){filter=b.getAttribute("data-libfilter");
+    document.querySelectorAll("[data-libfilter]").forEach(function(x){x.classList.toggle("on",x===b)});render()}});
+document.getElementById("libViewClose").onclick=closeView;
+document.getElementById("libDelete").onclick=function(){if(!current)return;
+  var del=deleted();del[current.id]=Date.now();
+  try{localStorage.setItem("kelik-library-deleted",JSON.stringify(del))}catch(e){}
+  unpersist(current.id);delete items[current.id];
+  order=order.filter(function(id){return id!==current.id});
+  closeView();render()};
+document.addEventListener("keydown",function(e){if(e.key==="Escape"){closeView();
+  document.getElementById("kelikLibrary").classList.remove("open")}});
+load(function(){harvestDom();harvestDesktopChats()});
+if(window.MutationObserver){var pending=false;
+  new MutationObserver(function(){if(pending)return;pending=true;
+    setTimeout(function(){pending=false;harvestDom()},400)})
+    .observe(document.body,{childList:true,subtree:true})}
+})();
+</script>
+
 </body>
 </html>`;
 }

@@ -128,6 +128,12 @@
       if (alt) return alt.slice(0, 160);
       var type = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
       if ((type === "submit" || type === "button") && clean(el.value)) return clean(el.value).slice(0, 160);
+      var clsName = String(el.className || "");
+      if (/ad-overlay-close/.test(clsName)) return "Close ad";
+      if (/skip-ad|ad-skip/.test(clsName)) {
+        var sv = clean(el.innerText || "");
+        return /^skip in/i.test(sv) ? sv.slice(0, 160) : "Skip ad";
+      }
       var visible = clean(el.innerText || "");
       if (visible && visible.length <= 160) return visible;
       var title = clean(el.getAttribute && el.getAttribute("title"));
@@ -271,6 +277,7 @@
     // Viewport + task slice, DOM order inside each band.
     var hintWords = taskHint.split(/[^a-z0-9]+/).filter(function (w) { return w.length > 2; });
     var band = function (item) {
+      if (/^(skip( ad| ads)?|close ad|mute|unmute)\b/i.test(item.name)) return 0;
       var inView = item.rect.bottom > 0 && item.rect.top < innerHeight
         && item.rect.right > 0 && item.rect.left < innerWidth;
       item.inViewport = inView;
@@ -373,6 +380,49 @@
     } catch (e) {}
     var login = elements.some(function (e) { return e.type === "password"; });
 
+    // YouTube ad state (Zain: video mein ad skip nahi hota):
+    // semantic blocker only — player classes are read here in
+    // the page, never exposed to the model. Skip is clicked
+    // only when YouTube itself shows the button; no adblock
+    // bypass, no seeking past an unskippable ad.
+    var adState = null;
+    try {
+      var player = document.querySelector("#movie_player, .html5-video-player");
+      var vid = document.querySelector("video");
+      var pcls = player ? String(player.className || "") : "";
+      var adShowing = /\bad-(showing|interrupting)\b/.test(pcls);
+      var visEl = function (el) {
+        if (!el) return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !isHiddenStyle(el, window);
+      };
+      var skipBtn = document.querySelector(
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[class*='skip-ad']");
+      var skipVisible = visEl(skipBtn)
+        && !(skipBtn.disabled || skipBtn.getAttribute("aria-disabled") === "true");
+      var adText = "";
+      var adTextEls = document.querySelectorAll(
+        ".ytp-ad-text, .ytp-ad-preview-text, .ytp-ad-simple-ad-badge, .ytp-ad-duration-remaining");
+      for (var a = 0; a < adTextEls.length; a++)
+        if (visEl(adTextEls[a])) adText += " " + clean(adTextEls[a].textContent);
+      var cd = (adText + " " + clean(skipBtn ? skipBtn.innerText : ""))
+        .match(/skip (?:ads? )?in (\d{1,2})/i);
+      var overlayEl = document.querySelector(".ytp-ad-overlay-container, .ytp-ad-image-overlay");
+      var overlayCloseEl = document.querySelector(
+        ".ytp-ad-overlay-close-button, .ytp-ad-overlay-close-container button");
+      if (adShowing || skipVisible || cd || visEl(overlayEl)) {
+        adState = {
+          showing: Boolean(adShowing || skipVisible || cd),
+          skipAvailable: Boolean(skipVisible && !cd),
+          skipInSeconds: cd ? Number(cd[1]) : undefined,
+          overlay: visEl(overlayEl) || undefined,
+          overlayClose: visEl(overlayCloseEl) || undefined,
+          muted: vid ? Boolean(vid.muted) : undefined,
+          remainingSeconds: adShowing && vid && isFinite(vid.duration)
+            ? Math.max(0, Math.round(vid.duration - vid.currentTime)) : undefined,
+        };
+      }
+    } catch (e) { adState = null; }
     var fingerprintText = bodyText;
     var hash = 0;
     for (var f = 0; f < fingerprintText.length; f++) {
@@ -387,7 +437,7 @@
       elements: elements,
       totalElements: deduped.length,
       truncated: deduped.length > elements.length,
-      video: (function () { try { var v = document.querySelector('video'); return v ? { paused: v.paused, currentTime: Math.round(v.currentTime * 10) / 10 } : undefined; } catch (e) { return undefined; } })(),
+      video: (function () { try { var v = document.querySelector('video'); return v ? { paused: v.paused, muted: Boolean(v.muted), currentTime: Math.round(v.currentTime * 10) / 10 } : undefined; } catch (e) { return undefined; } })(),
     settled: settled,
       scrolled: window.scrollY > 40,
       scrollY: Math.round(window.scrollY),
@@ -397,6 +447,7 @@
         cookie: cookie || undefined,
         captcha: captcha || undefined,
         login: login || undefined,
+        ad: adState || undefined,
         canvasCount: canvasCount || undefined,
         videoCount: videoCount || undefined,
         unnamedClickable: unnamedClickable || undefined,

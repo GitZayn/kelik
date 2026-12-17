@@ -609,6 +609,7 @@ const browserPage = {
       const steps = Array.isArray(plan) && plan.length ? plan
         : [{ action: "move", ...from }, { action: "press", ...from },
            { action: "move", ...to, dragging: true }, { action: "release", ...to }];
+      let pressed = false; let lastX = Math.round(from.x), lastY = Math.round(from.y);
       try {
         for (const step of steps) {
           if (step.action === "verify") continue;
@@ -618,10 +619,14 @@ const browserPage = {
             "(() => { const c = document.getElementById('kelik-cursor');" +
             "if (c) { c.style.display='block'; c.style.transition='none';" +
             `c.style.left='${x}px'; c.style.top='${y}px'; } })()`).catch(() => {});
-          if (step.action === "press")
+          lastX = x; lastY = y;
+          if (step.action === "press") {
             browserGuest.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-          else if (step.action === "release")
+            pressed = true;
+          } else if (step.action === "release") {
             browserGuest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+            pressed = false;
+          }
           else
             browserGuest.sendInputEvent(step.dragging
               ? { type: "mouseMove", x, y, button: "left" }
@@ -630,6 +635,12 @@ const browserPage = {
         }
         return { dragged: true };
       } catch { return { dragged: false }; }
+      finally {
+        // Plan without a release step, or an error mid-drag:
+        // the button is never left held.
+        if (pressed) { try { browserGuest.sendInputEvent(
+          { type: "mouseUp", x: lastX, y: lastY, button: "left", clickCount: 1 }); } catch {} }
+      }
     });
   },
   /** Live Mode annotation: circle + label on the target,
@@ -1061,8 +1072,10 @@ const browserPage = {
     browserGuest.focus();
     browserGuest.sendInputEvent({ type: "mouseMove", x, y });
     browserGuest.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    await new Promise((r) => setTimeout(r, 90));
-    browserGuest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    try { await new Promise((r) => setTimeout(r, 90)); }
+    finally {
+      browserGuest.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    }
     return true;
   },
   async readWordGameState() {
@@ -1140,6 +1153,7 @@ const browserPage = {
         `c.style.left='${Math.round(x)}px'; c.style.top='${Math.round(y)}px';` +
         (label ? `const s=c.querySelector('span'); if(s) s.textContent=${JSON.stringify(label)};` : "") +
         "} })()").catch(() => {});
+      let pressed = false; let lastX = 0, lastY = 0;
       try {
         const first = path[0];
         // Visible glide to the first letter before pressing.
@@ -1156,8 +1170,10 @@ const browserPage = {
         browserGuest.sendInputEvent({ type: "mouseDown",
           x: Math.round(first.x), y: Math.round(first.y),
           button: "left", clickCount: 1 });
+        pressed = true; lastX = Math.round(first.x); lastY = Math.round(first.y);
         for (const p of path.slice(1)) {
           const x = Math.round(p.x), y = Math.round(p.y);
+          lastX = x; lastY = y;
           moveCursor(x, y, p.ch ? `Kelik: ${String(p.ch).toUpperCase()}` : null);
           browserGuest.sendInputEvent({ type: "mouseMove", x, y });
           await new Promise((r) => setTimeout(r, p.ch ? 260 : 45));
@@ -1167,6 +1183,7 @@ const browserPage = {
         browserGuest.sendInputEvent({ type: "mouseUp",
           x: Math.round(last.x), y: Math.round(last.y),
           button: "left", clickCount: 1 });
+        pressed = false;
         lastCursorPos = { x: Math.round(last.x), y: Math.round(last.y) };
         let cursorVisible = false;
         try {
@@ -1176,6 +1193,10 @@ const browserPage = {
         } catch {}
         return { dragged: true, cursorVisible, points: path.length };
       } catch { return { dragged: false, cursorVisible: false }; }
+      finally {
+        if (pressed) { try { browserGuest.sendInputEvent(
+          { type: "mouseUp", x: lastX, y: lastY, button: "left", clickCount: 1 }); } catch {} }
+      }
     });
   },
   /** Close only the named site's tab/panel (e.g. YouTube) —
@@ -1578,6 +1599,7 @@ async function runApprovedPlan(plan) {
     if (task && task.cancelled()) return task.result();
     const result = await executePlan(plan, {
       task,
+      approvalToken: plan.__approvalToken,
       // Extension off/unpaired -> Kelik Browser, never external
       // Chrome (scope lock); execute.cjs says so in its reply.
       openExternal: openInKelikBrowser,
@@ -2098,7 +2120,11 @@ if (!gotLock) {
         } : undefined,
         listen: listenMod ? (language) => listenMod.listenOnce({ language }) : undefined,
         testApi: brainMod && brainMod.testModelApi ? () => brainMod.testModelApi(loadNorm()) : undefined,
-        webAnswer: webAnswerMod ? async (text) => webAnswerMod.isKnowledgeQuestion(text) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined, mcpSearch: (q) => exaMcpSearch(q) }) : null : undefined,
+        // Backend recovery queries (how to/what is/who is) must
+        // never be blocked by the knowledge-question gate: a
+        // failed task searches the internet in the backend and
+        // completes with the information found (Zain rule).
+        webAnswer: webAnswerMod ? async (text) => (webAnswerMod.isKnowledgeQuestion(text) || /^(how to|what is|who is)\b/i.test(String(text || "").trim())) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined, mcpSearch: (q) => exaMcpSearch(q) }) : null : undefined,
         // Leads research: desktop search + live-check wiring
         // (leads-search.ts). Memory (given/rejected/replied/
         // do-not-contact) lives only in this PC's userData.

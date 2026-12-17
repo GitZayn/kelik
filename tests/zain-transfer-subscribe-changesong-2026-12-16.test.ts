@@ -130,7 +130,7 @@ describe("subscribe click", () => {
   it("extension binds current-page task to existing Kelik tab", () => {
     const bg = read("../extension/background.js");
     expect(bg).toContain("Current-page follow-up");
-    expect(bg).toContain("taskTabs.set(command.taskId, existing.id)");
+    expect(bg).toContain("bindTaskTab(command.taskId, existing.id)");
     expect(bg).toContain("freshTaskTab(command, createUrl)"); // open-first isolation kept
     expect(read("../extension/manifest.json")).toContain('"version": "1.6.4"');
   });

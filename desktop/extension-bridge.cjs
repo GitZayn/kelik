@@ -21,6 +21,7 @@ const { createHash, randomBytes, randomInt, timingSafeEqual } = require("node:cr
 const fs = require("node:fs");
 const path = require("node:path");
 const stepBrowser = require("./step-browser.cjs");
+const guardrails = require("./guardrails.cjs");
 const googleRouting = require("./google-routing.cjs");
 const gameWords = require("./game-words.cjs");
 const wordAdapter = require("./game-words-adapter.cjs");
@@ -76,6 +77,11 @@ function combinedPlayQuery(request) {
 
 
 const NAMED_SITES = [
+  [/\bchatgpt\b/i, "https://chatgpt.com/"],
+  [/\bclaude\b/i, "https://claude.ai/"],
+  [/\bvercel\b/i, "https://vercel.com/"],
+  [/\bgithub\b/i, "https://github.com/"],
+  [/\bgitlab\b/i, "https://gitlab.com/"],
   [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
   [/\bfacebook\b/i, "https://www.facebook.com/"],
   [/\bgmail\b/i, "https://mail.google.com/"],
@@ -161,6 +167,14 @@ function combinedActionPlan(plan) {
     target: cleanCombinedQuery(typeSearch[1]) || typeSearch[1].trim() };
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
+  const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
+    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req);
+  if (findItem) {
+    const name = findItem[1].trim().toLowerCase()
+      .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
+      .replace(/^\S+\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/, "").trim();
+    if (name) return { ...plan, kind: "mouse", target: `click ${name}` };
+  }
   if (/\bclick\b/i.test(req) || /\bscroll\b/i.test(req))
     return { ...plan, kind: "mouse", target: req };
   if (/\b(search|dhundo|dhund)\b/i.test(req))
@@ -456,6 +470,20 @@ function createExtensionBridge(options = {}) {
       && /^accept( all)?( cookies)?$/i.test(String(cmd.label || "").trim())) {
       return { ok: false, verified: false, askUser: true, layer: "none",
         message: "That accepts cookies/tracking, and I never accept that silently. Please choose on the banner yourself, then ask again." };
+    }
+    // Code guardrails: guarded clicks (pay/delete/send/submit…)
+    // and typing into sensitive fields are blocked by the
+    // harness, not by prompt. Approval is one-time, exact-action.
+    if (cmd.type === "click" || cmd.type === "type") {
+      const gate = await guardrails.guardAction(
+        { kind: cmd.type, label: cmd.label, target: cmd.label,
+          field: cmd.field, source: cmd.source, url: cmd.url },
+        { approvalToken: cmd.approvalToken,
+          askApproval: cmd.askApproval || options.askApproval });
+      if (!gate.allowed)
+        return { ok: false, verified: false, askUser: true, blocked: true,
+          needsPermission: Boolean(gate.needsPermission), layer: "none",
+          message: gate.message };
     }
     if (cmd.type === "click" && /\b(not a robot|verify you are human|captcha)\b/i.test(String(cmd.label || ""))) {
       return { ok: false, verified: false, askUser: true, layer: "none",
@@ -801,6 +829,14 @@ function createExtensionBridge(options = {}) {
       }));
     }
     if (plan.kind === "search-web") {
+      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(request);
+      if (searchOpen) {
+        const siteUrl2 = namedSiteFromRequest(`open ${searchOpen[1]}`);
+        if (siteUrl2) {
+          const r2 = await actOwn({ type: "open-url", url: siteUrl2 });
+          return { ok: r2.ok, message: r2.ok ? `Opened ${searchOpen[1]} in your Chrome.` : r2.message };
+        }
+      }
       const q = cleanCombinedQuery(target || request) || cleanDestinationQuery(target || request);
       const typeInPage = /\bsearch\s+(box|bar)\b/i.test(request)
         || /^type\s+.+\s+in(to)?\s+(the\s+)?search/i.test(request);
@@ -931,7 +967,7 @@ function createExtensionBridge(options = {}) {
         // "click sign in in my chrome" -> "sign in";
         // "chrome mein sign in click karo" -> "sign in".
         const label = m[1].toLowerCase()
-          .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(and|aur|phir|then)\s+/, "")
+          .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(and|aur|phir|then)\s+/, "")
           .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
           .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
           .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
@@ -939,8 +975,31 @@ function createExtensionBridge(options = {}) {
           .replace(/\s+(in|on|inside)\s+(the\s+|your\s+)?(kelik browser|browser|this page|the page|page)$/, "")
           .replace(/\s+(button|link)$/, "").replace(/\s+/g, " ").trim();
         if (label && !/^(button|link)$/.test(label)) {
-          const r = await actOwn({ type: "click", label });
-          return { ok: r.ok, message: r.message };
+          let r = await actOwn({ type: "click", label });
+          if (!r.ok) {
+            // Item may be below the fold (project cards): scroll
+            // once and retry the same visible-text click.
+            await actOwn({ type: "scroll", direction: "down" }).catch(() => null);
+            r = await actOwn({ type: "click", label });
+          }
+          if (r.ok) {
+            const after = await stepAdapter.snapshot(label).catch(() => null);
+            const openedItem = after && new RegExp(label.replace(/[^a-z0-9]+/gi, "[-_ ]?"), "i")
+              .test(`${after.url || ""} ${after.title || ""}`);
+            return { ok: true, message: openedItem
+              ? `Opened ${label} in your Chrome.`
+              : r.message,
+              verification: { verified: true, evidence: openedItem
+                ? `after click, tab shows ${label}: ${after.url}` : "click verified by page change" } };
+          }
+          // "click on vercel" while already on vercel.com: no
+          // such control, but the goal state is already true —
+          // say so and ask the next step, never generic fail.
+          const snapNow = await stepAdapter.snapshot(label).catch(() => null);
+          if (snapNow && label && String(snapNow.url || "").toLowerCase().includes(label.replace(/\s+/g, "")))
+            return { ok: true, askUser: true,
+              message: `You're already on ${label} in your Chrome. Which project or page should I open there?` };
+          return { ok: false, message: `I looked on this page but couldn't find "${label}" to click. Nothing was clicked.` };
         }
       }
     }

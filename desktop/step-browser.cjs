@@ -780,6 +780,45 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
   return { ok: false, snap, decisions, ctx,
     message: "I kept reading the screen and trying, but couldn't finish this step by step. The page is on screen — tell me what you see." };
 }
+
+/** YouTube ad state from the snapshot (Zain: "ad skip nh kar
+ * sakta video main"). Sources, strongest first: semantic
+ * blockers.ad from the page (player ad-showing + visible
+ * Skip/countdown/overlay), then visible element names, then
+ * page text on a watch page. A Sponsored listing on results
+ * is NOT a playing ad. Only YouTube's own Skip button is
+ * ever clicked — no adblock bypass, no seek past an ad. */
+function youtubeAdState(snap) {
+  const els = (snap && snap.elements) || [];
+  const blocker = (snap && snap.blockers && snap.blockers.ad) || null;
+  const text = `${(snap && snap.title) || ""} ${(snap && snap.text) || ""}`;
+  const onWatch = /youtube\.com\/(watch|shorts\/)/.test(String((snap && snap.url) || ""));
+  const skip = findElement(snap,
+    [/^skip( ad| ads)?$/, /^skip intro$/], { clickable: true });
+  const countdownEl = els.find((e) => /^skip (ads? )?in \d+/i.test(String(e.name ?? e.text ?? "").trim()));
+  const cdText = text.match(/\bskip (?:ads? )?in (\d{1,2})\b/i);
+  const countdownSeconds = blocker && blocker.skipInSeconds != null
+    ? blocker.skipInSeconds
+    : countdownEl ? Number(String(countdownEl.name ?? countdownEl.text).match(/\d+/)[0])
+    : cdText ? Number(cdText[1]) : null;
+  const overlayClose = findElement(snap, [/^close ad$/], { clickable: true });
+  const overlay = Boolean((blocker && blocker.overlay) || overlayClose);
+  const mute = findElement(snap, [/^mute\b/], { clickable: true });
+  const unmute = findElement(snap, [/^unmute\b/], { clickable: true });
+  const textAd = onWatch
+    && /\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|video will play after ad|ad ends in)\b/i.test(text);
+  const showing = Boolean((blocker && blocker.showing) || skip
+    || countdownSeconds != null || textAd);
+  return { showing, overlay, overlayClose, skip,
+    skipAvailable: Boolean(skip && countdownSeconds == null
+      && !(blocker && blocker.skipAvailable === false && !skip)),
+    countdownSeconds, mute, unmute,
+    muted: snap && snap.video && snap.video.muted != null
+      ? Boolean(snap.video.muted)
+      : blocker && blocker.muted != null ? Boolean(blocker.muted) : null,
+    remainingSeconds: blocker ? blocker.remainingSeconds : undefined };
+}
+
 /** Common unexpected-screen decisions: cookie/popup/captcha/login/ad. */
 function unexpectedScreenDecision(snap, ctx) {
   if (!snap) return { type: "wait", reason: "Page abhi load ho raha hai, screen phir parhta hun." };
@@ -818,19 +857,17 @@ function unexpectedScreenDecision(snap, ctx) {
       reason: "Cookie banner hai lekin reject ka button nahi dikha.",
       message: "A cookie banner is blocking the page and I couldn't find a Reject button, so I stopped instead of accepting tracking for you." };
   }
-  // Ad handling: Sponsored/Ad label, Skip button/countdown.
-  const text = `${snap.title || ""} ${snap.text || ""}`;
-  const skip = findElement(snap,
-    [/^skip( ad| ads)?$/, /^skip ad/, /skip in \d+/], { clickable: true });
-  // A Sponsored listing on a results page is not a playing
-  // ad — waiting for it hung the loop on YouTube results.
-  // Ad wait only on a watch/player page or with skip/countdown.
-  const onWatchPage = /youtube\.com\/watch/.test(String(snap.url || ""));
-  const adLabel = (onWatchPage
-      && (/\b(sponsored|ad\s*·|advertisement|skip ad|your video will begin|ad ends in)\b/i.test(text)
-        || (snap.elements || []).some((e) => /^(sponsored|ad)$/i.test(String(e.name ?? e.text ?? "").trim()))))
-    || /\b(skip ad|your video will begin|ad ends in)\b/i.test(text);
-  if (skip && /skip/i.test(String(skip.name ?? skip.text)) && !/skip in/i.test(String(skip.name ?? skip.text))) {
+  // Ad handling (YouTube): overlay close, Skip button,
+  // countdown wait (muted), verify ad gone before any
+  // "playing" claim. Only the visible Skip button YouTube
+  // itself offers is clicked — never an adblock bypass.
+  const ad = youtubeAdState(snap);
+  if (!ad.overlay) ctx.overlayClosed = false;
+  if (ad.overlay && ad.overlayClose && !ctx.overlayClosed)
+    return { type: "click", element: ad.overlayClose, label: "Close ad",
+      ctx: { overlayClosed: true },
+      reason: "Video par ad ka overlay hai, uska Close button click kar raha hun." };
+  if (ad.showing && ad.skipAvailable && ad.skip) {
     // One click, then WAIT for ad to clear — repeated clicks
     // + scrollIntoView scrolled page and held skip (Zain PC).
     if ((ctx.skipClicks || 0) >= 1 && (ctx.skipWaits || 0) < 3)
@@ -838,18 +875,37 @@ function unexpectedScreenDecision(snap, ctx) {
         reason: "Skip click kar diya, ad clear honay ka wait kar raha hun — scroll ya hold nahi karunga." };
     if ((ctx.skipClicks || 0) >= 3)
       return { type: "wait", ad: true, reason: "Skip teen dafa try kiya, ab ad khatam honay ka wait hai." };
-    return { type: "click", element: skip, label: "Skip ad",
+    return { type: "click", element: ad.skip, label: "Skip ad",
       ctx: { skipClicks: (ctx.skipClicks || 0) + 1, skipWaits: 0 },
-      reason: "Screen par ad hai aur Skip button dikh raha hai, ek click kar raha hun." };
+      reason: "Ad chal raha hai aur Skip button dikh raha hai, ek click kar raha hun." };
   }
-  if (adLabel) {
-    if (ctx.adWaits >= 25) return { type: "fail",
-      reason: "Ad khatam nahi ho raha, gaana confirm nahi kar sakta.",
-      message: "An ad is still playing and I couldn't skip it, so I can't confirm your song is playing yet. It is on screen." };
+  if (ad.showing) {
+    if (ctx.adWaits >= 45) return { type: "fail",
+      reason: "Ad khatam nahi ho raha, video confirm nahi kar sakta.",
+      message: "An ad is still playing and I couldn't skip it, so I can't confirm your video is playing yet. It is on screen." };
+    // Countdown / unskippable: mute the ad (only if sound is
+    // on and we have not muted already); unmuted again below
+    // once the ad clears — user's own mute is never touched.
+    if (ad.mute && ad.muted === false && !ctx.adMuted)
+      return { type: "click", element: ad.mute, label: "Mute",
+        ctx: { adMuted: true },
+        reason: ad.countdownSeconds != null
+          ? `Ad hai, Skip ${ad.countdownSeconds} second mein ayega — tab tak ad ki awaz band kar raha hun.`
+          : "Ad chal raha hai, Skip abhi nahi — ad ki awaz band karke wait kar raha hun." };
     return { type: "wait", ad: true,
-      reason: skip ? "Ad chal raha hai, Skip countdown khatam honay ka wait kar raha hun."
-        : "Ad chal raha hai, skip nahi hai — khatam honay ka wait kar raha hun, gaana abhi confirm nahi karunga." };
+      // A fresh countdown means a NEW ad (double ad): the
+      // next Skip gets its own click budget.
+      ctx: ad.countdownSeconds != null ? { skipClicks: 0, skipWaits: 0 } : undefined,
+      reason: ad.countdownSeconds != null
+        ? `Ad chal raha hai, Skip ${ad.countdownSeconds} second mein ayega, wait kar raha hun.`
+        : ad.remainingSeconds != null
+          ? `Ad chal raha hai, takreeban ${ad.remainingSeconds} second bache hain — khatam honay ka wait hai, video abhi confirm nahi karunga.`
+          : "Ad chal raha hai, Skip nahi dikha — khatam honay ka wait kar raha hun, video abhi confirm nahi karunga." };
   }
+  if (!ad.showing && ctx.adMuted && ad.unmute)
+    return { type: "click", element: ad.unmute, label: "Unmute",
+      ctx: { adMuted: false },
+      reason: "Ad khatam ho gaya, awaz wapas on kar raha hun." };
   const popup = findElement(snap,
     [/^no thanks$/, /^not now$/, /^dismiss$/, /^close$/, /^got it$/],
     { clickable: true });
@@ -1931,7 +1987,9 @@ async function skipAdStepByStep(adapter) {
     const playing = snap.video && snap.video.paused === false;
     const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
-    if (playing || pause)
+    // Ad itself also "plays" with a Pause button — done only
+    // once the ad is verifiably gone from the screen.
+    if (!youtubeAdState(snap).showing && (playing || pause))
       return { type: "done", reason: "Ad nahi hai, video chal raha hai — screen se confirm.",
         message: "Ad skipped — your video is playing now." };
     if (play)
@@ -2097,6 +2155,6 @@ module.exports = {
   findElement, bestVideoElement, visibleSongElement, titleScore, looksLikeLogin,
   classifyAuthForm, classifyAuthScreen, originOf,
   playSongStepByStep, searchStepByStep, gmailComposeStepByStep, facebookPostStepByStep, facebookPostEvidence, readPageStepByStep,
-  runDecisionLoop, unexpectedScreenDecision, screenSummary,
+  runDecisionLoop, unexpectedScreenDecision, youtubeAdState, screenSummary,
   subscribeStepByStep, nextSongStepByStep, registrationStepByStep, googleSignInStepByStep, loginStepByStep, skipAdStepByStep, clickSearchStepByStep, searchValueOk,
 };

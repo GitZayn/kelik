@@ -26,6 +26,7 @@ const { secureCards: defaultSecureCards } = require("./secure-password.cjs");
 const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
+const guardrails = require("./guardrails.cjs");
 const assistant = require("./assistant-features.cjs");
 const twoPlayer = require("./two-player-games.cjs");
 const scene3d = require("./scene3d.cjs");
@@ -1337,6 +1338,16 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const runOnce = async (plan) => {
                 if (task.cancelled()) return task.result();
                 plan.__task = task;
+                // Harness approval token: issued here, in code,
+                // only because the voice permission flow already
+                // got the user's yes for this scoped plan (readyToRun
+                // + scope + not an everyday kind). The model cannot
+                // mint it; executePlan consumes it once.
+                if (plan === turn.plan && plan.scope
+                    && !(voice.NO_PERMISSION_KINDS && voice.NO_PERMISSION_KINDS.has(plan.kind))
+                    && !plan.__approvalToken) {
+                  try { plan.__approvalToken = guardrails.issueApproval(plan); } catch {}
+                }
                 const actionPromise = Promise.resolve().then(() => onApproved(plan));
                 try {
                   // Game sessions legitimately run minutes
@@ -1396,10 +1407,33 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   log: (m) => logError("recovery", new Error(m), "/api/voice"),
                   search: typeof options.webAnswer === "function"
                     ? (q) => options.webAnswer(q, task.signal) : null,
-                  attempt: async (strategy, hint) => {
+                  attempt: async (strategy, hint, context) => {
                     let p = executedPlan;
+                    // Apply backend-search information: if the
+                    // findings name an official URL and the task
+                    // is opening/clicking something, go straight
+                    // to that site instead of repeating the fail.
+                    const foundUrl = hint && (String(hint).match(/https?:\/\/[^\s)]+/) || [])[0];
+                    if (foundUrl && ["open-app", "mouse", "search-web", "unknown"].includes(executedPlan.kind)
+                        && /open|kholo|use|chalao|website|site/i.test(originalText)) {
+                      p = { ...executedPlan, kind: "open-website", target: foundUrl.replace(/[.,;]+$/, ""), destination: "chrome" };
+                    }
                     if (strategy === "alternate" && typeof voice.alternatePlanFor === "function") {
                       p = voice.alternatePlanFor(executedPlan) || executedPlan;
+                    }
+                    // Varied, never identical: a failed PC-terminal
+                    // compound retries as its concrete sub-task;
+                    // a failed open-app naming a site retries as
+                    // open-website in Chrome. Same plan again only
+                    // produced repeated failed terminal panels.
+                    if (p === executedPlan && executedPlan.kind === "pc-terminal"
+                        && /downloads/i.test(originalText) && /bari|largest|biggest/i.test(originalText)) {
+                      p = { ...executedPlan, request: "Downloads mein sab se bari 5 files konsi hain", target: "Downloads mein sab se bari 5 files konsi hain" };
+                    } else if (p === executedPlan && executedPlan.kind === "open-app"
+                        && /chatgpt|claude|vercel|github/i.test(originalText)) {
+                      const site = (originalText.match(/chatgpt|claude|vercel|github/i) || ["chatgpt"])[0].toLowerCase();
+                      const urls = { chatgpt: "https://chatgpt.com", claude: "https://claude.ai", vercel: "https://vercel.com", github: "https://github.com" };
+                      p = { ...executedPlan, kind: "open-website", target: urls[site], destination: "chrome" };
                     }
                     if (hint) p = { ...p, recoveryHint: hint };
                     executedPlan = p;

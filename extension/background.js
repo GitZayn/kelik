@@ -81,6 +81,47 @@ let kelikTabId = null;
 // strip switching changes only what is streamed, never a
 // task's tab. Old tabs are left untouched (not closed).
 const taskTabs = new Map(); // taskId -> tabId
+// Tab ownership must survive MV3 worker sleep (Zain: kaam kar
+// ke us tab ka access chor deta hai): bindings persist in
+// storage and restore on wake, so a follow-up command always
+// reaches the SAME Kelik tab until the task ends or the user
+// takes control / closes the tab.
+let taskTabsRestored = null;
+function persistTaskTabs() {
+  chrome.storage.local.set({ kelikTaskTabs: [...taskTabs.entries()] }).catch(() => {});
+}
+function restoreTaskTabs() {
+  if (!taskTabsRestored) {
+    taskTabsRestored = chrome.storage.local.get(["kelikTaskTabs"])
+      .then((stored) => {
+        for (const [taskId, tabId] of (stored && stored.kelikTaskTabs) || [])
+          if (!taskTabs.has(taskId)) taskTabs.set(taskId, tabId);
+      }).catch(() => {});
+  }
+  return taskTabsRestored;
+}
+function bindTaskTab(taskId, tabId) { taskTabs.set(taskId, tabId); persistTaskTabs(); }
+function unbindTaskTab(taskId) { if (taskTabs.delete(taskId)) persistTaskTabs(); }
+// Mouse press state per tab: a press is ALWAYS released —
+// on up/click, on error, on tab switch/stop, and by a safety
+// timer if the matching up never arrives (click hold fix).
+const pressedTabs = new Map(); // tabId -> {x, y, timer}
+async function releasePress(tabId) {
+  const held = pressedTabs.get(tabId);
+  if (!held) return;
+  pressedTabs.delete(tabId);
+  if (held.timer) clearTimeout(held.timer);
+  try {
+    await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
+      { type: "mouseReleased", x: held.x, y: held.y, button: "left", clickCount: 1 });
+  } catch { /* tab/debugger already gone: nothing held */ }
+}
+function notePress(tabId, x, y) {
+  const old = pressedTabs.get(tabId);
+  if (old && old.timer) clearTimeout(old.timer);
+  const timer = setTimeout(() => { releasePress(tabId).catch(() => {}); }, 1500);
+  pressedTabs.set(tabId, { x, y, timer });
+}
 async function groupKelikTab(tab) {
   try {
     if (!chrome.tabs.group || !chrome.tabGroups) return;
@@ -108,7 +149,7 @@ async function kelikTab(createUrl) {
 }
 async function freshTaskTab(command, url) {
   const tab = await chrome.tabs.create({ url: url || "about:blank", active: true });
-  if (command && typeof command.taskId === "number") taskTabs.set(command.taskId, tab.id);
+  if (command && typeof command.taskId === "number") bindTaskTab(command.taskId, tab.id);
   kelikTabId = tab.id;
   await chrome.storage.local.set({ kelikTabId }).catch(() => {});
   await groupKelikTab(tab);
@@ -118,13 +159,14 @@ async function freshTaskTab(command, url) {
   return tab;
 }
 async function workTab(command, createUrl) {
+  await restoreTaskTabs();
   if (command && command.useCurrentTab) return activeTab();
   if (command && typeof command.taskId === "number") {
     const boundId = taskTabs.get(command.taskId);
     if (boundId != null) {
       const t = await chrome.tabs.get(boundId).catch(() => null);
       if (t) return t;
-      taskTabs.delete(command.taskId);
+      unbindTaskTab(command.taskId);
     }
     // New task that OPENS a site: always a fresh Kelik tab
     // (parallel tasks never share/redo each other's tab).
@@ -138,7 +180,7 @@ async function workTab(command, createUrl) {
     const existing = (mirrorTabId != null
         ? await chrome.tabs.get(mirrorTabId).catch(() => null) : null)
       || await kelikTab(null).catch(() => null);
-    if (existing) { taskTabs.set(command.taskId, existing.id); return existing; }
+    if (existing) { bindTaskTab(command.taskId, existing.id); return existing; }
     return null;
   }
   return kelikTab(createUrl || "about:blank");
@@ -300,6 +342,8 @@ async function startMirror(tabId) {
     tab = await kelikTab("https://www.google.com/");
   }
   if (!tab || tab.id == null) return { ok: false, error: "No Kelik tab in Chrome yet." };
+  if (mirrorTabId != null && mirrorTabId !== tab.id)
+    await releasePress(mirrorTabId).catch(() => {});
   await stopScreencast();
   // Mirror switch only: task tab bindings unchanged, parallel
   // tasks keep working in their own tabs undisturbed.
@@ -327,6 +371,7 @@ async function startMirror(tabId) {
   }
 }
 async function stopMirror() {
+  if (mirrorTabId != null) await releasePress(mirrorTabId).catch(() => {});
   mirrorOn = false;
   await stopScreencast();
   if (mirrorWs) { try { mirrorWs.close(); } catch {} mirrorWs = null; }
@@ -345,11 +390,19 @@ async function mirrorInput(input) {
       if (kind === "move" || kind === "down" || kind === "up" || kind === "click") {
         const type = kind === "move" ? "mouseMoved" : kind === "down" ? "mousePressed"
           : kind === "up" ? "mouseReleased" : "mousePressed";
-        await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
-          { type, x, y, button: kind === "move" ? "none" : "left",
-            clickCount: kind === "move" ? 0 : 1 });
-        if (kind === "click") await chrome.debugger.sendCommand({ tabId },
-          "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+        try {
+          await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
+            { type, x, y, button: kind === "move" ? "none" : "left",
+              clickCount: kind === "move" ? 0 : 1 });
+          if (kind === "down") notePress(tabId, x, y);
+          if (kind === "up") { const h = pressedTabs.get(tabId);
+            if (h && h.timer) clearTimeout(h.timer); pressedTabs.delete(tabId); }
+        } finally {
+          // Click = press + release, even if press throws.
+          if (kind === "click")
+            await chrome.debugger.sendCommand({ tabId },
+              "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }).catch(() => {});
+        }
       } else if (kind === "wheel") {
         await chrome.debugger.sendCommand({ tabId }, "Input.dispatchMouseEvent",
           { type: "mouseWheel", x, y, deltaX: input.deltaX || 0, deltaY: input.deltaY || 0 });
@@ -411,7 +464,7 @@ async function runInTab(command) {
     const title = pick.title || pick.url || host;
     await chrome.tabs.remove(pick.id);
     if (pick.id === kelikTabId) kelikTabId = null;
-    for (const [tid, bound] of taskTabs) if (bound === pick.id) taskTabs.delete(tid);
+    for (const [tid, bound] of taskTabs) if (bound === pick.id) unbindTaskTab(tid);
     postMirrorTabs().catch(() => {});
     return { ok: true, closed: true, title,
       message: `Closed the ${host} tab (“${title}”) only — Chrome and your other tabs are untouched.` };
@@ -443,6 +496,8 @@ async function runInTab(command) {
     const cursorPromise = chrome.tabs.sendMessage(tab.id, { kelikCommand: true,
       command: { type: "word-game-cursor-path", points } }).catch(() => null);
     let attachedHere = false;
+    let pressed = false;
+    let lastPoint = points[points.length - 1];
     try {
       try { await chrome.debugger.attach({ tabId: tab.id }, "1.3"); attachedHere = true; }
       catch { /* already attached (mirror) — reuse */ }
@@ -452,12 +507,17 @@ async function runInTab(command) {
       await send("mouseMoved", points[0], "none");
       await new Promise((r) => setTimeout(r, 500));
       await send("mousePressed", points[0], "left");
-      for (const p of points.slice(1)) {
+      pressed = true; notePress(tab.id, Math.round(points[0].x), Math.round(points[0].y));
+      for (const p of points.slice(1)) { lastPoint = p;
         await send("mouseMoved", p, "left");
         await new Promise((r) => setTimeout(r, p.ch ? 240 : 40));
       }
       await new Promise((r) => setTimeout(r, 200));
       await send("mouseReleased", points[points.length - 1], "left");
+      pressed = false;
+      const held = pressedTabs.get(tab.id);
+      if (held && held.timer) clearTimeout(held.timer);
+      pressedTabs.delete(tab.id);
       const ack = await cursorPromise;
       return { ok: true, dragged: true,
         cursorVisible: Boolean(ack && ack.cursorVisible) };
@@ -465,8 +525,14 @@ async function runInTab(command) {
       return { ok: false, dragged: false,
         error: `Chrome mein drag nahi ho saka (${String((e && e.message) || e).slice(0, 100)})` };
     } finally {
-      if (attachedHere && !mirrorAttached)
-        await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
+      // Never leave the button held, even on error/timeout.
+      if (pressed) await releasePress(tab.id).catch(() => {});
+      // Keep debugger access on Kelik's own task tab until the
+      // task ends or the user takes control — detaching after
+      // every drag dropped access to the tab (Zain). The
+      // attachment ends on tab close / Chrome detach / mirror
+      // stop, not after each piece of work.
+      void attachedHere; void lastPoint;
     }
   }
   const wt = await workTab(command, null).catch(() => null);
@@ -657,7 +723,7 @@ async function pollLoop() {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => { frameSnapshots.delete(tabId); if (tabId === kelikTabId) kelikTabId = null;
-  for (const [tid, bound] of taskTabs) if (bound === tabId) taskTabs.delete(tid); });
+  for (const [tid, bound] of taskTabs) if (bound === tabId) unbindTaskTab(tid); });
 // Pairing persistence: token in chrome.storage.local survives
 // Chrome restart + extension update. MV3 workers sleep, so an
 // alarm wakes us to reconnect by itself — no new code, ever,

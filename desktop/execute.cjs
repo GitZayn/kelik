@@ -20,6 +20,7 @@ const gameWords = require("./game-words.cjs");
 const gameJigsaw = require("./game-jigsaw.cjs");
 const skydive = require("./skydive.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
+const guardrails = require("./guardrails.cjs");
 let liveModeOn = false;
 const liveOverride = skydive.createOverride();
 const os = require("node:os");
@@ -168,6 +169,10 @@ function combinedPlayQuery(request) {
 
 
 const NAMED_SITES = [
+  [/\bchatgpt\b/i, "https://chatgpt.com/"],
+  [/\bclaude\b/i, "https://claude.ai/"],
+  [/\bvercel\b/i, "https://vercel.com/"],
+  [/\bgithub\b/i, "https://github.com/"],
   [/\byoutube|you tube\b/i, "https://www.youtube.com/"],
   [/\bfacebook\b/i, "https://www.facebook.com/"],
   [/\bgmail\b/i, "https://mail.google.com/"],
@@ -287,6 +292,14 @@ function combinedActionPlan(plan) {
     target: cleanQuery(typeSearch[1]) || typeSearch[1].trim() };
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
+  const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
+    || /\b(.+?)\s+(?:project|repo|repository)\s+(?:dhundo|dhund|find)\b/i.exec(req);
+  if (findItem) {
+    const name = findItem[1].trim().toLowerCase()
+      .replace(/^(open|kholo|khol do|launch|go to)\s+\S+\s+(and|aur|phir|then)\s+/, "")
+      .replace(/^\S+\s+(kholo|khol do|open karo|open)\s+(aur|and|phir|then)\s+/, "").trim();
+    if (name) return { ...plan, kind: "mouse", target: `click ${name}` };
+  }
   if (/\bclick\b/i.test(req))
     return { ...plan, kind: "mouse", target: req };
   if (/\bscroll\b/i.test(req))
@@ -947,6 +960,14 @@ async function executePlanInner(plan, deps = {}) {
       return opened.ok ? done(`Opening ${url} in ${plan.destination === "chrome" ? "Kelik Browser" : "your browser"}.${chromeFallbackNote(plan)}`) : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
+      const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(String(plan.request || ""));
+      if (searchOpen) {
+        const siteUrl = namedSiteFromRequest(`open ${searchOpen[1]}`);
+        if (siteUrl) {
+          const opened2 = await openUrl(openExternal, siteUrl);
+          return opened2.ok ? done(`Opening ${searchOpen[1]}.`) : fail(`I could not open ${searchOpen[1]} (${opened2.error}).`);
+        }
+      }
       // Step-by-step search: named site home (Google, or
       // YouTube when asked), cursor to its search bar, type
       // char-by-char, click Search, verify results. "Type X
@@ -992,6 +1013,16 @@ async function executePlanInner(plan, deps = {}) {
     }
     case "open-app": {
       const name = target.toLowerCase().replace(/^the\s+/, "").trim();
+      // "open chrome and use chatgpt" arriving as open-app:
+      // open the named site in Chrome, never terminal-launch
+      // a program called "chrome and use chatgpt".
+      const chromeSiteUrl = /\bchrome\b/i.test(String(plan.request || name))
+        ? namedSiteFromRequest(`open ${plan.request || name}`) : null;
+      if (chromeSiteUrl && !/google\.com\/$/.test(chromeSiteUrl)) {
+        const o = await openUrl(openExternal, chromeSiteUrl);
+        return o.ok ? done(`Opening ${chromeSiteUrl} in your Chrome.`)
+          : fail(`I could not open ${chromeSiteUrl} in Chrome (${o.error}).`);
+      }
       // Last gate for Zain's rule: a plan that says open Chrome
       // but whose request carries another action ("mere chrome
       // pe form fill karo", "play a song in my chrome") runs
@@ -1026,7 +1057,7 @@ async function executePlanInner(plan, deps = {}) {
       // PC apps launch via the hidden terminal (Zain 2026-12-17).
       if (name !== "chrome" && name !== "google chrome") {
         const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
-          { platform, home, spawn: deps.spawn, approved: Boolean(plan.approved || deps.approved) });
+          { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(plan.approved || deps.approved) });
         return r.ok ? { ok: true, message: r.message, verification: r.verification }
           : fail(r.message);
       }
@@ -1163,7 +1194,7 @@ async function executePlanInner(plan, deps = {}) {
     }
     case "pc-terminal": {
       const r = await pcTerminal.runPcTask(plan.request || target,
-        { platform, home, spawn: deps.spawn, approved: Boolean(plan.approved || deps.approved) });
+        { platform, home, spawn: deps.spawn, execFile: deps.execFile, approved: Boolean(plan.approved || deps.approved) });
       if (r.handoff === "delete-file")
         return executePlanInner({ ...plan, kind: "delete-file" }, deps);
       if (r.handoff === "install")
@@ -1266,6 +1297,8 @@ async function executePlanInner(plan, deps = {}) {
       if (!engine || !briefMod)
         return fail("Kelik could not load its website engine, so nothing was built. Nothing was faked as done.");
       const brief = earlyBrief || briefMod.parseChatWebsiteBrief(spec, target);
+      const progress = (msg) => { try { if (deps.narrate) deps.narrate(msg); } catch {} };
+      progress(`Brief samajh gaya: ${brief.name}, ${(brief.pages || []).length || "standard"} pages, ${(brief.services || []).length} services. Website bana raha hun...`);
       const generated = engine.generateSite(brief);
       if (!generated.ok)
         return fail("Kelik could not generate the website from those details: "
@@ -1276,6 +1309,7 @@ async function executePlanInner(plan, deps = {}) {
         fs.writeFileSync(out, content);
       }
       fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
+      progress("Pages ban gaye, ab har page compile aur check kar raha hun...");
       const build = engine.buildProject(generated.files);
       const pageLines = [];
       let proofOk = 0, budgetOk = 0, a11yOk = 0;
@@ -1303,6 +1337,14 @@ async function executePlanInner(plan, deps = {}) {
         .map((t) => t.message);
       const pageNames = build.pages.filter((pg) => !/404/.test(pg.path))
         .map((pg) => pg.path.replace(/\.html$/, "")).join(", ");
+      // Verify brief facts actually landed on the pages.
+      const allHtml = build.pages.map((pg) => { try { return fs.readFileSync(path.join(dir, pg.path), "utf8"); } catch { return ""; } }).join("\n");
+      const factChecks = [
+        ["business name", allHtml.includes(brief.name)],
+        ...((brief.pricingPlans || []).slice(0, 3).map((pl) => [`price ${pl.price}`, allHtml.includes(pl.price.replace(/^From\s*/i, ""))])),
+        ...((brief.brand && brief.brand.primary) ? [["brand colour", allHtml.toUpperCase().includes(String(brief.brand.primary).toUpperCase())]] : []),
+      ];
+      const factsOk = factChecks.filter(([, ok]) => ok).length;
       const details = [
         urdu ? `Ho gaya Zain — ${brief.name} ki website ban gayi, Studio nahi khula.`
           : `Done — the ${brief.name} website is built, no Studio opened.`,
@@ -1310,7 +1352,7 @@ async function executePlanInner(plan, deps = {}) {
           + (design.requestedPalette ? `, ${design.requestedPalette}` : "")
           + (brief.location && brief.location.city ? `, ${brief.location.city}` : ""),
         `Pages: ${pageNames}`,
-        `Checks: compiled ${build.pages.length}/${build.pages.length}, proof ${proofOk}/${build.pages.length}, budget ${budgetOk ? budgetOk + "/" + build.pages.length + " within" : "not set"}, a11y contrast ${a11yOk}/${build.pages.length}.`,
+        `Checks: compiled ${build.pages.length}/${build.pages.length}, proof ${proofOk}/${build.pages.length}, budget ${budgetOk ? budgetOk + "/" + build.pages.length + " within" : "not set"}, a11y contrast ${a11yOk}/${build.pages.length}, brief facts on pages ${factsOk}/${factChecks.length}.`,
         `Location: ${file}`,
         ...(todos.some((t) => /phone|email|contact/i.test(t))
           ? [urdu ? "Bas ek cheez baqi hai: phone/email bata do to contact par laga dunga. Prices bhi bata do to membership prices asal wale ho jayenge."
@@ -1684,8 +1726,8 @@ async function executePlanInner(plan, deps = {}) {
       // part of the label); "click in kelik browser" has no
       // target at all (location only) -> ask, click nothing.
       const cleanLabel = (raw) => String(raw || "").toLowerCase()
-        .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(and|aur|phir|then)\s+/, "")
-        .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
+        .replace(/^(open|kholo|khol do|launch|go to)\s+(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(and|aur|phir|then)\s+/, "")
+        .replace(/^(youtube|you tube|facebook|gmail|google|instagram|tiktok|twitter|linkedin|netflix|spotify|whatsapp|vercel|github|gitlab|chatgpt|claude)\s+(kholo|khol do|open karo)\s+(aur|and|phir|then)\s+/, "")
         .replace(/[\\/|]+$/g, " ").replace(/\s+/g, " ").trim()
         .replace(/\b(mere|meri|my)\s+(google\s+)?chrome\s+(pe|par|mein|main|me)\b/g, " ")
         .replace(/\bchrome\s+(pe|par|mein|main|me)\b/g, " ")
@@ -1990,10 +2032,49 @@ async function executePlan(plan, deps = {}) {
     return { ok: false, message: scopeBlocked,
       verification: { verified: false, evidence: "scope lock 3.20.51: PC-app/file/shell command not run", attempts: 0 } };
   }
+  // Code guardrails (Zain): harness, not prompt/model, decides.
+  // Pay/delete/send/install/download/upload/submit and guarded
+  // clicks are blocked without the user's one-time approval for
+  // that exact action; page-sourced instructions never run them;
+  // sensitive fields are never typed. Gmail/Facebook compose
+  // keep their draft gate at the Send/Post moment inside.
+  const actionLog = deps.actionLog === false ? null
+    : (deps.actionLog || guardrails.createActionLog({
+        file: path.join(deps.home || os.homedir(), ".kelik", "action-log.jsonl") }));
+  if (deps.budget) {
+    const b = deps.budget.step();
+    if (!b.ok) { if (actionLog) actionLog.log(plan, { ok: false, reason: b.reason });
+      return { ok: false, budgetExceeded: true, message: b.message,
+        verification: { verified: false, evidence: `budget ${b.reason}`, attempts: 0 } }; }
+  }
+  const draftGated = ["gmail-compose", "facebook-post"].includes(plan.kind)
+    && String(plan.source || "user").toLowerCase() === "user";
+  if (!draftGated) {
+    const gate = await guardrails.guardAction(
+      { kind: plan.kind, target: plan.target, label: plan.label || plan.target,
+        request: plan.request, source: plan.source, field: plan.field,
+        submit: plan.submit, url: plan.url, amount: plan.amount,
+        recipient: plan.recipient },
+      { approvalToken: deps.approvalToken || plan.__approvalToken,
+        askApproval: deps.askApproval });
+    if (!gate.allowed) {
+      if (actionLog) actionLog.log(plan, { allowed: false, reason: gate.category });
+      return { ok: false, blocked: true, needsPermission: Boolean(gate.needsPermission),
+        askUser: true, guardCategory: gate.category, message: gate.message,
+        verification: { verified: false, evidence: `guardrail ${gate.category} blocked before execution`, attempts: 0 } };
+    }
+  }
   const expect = expectationFor(plan);
   const before = await actionSnapshot(plan, deps);
   let result = null;
-  const attempt = async () => { result = await executePlanInner(plan, deps); };
+  const attempt = async () => {
+    const raced = await guardrails.raceStop(
+      executePlanInner(plan, deps), deps.signal || (task && task.signal));
+    result = raced && raced.cancelled
+      ? { ok: false, cancelled: true, message: raced.message || "Stop kaha gaya, foran band kar diya." }
+      : raced;
+    if (actionLog) actionLog.log(plan, result || {});
+  };
   const verify = await loadVerify();
   if (before && verify && typeof verify.runVerified === "function") {
     // Snapshot function must return the pre-action snapshot first,

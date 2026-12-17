@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.70",
+  "version": "3.20.71",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -34,6 +34,8 @@
       "click-finder.cjs",
       "error-log.cjs",
       "error-recovery.cjs",
+      "workflow.cjs",
+      "guardrails.cjs",
       "assistant-features.cjs",
       "execute.cjs",
       "extension-bridge.cjs",

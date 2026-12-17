@@ -37,12 +37,13 @@ function terminalEvents(since = 0) { return EVENTS.filter((e) => e.seq > since);
 function onTerminalEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
 let currentRun = null; // {id,label} for streaming output events
+let execFileImpl = execFile; // injectable for Windows-command tests
 function run(file, args, timeout = 20000) {
   return new Promise((resolve) => {
     const cmdLine = [file, ...args].join(" ");
     if (currentRun) emit({ id: currentRun.id, type: "output", label: currentRun.label, command: cmdLine, line: `$ ${cmdLine}` });
     try {
-      const child = execFile(file, args, { timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
+      const child = execFileImpl(file, args, { timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
         (error, stdout, stderr) => resolve({
           ok: !error, stdout: String(stdout || ""), stderr: String(stderr || ""),
           error: error ? String(error.message || error) : "",
@@ -73,12 +74,18 @@ function classifyPcTask(request) {
   if (/\b(install|uninstall)\b/.test(t)) return { op: "install", dangerous: true, label: "Install/uninstall a program" };
   if (/\b(band karo|close|kill|stop)\b/.test(t) && /\b(program|app|chrome|notepad|calculator|paint|word|excel|spotify)\b/.test(t))
     return { op: "close-app", dangerous: true, label: "Close a running program" };
-  if (/\b(disk|storage|free space|kitni jagah|space kitna|hard disk)\b/.test(t)) return { op: "disk-info", label: "Check disk space" };
+  const wantsLargest = /\b(largest|biggest|sab se bari|sabse bari|bari files|badi files)\b/.test(t);
+  const wantsDisk = /\b(disk|storage|free space|kitni jagah|space kitna|hard disk)\b/.test(t);
+  if (wantsDisk && (wantsLargest || /\bdownloads\b/.test(t)))
+    return { op: "disk-and-largest-files", label: "Check disk and largest Downloads files" };
+  if (wantsLargest && /\b(file|files|downloads|documents|desktop|pictures)\b/.test(t))
+    return { op: "largest-files", label: "List largest files" };
+  if (wantsDisk) return { op: "disk-info", label: "Check disk space" };
   if (/\b(ram|memory|cpu|processor|battery|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
   if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
   if (/\b(dhundo|dhund|find|search)\b/.test(t) && /\b(file|files|tasveer|tasveeren|photo|photos|document|folder)\b/.test(t))
     return { op: "find-files", label: "Find files on this PC" };
-  if (/\b(list|dikhao|show|kitni|kitne)\b/.test(t) && /\b(file|files|folder|tasveer|tasveeren|photo|photos|document|downloads)\b/.test(t))
+  if (/\b(list|dikhao|show|kitni|kitne|konsi|kaun si|which)\b/.test(t) && /\b(file|files|folder|tasveer|tasveeren|photo|photos|document|downloads)\b/.test(t))
     return { op: "list-files", label: "List files" };
   if (/\b(kholo|open|launch|start|chalao)\b/.test(t)) return { op: "open-app", label: "Open a PC program" };
   if (/\b(settings)\b/.test(t)) return { op: "open-app", label: "Open Settings" };
@@ -103,6 +110,58 @@ function humanBytes(n) {
   const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(n >= 100 ? 0 : 1)} ${u[i]}`;
+}
+
+function fileLimitFrom(request, fallback = 5) {
+  const m = String(request || "").match(/\b(\d{1,2})\s*(?:files|file)\b/i)
+    || String(request || "").match(/\btop\s*(\d{1,2})\b/i);
+  const n = m ? Number(m[1]) : fallback;
+  return Math.max(1, Math.min(25, Number.isFinite(n) ? n : fallback));
+}
+function folderFrom(request) {
+  const t = String(request || "").toLowerCase();
+  for (const d of ["Downloads", "Documents", "Desktop", "Pictures"])
+    if (t.includes(d.toLowerCase())) return d;
+  return "Downloads";
+}
+async function largestFiles(request, platform, home) {
+  const folder = folderFrom(request);
+  const limit = fileLimitFrom(request);
+  const dir = path.join(home, folder);
+  if (platform === "win32") {
+    // PowerShell does the listing on Windows (Zain PC): one
+    // safe argv command, fixed script, folder/limit are from
+    // allow-lists above — never raw user text in the script.
+    const psDir = dir.replace(/'/g, "''");
+    const script = `Get-ChildItem -LiteralPath '${psDir}' -File -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First ${limit} | ForEach-Object { "$($_.Name)|$($_.Length)" }`;
+    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], 30000);
+    if (r.ok) {
+      const files = r.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
+        const i = line.lastIndexOf("|");
+        return i > 0 ? { name: line.slice(0, i), size: Number(line.slice(i + 1)) || 0, dir: folder } : null;
+      }).filter(Boolean);
+      return { folder, limit, files, via: "PowerShell Get-ChildItem" };
+    }
+    // Varied recovery: fall through to the local fs scan
+    // instead of repeating the same failed command/panel.
+  }
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { entries = []; }
+  const files = [];
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    try { files.push({ name: e.name, size: fs.statSync(path.join(dir, e.name)).size, dir: folder }); } catch {}
+  }
+  files.sort((a, b) => b.size - a.size);
+  return { folder, limit, files: files.slice(0, limit), via: platform === "win32" ? "local folder scan after PowerShell failed" : "local folder scan" };
+}
+function largestMessage(result, urdu) {
+  if (!result.files.length)
+    return urdu ? `${result.folder} mein koi file nahi mili.` : `No files found in ${result.folder}.`;
+  const list = result.files.map((f, i) => `${i + 1}. ${f.name} (${humanBytes(f.size)})`).join("; ");
+  return urdu
+    ? `${result.folder} ki sab se bari ${result.files.length} files: ${list}`
+    : `Largest ${result.files.length} files in ${result.folder}: ${list}`;
 }
 
 async function diskInfo(platform) {
@@ -143,11 +202,12 @@ async function runPcTask(request, deps = {}) {
     emit({ id, type: r.ok ? "done" : "failed", label,
       line: r.ok ? "Done" : (r.needsPermission ? "Waiting for your permission" : "Failed") });
     return { ...r, terminalId: id, terminalLabel: label };
-  } finally { currentRun = null; }
+  } finally { currentRun = null; execFileImpl = execFile; }
 }
 async function runPcTaskInner(request, deps = {}) {
   const platform = deps.platform || process.platform;
   const home = deps.home || os.homedir();
+  if (typeof deps.execFile === "function") execFileImpl = deps.execFile;
   const task = classifyPcTask(request);
   const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|mera|meri|hai)\b/i.test(request);
   const say = (en, ur) => (urdu ? ur : en);
@@ -162,6 +222,24 @@ async function runPcTaskInner(request, deps = {}) {
   let result;
   try {
     switch (task.op) {
+      case "largest-files": {
+        const found = await largestFiles(request, platform, home);
+        result = { ok: true, message: largestMessage(found, urdu),
+          verification: { verified: true, evidence: `${found.via}; ${found.files.length} files in ${found.folder}` } };
+        break;
+      }
+      case "disk-and-largest-files": {
+        // One terminal run answers BOTH parts (Zain screenshot:
+        // disk answered, Downloads part fell into repeated
+        // "Open a PC program" failures).
+        const [info, found] = await Promise.all([diskInfo(platform), largestFiles(request, platform, home)]);
+        const parts = [];
+        if (info) parts.push(say(info, `Disk ki halat: ${info}`));
+        parts.push(largestMessage(found, urdu));
+        result = { ok: Boolean(info || found.files.length), message: parts.join(" "),
+          verification: { verified: Boolean(info), evidence: `disk read; ${found.via}; ${found.files.length} files in ${found.folder}` } };
+        break;
+      }
       case "disk-info": {
         const info = await diskInfo(platform);
         result = info
@@ -284,4 +362,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent };
+module.exports = { classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom };

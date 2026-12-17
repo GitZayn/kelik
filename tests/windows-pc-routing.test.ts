@@ -40,3 +40,53 @@ describe("Windows 10/11 PC routing", () => {
     expect(r.message).not.toContain("next update");
   });
 });
+
+describe("Zain PC 3.20.70 screenshot regressions", () => {
+  it("disk + Downloads largest routes pc-terminal, not open-app/search", () => {
+    const p = parseVoiceIntent("Terminal se batao meri disk mein kitni jagah khaali hai, aur Downloads mein sab se bari 5 files konsi hain");
+    expect(p.kind).toBe("pc-terminal");
+    expect(parseVoiceIntent("Downloads mein sab se bari 5 files konsi hain").kind).toBe("pc-terminal");
+  });
+  it("open chrome and use chatgpt opens ChatGPT in Chrome", async () => {
+    const p = parseVoiceIntent("open chrome and use chatgpt");
+    expect(p.kind).toBe("open-website");
+    expect(p.target).toContain("chatgpt.com");
+    expect(p.destination).toBe("chrome");
+    const opened: string[] = [];
+    const r = await execute.executePlan(p, { platform: "win32", openExternal: async (u: string) => { opened.push(u); } });
+    expect(r.ok).toBe(true);
+    expect(opened[0]).toContain("chatgpt.com");
+  });
+  it("Windows compound: PowerShell disk + largest Downloads in one run", async () => {
+    const fs2 = await import("node:fs"); const os2 = await import("node:os"); const path2 = await import("node:path");
+    const home = fs2.mkdtempSync(path2.join(os2.tmpdir(), "kelik-win-"));
+    fs2.mkdirSync(path2.join(home, "Downloads"));
+    const cmds: string[] = [];
+    const execFile = (f: string, a: string[], _o: unknown, cb: (e: null, o: string, e2: string) => void) => {
+      cmds.push(f + " " + a.join(" "));
+      if (a.join(" ").includes("Get-PSDrive")) cb(null, "C: free=6.5GB used=73.1GB\nD: free=36.5GB used=2.4GB\n", "");
+      else if (a.join(" ").includes("Get-ChildItem")) cb(null, "Kelik-Setup-3.20.70.exe|101711872\nbig.zip|52428800\n", "");
+      else cb(null, "", "");
+    };
+    const r = await execute.executePlan(
+      { kind: "pc-terminal", request: "Terminal se batao meri disk mein kitni jagah khaali hai, aur Downloads mein sab se bari 5 files konsi hain", target: "x" },
+      { platform: "win32", home, execFile });
+    expect(r.ok).toBe(true);
+    expect(r.message).toContain("C: free=6.5GB");
+    expect(r.message).toContain("Kelik-Setup-3.20.70.exe");
+    expect(cmds.some((c) => c.includes("powershell.exe") && c.includes("Get-ChildItem"))).toBe(true);
+    expect(cmds.join(" ")).not.toMatch(/Open a PC program|chrome\.exe/);
+  });
+  it("real Linux largest Downloads scan", async () => {
+    const fs2 = await import("node:fs"); const os2 = await import("node:os"); const path2 = await import("node:path");
+    const home = fs2.mkdtempSync(path2.join(os2.tmpdir(), "kelik-linux-"));
+    fs2.mkdirSync(path2.join(home, "Downloads"));
+    fs2.writeFileSync(path2.join(home, "Downloads", "small.txt"), "x");
+    fs2.writeFileSync(path2.join(home, "Downloads", "big.bin"), Buffer.alloc(4096));
+    const r = await execute.executePlan(
+      { kind: "pc-terminal", request: "Downloads mein sab se bari 5 files konsi hain", target: "x" },
+      { platform: "linux", home });
+    expect(r.ok).toBe(true);
+    expect(r.message.indexOf("big.bin")).toBeLessThan(r.message.indexOf("small.txt"));
+  });
+});

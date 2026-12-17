@@ -121,7 +121,7 @@ describe("parallel tasks, separate tabs (Zain loop fix)", () => {
   it("extension binds taskId to its own tab; mirror switch steals nothing", () => {
     const bg = readFileSync(join(process.cwd(), "extension/background.js"), "utf8");
     expect(bg).toContain("const taskTabs = new Map()");
-    expect(bg).toContain("taskTabs.set(command.taskId, tab.id)");
+    expect(bg).toContain("bindTaskTab(command.taskId, tab.id)");
     expect(bg).toContain("freshTaskTab");
     // Mirror selection must not overwrite the working tab
     expect(bg).not.toContain("mirrorTabId = tab.id; kelikTabId = tab.id");
