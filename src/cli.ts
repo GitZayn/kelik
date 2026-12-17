@@ -1899,6 +1899,9 @@ async function runVoicePlanHere(plan: unknown): Promise<{ ok: boolean; message: 
     };
     let shown = "";
     const result = await executePlan(plan, {
+      // Combined PC + online tasks: backend search answers
+      // the online half with a source (non-private query).
+      webSearch: (q: string) => answerFromWeb(q),
       openExternal: (url: string) => new Promise<void>((resolve, reject) => {
         const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
         const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -1935,6 +1938,7 @@ function agentHostHere(confirmRisky?: AgentHost["confirmRisky"]): AgentHost {
     createAgentHost: (deps: Record<string, unknown>) => AgentHost;
   };
   return createAgentHost({
+    webSearch: (q: string) => answerFromWeb(q),
     openExternal: (url: string) => new Promise<void>((resolve, reject) => {
       const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
       const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];

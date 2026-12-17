@@ -1308,9 +1308,12 @@ export function applyBrandColours(plan: DesignPlan, brief: Brief): DesignPlan {
 export function varyDesign(plan: DesignPlan, brief: Brief, attempt = 0): DesignPlan {
   const seed = mix32(designSeed(brief) ^ Math.imul(attempt + 1, 0x9e3779b9));
   let base = plan;
-  if (attempt > 0 && !plan.requestedStyle && !plan.requestedPalette) {
+  if (attempt > 0 && !plan.requestedStyle) {
     const { variant } = selectLayoutVariant(plan.archetype, brief, attempt);
     base = applyVariant(plan, variant);
+    // A requested palette pins colours, not layout: options 2-3
+    // keep the owner's colours on a different layout archetype.
+    if (plan.requestedPalette) base = { ...base, palette: { ...plan.palette } };
   }
   const hue = (seed % 37) - 18 + attempt * 17;
   const order = [...base.layout.sectionOrder];
@@ -1388,4 +1391,24 @@ export function designForBrief(brief: Brief): DesignPlan & { fingerprint: string
     plan = varyDesign(plan, brief, attempt);
   }
   return { ...plan, fingerprint: designFingerprint(plan), referenceMode: false };
+}
+
+/**
+ * Three distinct design options for one brief (Zain 2026-12-18:
+ * "ek hi design"). Option 1 is the chosen plan; options 2-3 are
+ * the next layout archetypes for the same business — different
+ * hero/nav/sections, not recolours. Deterministic.
+ */
+export function designOptions(brief: Brief): { label: string; layoutArchetype: string; hero: HeroVariant; fingerprint: string }[] {
+  const seen = new Set<string>();
+  const out: { label: string; layoutArchetype: string; hero: HeroVariant; fingerprint: string }[] = [];
+  const avoid: string[] = [...(brief.design?.avoidFingerprints ?? [])];
+  for (let i = 0; i < 8 && out.length < 3; i += 1) {
+    const plan = designForBrief({ ...brief, design: { ...brief.design, avoidFingerprints: avoid } });
+    avoid.push(plan.fingerprint);
+    if (seen.has(plan.layoutArchetype)) continue;
+    seen.add(plan.layoutArchetype);
+    out.push({ label: plan.layoutArchetypeLabel, layoutArchetype: plan.layoutArchetype, hero: plan.layout.hero, fingerprint: plan.fingerprint });
+  }
+  return out;
 }

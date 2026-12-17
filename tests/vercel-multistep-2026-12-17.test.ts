@@ -162,3 +162,68 @@ describe("zain pc screenshot exact phrases", () => {
       target: "https://vercel.com" })?.target).toBe("click kelik");
   });
 });
+
+describe("zain pc 3.20.72: deployment status tail", () => {
+  const PROMPT = "Open Vercel, open the kelik project, and tell me the latest deployment status";
+  it("comma multi-step parses to click kelik, not open-only", () => {
+    const p = parseVoiceIntent(PROMPT);
+    expect(p.kind).toBe("mouse"); expect(p.target).toBe("click kelik");
+    expect(parseCombinedSiteAction(PROMPT)).toEqual({ kind: "mouse", target: "click kelik" });
+    expect(combinedActionPlan({ kind: "open-website", request: PROMPT,
+      target: "https://vercel.com" })?.target).toBe("click kelik");
+  });
+  it("executor: opens project, reads status, verified answer", async () => {
+    let onProject = false;
+    const r = await executePlan(
+      { kind: "mouse", request: PROMPT, target: "click kelik", scope: "pc.mouse" },
+      { stepSettleMs: 0, openExternal: async () => {},
+        browserPage: {
+          ensureOpen: async () => ({}),
+          snapshot: async () => onProject
+            ? { url: "https://vercel.com/team/kelik", title: "kelik",
+                text: "kelik Production Deployment Ready kelik.vercel.app" }
+            : { url: "https://vercel.com/team", title: "Overview", text: "kelik kelik-studio" },
+          clickText: async (label: string) => {
+            if (label === "kelik") onProject = true;
+            return { clicked: true, verified: true, found: true };
+          },
+        } });
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/Latest deployment status: Ready/);
+    expect(r.verification.verified).toBe(true);
+  });
+  it("executor: no status on page = honest not-done", async () => {
+    const r = await executePlan(
+      { kind: "mouse", request: PROMPT, target: "click kelik", scope: "pc.mouse" },
+      { stepSettleMs: 0, openExternal: async () => {},
+        browserPage: {
+          ensureOpen: async () => ({}),
+          snapshot: async () => ({ url: "https://vercel.com/team/kelik",
+            title: "kelik", text: "kelik Overview Settings" }),
+          clickText: async () => ({ clicked: true, verified: true, found: true }),
+        } });
+    expect(r.ok).toBe(false);
+    expect(r.verification.verified).toBe(false);
+  });
+  it("bridge: chrome route reads status from project page", async () => {
+    let url = "https://vercel.com/team";
+    const bridge = createExtensionBridge({ sendCommand: async (wire: any) => {
+      if (wire.type === "read-page") return { ok: true, page: { url,
+        title: url.endsWith("/kelik") ? "kelik" : "Overview",
+        text: url.endsWith("/kelik")
+          ? "kelik Production Deployment Building" : "kelik kelik-studio" } };
+      if (wire.type === "open-url") return { ok: true, page: { url, title: "Overview" } };
+      if (wire.type === "click" && wire.label === "kelik") {
+        url = "https://vercel.com/team/kelik";
+        return { ok: true, clicked: true, verified: true, stateChanged: true };
+      }
+      if (wire.type === "scroll") return { ok: true, scrollYBefore: 0, scrollYAfter: 600 };
+      return { ok: false, error: "not found" };
+    }});
+    const r = await bridge.routePlan(
+      { kind: "mouse", request: PROMPT, target: "click kelik" }, {}, {});
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/Latest deployment status: Building/);
+    expect(r.verification.verified).toBe(true);
+  });
+});

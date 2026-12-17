@@ -150,20 +150,17 @@ async function kelikTab(createUrl) {
   return tab;
 }
 // Bring Chrome to front WITHOUT touching its size/state
-// (Zain 2026-12-17: "jab chrome use karta hai to chrome ki
-// screen ko chota kar deta hai, maximize kar deta hai").
-// state:"normal" un-maximizes a maximized window (it shrinks
-// to its old small size), so never send a state for a visible
-// window — maximized stays maximized, normal keeps its exact
-// size/position. Only a minimized window needs a state change
-// to become visible at all; restoring it is the one exception.
+// (Zain 2026-12-17, again 2026-12-18: "chrome ko maximize
+// abhi bhi kar raha hai"). NEVER send a state — not normal,
+// not maximized, not even for a minimized window: any state
+// value makes Chrome resize/restore the window to a size the
+// user did not choose. Focus only; size, position and state
+// stay exactly as the user left them on every path (fresh
+// task tab, mirror, word game, open-url).
 async function focusChromeWindow(windowId) {
   if (windowId == null) return;
   try {
-    const win = await chrome.windows.get(windowId).catch(() => null);
-    const update = { focused: true };
-    if (win && win.state === "minimized") update.state = "normal";
-    await chrome.windows.update(windowId, update);
+    await chrome.windows.update(windowId, { focused: true });
   } catch { /* focus is best-effort; size is never touched */ }
 }
 async function freshTaskTab(command, url) {
@@ -511,11 +508,66 @@ async function runInTab(command) {
       || candidates[0];
     const title = pick.title || pick.url || host;
     await chrome.tabs.remove(pick.id);
+    const stillThere = await chrome.tabs.get(pick.id).catch(() => null);
+    if (stillThere) return { ok: false, closed: false,
+      error: `The ${host} tab is still open, so I am not claiming it closed.` };
     if (pick.id === kelikTabId) kelikTabId = null;
     for (const [tid, bound] of taskTabs) if (bound === pick.id) unbindTaskTab(tid);
     postMirrorTabs().catch(() => {});
     return { ok: true, closed: true, title,
       message: `Closed the ${host} tab (“${title}”) only — Chrome and your other tabs are untouched.` };
+  }
+  if (command.type === "media-control") {
+    // Mute/unmute/pause the playing tab (Zain PC 2026-12-18).
+    // Prefer the named host's audible tab, then any audible tab,
+    // then the named host's active tab. Verify real state:
+    // tab mutedInfo for mute, video.paused for pause.
+    const action = command.action;
+    const host = String(command.host || "").replace(/^www\./, "");
+    const all = await chrome.tabs.query({}).catch(() => []);
+    const hostMatch = (t) => { if (!host) return false;
+      try { const h = new URL(t.url || "").hostname.replace(/^www\./, "");
+        return h === host || h.endsWith(`.${host}`); } catch { return false; } };
+    const pick = all.find((t) => hostMatch(t) && t.audible)
+      || all.find((t) => t.audible)
+      || all.find((t) => hostMatch(t) && t.active)
+      || all.find((t) => hostMatch(t)) || null;
+    if (!pick) return { ok: false, verified: false,
+      message: host ? `No ${host} tab is playing in Chrome, so there was nothing to ${action}.`
+        : `No playing tab found in Chrome, so there was nothing to ${action}.`,
+      evidence: "no audible/host tab found" };
+    if (action === "mute" || action === "unmute") {
+      await chrome.tabs.update(pick.id, { muted: action === "mute" });
+      // Also set the video element so YouTube's own UI agrees.
+      try { await chrome.tabs.sendMessage(pick.id, { kelikCommand: true,
+        command: { type: "media-control", action } }); } catch {}
+      const now = await chrome.tabs.get(pick.id).catch(() => null);
+      const muted = Boolean(now && now.mutedInfo && now.mutedInfo.muted);
+      const verified = action === "mute" ? muted : !muted;
+      return { ok: verified, verified, muted,
+        message: verified
+          ? (action === "mute" ? `Muted the ${host || "playing"} tab in your Chrome — verified muted.`
+                               : `Unmuted the ${host || "playing"} tab in your Chrome — verified.`)
+          : `I could not verify the tab was ${action}d, so I am not claiming it done.`,
+        evidence: `tab ${pick.id} mutedInfo.muted=${muted}` };
+    }
+    // pause: content script pauses the video and reports state.
+    let r = null;
+    try { r = await chrome.tabs.sendMessage(pick.id, { kelikCommand: true,
+      command: { type: "media-control", action } }); } catch {}
+    if (!r) {
+      try {
+        await chrome.scripting.executeScript(
+          { target: { tabId: pick.id, allFrames: true }, files: ["content.js"] });
+        r = await chrome.tabs.sendMessage(pick.id, { kelikCommand: true,
+          command: { type: "media-control", action } });
+      } catch {}
+    }
+    const verified = Boolean(r && r.verified && r.paused);
+    return { ok: verified, verified, paused: Boolean(r && r.paused),
+      message: verified ? `Paused the ${host || "playing"} video in your Chrome — verified paused.`
+        : "I could not verify the video paused, so I am not claiming it done.",
+      evidence: r ? `video paused=${Boolean(r.paused)}` : "content script unreachable" };
   }
   if (command.type === "word-game-screenshot" || command.type === "word-game-drag") {
     // Words of Wonders in the user's Chrome, Kelik cursor:

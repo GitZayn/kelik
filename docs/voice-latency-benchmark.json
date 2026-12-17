@@ -1,0 +1,85 @@
+{
+  "generatedAt": "2026-12-17T20:29:36.533Z",
+  "honesty": "Sandbox helper benchmark only; real mic/Whisper/TTS latency must be measured on Zain Windows PC. No real-time claim from this file.",
+  "before": {
+    "firstPartialMs": 600,
+    "partialEveryMs": 700,
+    "endpointMs": 1200,
+    "firstTtsChars": 220
+  },
+  "after": {
+    "firstPartialMs": 450,
+    "partialEveryMs": 550,
+    "endpointMs": 1200,
+    "firstTtsChars": 120
+  },
+  "delta": {
+    "firstPartialMs": -150,
+    "partialEveryMs": -150,
+    "firstTtsChars": -100
+  },
+  "earlyIntent": {
+    "ms": 92.7,
+    "p50": 0.0006,
+    "p95": 0.001,
+    "cpuMs": 35.71,
+    "rssMb": 75.1
+  },
+  "ttsSegment": {
+    "ms": 329.42,
+    "p50": 0.0029,
+    "p95": 0.005,
+    "cpuMs": 109.46,
+    "rssMb": 78.9
+  },
+  "cases": [
+    {
+      "s": "Vercel kholo",
+      "intent": "open",
+      "route": "mini",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": true
+    },
+    {
+      "s": "Pasoori chalao",
+      "intent": "play",
+      "route": "mini",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": true
+    },
+    {
+      "s": "website banao Karachi Biryani House",
+      "intent": "website",
+      "route": "mini",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": true
+    },
+    {
+      "s": "delete this file",
+      "intent": "risky",
+      "route": "guarded",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": false
+    },
+    {
+      "s": "kya haal hai",
+      "intent": "question",
+      "route": "brain",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": false
+    },
+    {
+      "s": "open GitHub and tell me latest release",
+      "intent": "open",
+      "route": "mini",
+      "provisional": true,
+      "execute": false,
+      "safePreparation": true
+    }
+  ]
+}

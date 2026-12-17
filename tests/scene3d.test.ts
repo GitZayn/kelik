@@ -126,3 +126,49 @@ describe("exact objects audit fixes (2026-12-17 final)", () => {
     expect(S.verifyScene(c, html.replace('"kind":"school"', '"kind":"x"')).ok).toBe(false);
   });
 });
+
+describe("exact colour/object (Zain screenshot 2026-12-18)", () => {
+  it("neelay rang ki car is a blue car, colour never leaks to road/house/tree", () => {
+    const c = S.parseScene("Neelay rang ki car, sadak, darakht aur ghar ki 3D duniya banao");
+    expect(c.requested.find((r: any) => r.kind === "car").color).toBe(0x2878ff);
+    expect(c.carColor).toBe(0x2878ff);
+    for (const k of ["road", "house", "tree"])
+      expect(c.requested.find((r: any) => r.kind === k).color, k).toBeNull();
+    expect(S.verifyScene(c, S.buildSceneHtml(c.prompt)).ok).toBe(true);
+  });
+  it("orange rang cycle is an orange cycle, never an orange car/truck", () => {
+    const c = S.parseScene("Orange rang cycle, sadak, darakht aur ghar ki 3D duniya banao");
+    expect(c.requested.find((r: any) => r.kind === "cycle").color).toBe(0xff8500);
+    expect(c.requested.some((r: any) => r.kind === "car")).toBe(false);
+    expect(c.objects.car).toBe(false);
+    const html = S.buildSceneHtml(c.prompt);
+    expect(html).toContain('kind==="cycle"');
+    expect(S.verifyScene(c, html).ok).toBe(true);
+  });
+  it("colour variants bind per object EN/Roman Urdu, after-object too", () => {
+    const cases: Array<[string, string, number]> = [
+      ["3d blue car road trees house", "car", 0x2878ff],
+      ["3d car neelay rang ki sadak par", "car", 0x2878ff],
+      ["3d laal gari aur hara darakht", "car", 0xe63946],
+      ["3d laal gari aur hara darakht", "tree", 0x2a9d8f],
+      ["3d peelay rang ki bus", "bus", 0xffb703],
+      ["3d narangi truck", "truck", 0xff8500],
+    ];
+    for (const [p, kind, color] of cases)
+      expect(S.parseScene(p).requested.find((r: any) => r.kind === kind).color, p).toBe(color);
+    const c = S.parseScene("3d blue car road trees house");
+    expect(c.requested.find((r: any) => r.kind === "road").color).toBeNull();
+  });
+  it("verifyScene rejects wrong colour / wrong vehicle, runtime checks colours", () => {
+    const c = S.parseScene("Neelay rang ki car, sadak, darakht aur ghar ki 3D duniya banao");
+    const html = S.buildSceneHtml(c.prompt);
+    expect(html).toContain("__kelikSceneColors");
+    expect(S.verifyScene(c, html.replace('"color":2652415', '"color":16745728')).ok).toBe(false);
+    const cyc = S.parseScene("Orange rang cycle, sadak, darakht aur ghar ki 3D duniya banao");
+    expect(S.verifyScene({ ...cyc, objects: { ...cyc.objects, car: true } },
+      S.buildSceneHtml(cyc.prompt)).ok).toBe(false);
+    const r = S.handleCommand(c.prompt);
+    expect(r.kind).toBe("scene3d");
+    expect(r.scene.html).toContain('"color":2652415');
+  });
+});

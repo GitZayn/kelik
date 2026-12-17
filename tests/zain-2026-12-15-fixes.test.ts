@@ -177,9 +177,9 @@ describe("live talk snapshot only for visual questions", () => {
     expect(src).toContain("hideImage?null:(att.dataUrl||att.previewDataUrl)");
     // Realtime: 550ms silence wait (was 800), barge-in present,
     // hearing indicator, short spoken reply in live talk.
-    expect(src).toContain("silenceMs>240");
+    expect(src).toContain("silenceMs>endpointMs()");
     expect(src).toContain("stopSpeakingNow()");
     expect(src).toContain("Hearing you");
-    expect(src).toContain("sentence.length>220"); // chunked speech, no two-sentence truncation
+    expect(src).toContain("sentence.length>(out.length?220:120)"); // first TTS chunk 120 for fast first audio, rest 220
   });
 });

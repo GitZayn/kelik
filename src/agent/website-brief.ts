@@ -22,7 +22,7 @@ import type { Brief } from "../engine/brief.js";
 const TYPE_RULES: [RegExp, string][] = [
   [/\b(gym|fitness|personal trainer|personal training|crossfit|boxing|yoga|pilates|martial arts?|bootcamp|strength training)\b/i, "gym"],
   [/\b(driving school|driving lessons?|instructor)\b/i, "driving-school"],
-  [/\b(restaurant|cafe|café|bakery|takeaway|pizza|burger|coffee shop|food|biryani|kebab|dhaba|paratha|lassi|chai wala)\b/i, "restaurant"],
+  [/\b(restaurant|cafe|café|bakery|takeaway|pizza|burger|coffee shop|food|biryani|kebab|dhaba|paratha|lassi|chai wala|langar|desi khana|khana|food house)\b/i, "restaurant"],
   [/\b(salon|barber|hair|beauty|nails|spa|grooming)\b/i, "salon"],
   [/\b(plumber|electrician|builder|roofing|carpenter|handyman|gardener|cleaning|decorator|trades?)\b/i, "trades"],
 ];
@@ -142,7 +142,8 @@ export function parseChatWebsiteBrief(text: string, target = ""): Brief {
   // City: "London mein", "in London", "London based".
   const labelledName = labelled(raw, ["Business Name", "Website Name", "Company Name", "Name"]);
   const locationField = labelled(raw, ["Location", "City"]);
-  let city = (locationField ? locationField.split(",")[0]?.trim() : undefined)
+  let city = (/\bpindi\b/i.test(raw) ? "Rawalpindi" : undefined)
+    ?? (locationField ? locationField.split(",")[0]?.trim() : undefined)
     ?? raw.match(/\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:mein|main|based)\b/)?.[1]
     ?? raw.match(/\bin\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\b/)?.[1];
   if (!city) {
@@ -167,6 +168,10 @@ export function parseChatWebsiteBrief(text: string, target = ""): Brief {
     if (clause && clause.split(/\s+/).length <= 6
         && !/\b(mein|main|ek|website|banao|style|page|premium|gym|salon)\b/i.test(clause))
       name = clause;
+  }
+  if (!name) {
+    const typed = raw.match(/^(.{2,40}?)\s+(?:restaurant|salon|gym|cafe|bakery|barber)\s+(?:website|site)\s+(?:banao|bana do|chahiye)\b/i);
+    if (typed?.[1] && typed[1].split(/\s+/).length <= 5) name = typed[1].trim();
   }
   const named = raw.match(/\b(?:named|called|naam)\s+(?:hai\s+)?["“]?([A-Z][\w&' -]{1,40}?)(?:["”]|,|\.|$)/)
     ?? raw.match(/\b(?:website|site|page)\s+for\s+(?:the\s+|a\s+)?([A-Z][^,.;]+)/);
@@ -306,6 +311,10 @@ export function parseChatWebsiteBrief(text: string, target = ""): Brief {
     accent: hexFor(["Accent"]), background: hexFor(["Background"]),
     light: hexFor(["Light Sections", "Light"]), text: hexFor(["Text"]),
   };
+  if (!brand.primary && /\b(pink|gulabi)\b/i.test(raw) && /\b(sunahra|sunahri|golden|gold)\b/i.test(raw)) {
+    brand.primary = "#C2437B"; brand.accent = brand.accent ?? "#C98A2D";
+    brand.background = brand.background ?? "#FFF9F4"; brand.text = brand.text ?? "#33222B";
+  }
   if (!brand.primary && /\b(laal|lal|red)\b/i.test(raw) && /\b(sunahra|sunahri|golden|gold)\b/i.test(raw)) {
     brand.primary = "#B91C1C"; brand.accent = brand.accent ?? "#C98A2D";
     brand.background = brand.background ?? "#FFF9F0"; brand.text = brand.text ?? "#2B1D16";

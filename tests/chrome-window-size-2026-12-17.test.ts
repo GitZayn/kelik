@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 // screen ko chota kar deta hai, maximize kar deta hai."
 // Cause: freshTaskTab + open-url sent state:"normal" on every
 // open, which un-maximizes a maximized Chrome window (shrinks
-// it to its old small size). Fix: focus only, never a state
-// for a visible window; minimized is the one restore exception.
+// it to its old small size). 72 kept one exception (minimized
+// restore) and Zain still saw resizing on 2026-12-18, so now:
+// focus only, NEVER any state on any path.
 const bg = readFileSync("extension/background.js", "utf8");
 
 function loadFocusChromeWindow(winState: string) {
@@ -44,15 +45,19 @@ describe("Chrome window size is never touched", () => {
     expect(updates).toEqual([{ id: 7, update: { focused: true } }]);
   });
 
-  it("minimized window: restored so the work is visible", async () => {
+  it("minimized window: focus only too, no state ever", async () => {
     const { fn, updates } = loadFocusChromeWindow("minimized");
     await fn(7);
-    expect(updates).toEqual([{ id: 7, update: { focused: true, state: "normal" } }]);
+    expect(updates).toEqual([{ id: 7, update: { focused: true } }]);
   });
 
   it("no unconditional state is sent anywhere; one windows.update site", () => {
-    expect(bg).not.toContain('{ focused: true, state: "normal" }');
+    expect(bg).not.toContain('state: "normal"');
     expect(bg).not.toContain('state: "maximized"');
+    expect(bg).not.toContain("update.state");
+    expect(bg).not.toContain("chrome.windows.create");
+    // No bounds either: left/top/width/height never sent.
+    expect(bg).not.toMatch(/windows\.update\([^)]*(left|top|width|height)/);
     expect(bg.match(/chrome\.windows\.update/g)).toHaveLength(1);
     // Every bring-to-front goes through the size-safe helper:
     // fresh task tab, mirror start, word game, open-url.

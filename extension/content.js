@@ -663,7 +663,19 @@
       const sel = want.includes("button") ? "main button, main [role='button'], button" : "main a[href], a[href]";
       return [...document.querySelectorAll(sel)].filter(visible)[0] || null;
     }
+    // YouTube Skip button text is just "Skip" (Zain PC: label
+    // "Skip ad" never matched it, ad never skipped).
+    if (/^skip( ad| ads)?$/.test(want)) {
+      const btn = [...document.querySelectorAll(
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']")]
+        .filter(visible)
+        .find((b) => !b.disabled && b.getAttribute("aria-disabled") !== "true"
+          && !/^skip in/i.test(String(b.innerText || "").trim()));
+      if (btn) return btn;
+    }
     const aliases = {
+      "skip ad": ["skip ad", "skip ads", "skip"],
+      "skip ads": ["skip ads", "skip ad", "skip"],
       "sign in": ["sign in", "log in", "login"],
       "log in": ["log in", "sign in", "login"],
       login: ["login", "log in", "sign in"],
@@ -943,6 +955,18 @@
       return { ok: true, stopped: true };
     }
     switch (cmd.type) {
+      case "media-control": {
+        const v = document.querySelector("video");
+        if (!v) return { ok: false, verified: false, found: false,
+          error: "No video on this page." };
+        if (cmd.action === "mute") v.muted = true;
+        if (cmd.action === "unmute") v.muted = false;
+        if (cmd.action === "pause") v.pause();
+        const verified = cmd.action === "mute" ? Boolean(v.muted)
+          : cmd.action === "unmute" ? !v.muted : Boolean(v.paused);
+        return { ok: verified, verified, found: true,
+          muted: Boolean(v.muted), paused: Boolean(v.paused) };
+      }
       case "read-page":
         showCursor("reading page");
         return { ok: true, layer: "structure", page: await readPage(cmd.snapshotOpts) };
@@ -979,6 +1003,12 @@
         const beforeFp = fingerprint();
         const clickAck = await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, `click ${cmd.label}`);
         el.focus && el.focus();
+        if (/skip/i.test(cmd.label || "")) {
+          ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach((type) => {
+            try { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true,
+              clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, view: window })); } catch (e) {}
+          });
+        }
         el.click();
         // Reply fast: a navigating click destroys this script, and
         // the bridge verifies the change with its own snapshot.

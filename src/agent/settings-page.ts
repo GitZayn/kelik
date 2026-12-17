@@ -44,7 +44,7 @@ export function settingsHtml(version = ""): string {
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
   button{padding:12px 18px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;background:#ff7a59;color:#fff}
   button.alt{background:#ffedd6;color:#17352b} body.light button.alt{background:#dbe7f3;color:#12233a}
-  button.deny{background:#c2410c;color:#fff}
+  button.deny{background:#c2410c;color:#fff} button:disabled{opacity:.65;cursor:default}
   a.back{color:#e85d3d;font-weight:600;text-decoration:none}
   #saved{min-height:22px;color:#e85d3d;font-weight:600;margin:14px 0}
   #historyList{margin:0;padding-left:18px;color:#52665a} body.light #historyList{color:#33465e}
@@ -465,35 +465,90 @@ function loadConnectors(){
 }
 loadConnectors();
 function escHtml(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+var mcpServers=[];var mcpDiscovered={};
+function mcpServerById(id){for(var i=0;i<mcpServers.length;i++)if(String(mcpServers[i].id)===String(id))return mcpServers[i];return null}
+function mcpApprovedList(id){var s=mcpServerById(id);if(s&&s.approvedTools)return s.approvedTools.slice();
+  var c=mcpDiscovered[id];return c&&c.approvedTools?c.approvedTools.slice():[]}
+function renderMcpTools(id){
+  var box=el("mcpTools-"+id);if(!box)return;
+  var c=mcpDiscovered[id];if(!c){box.innerHTML="";return}
+  if(c.loading){box.innerHTML='<p class="hint">Looking for tools… if this server needs sign-in, its sign-in page opens in your browser — finish there and the tools appear here.</p>';return}
+  if(c.error){box.innerHTML='<p class="hint">'+escHtml(c.error)+'</p>';return}
+  var approved=mcpApprovedList(id);
+  box.innerHTML=(c.tools||[]).map(function(t){
+    var isApproved=approved.indexOf(t.name)!==-1;
+    return '<div class="row"><span>'+escHtml(t.name)+'</span><span class="hint">'+escHtml(t.description||"")+'</span>'
+    +(isApproved
+      ? '<button type="button" class="alt" disabled data-mcp-approved="'+escHtml(t.name)+'">Approved ✓</button>'
+      : '<button type="button" data-mcp-approve-server="'+escHtml(id)+'" data-mcp-approve-tool="'+escHtml(t.name)+'">Approve tool</button>')
+    +'</div>';}).join("")||'<p class="hint">No tools found on this server.</p>';
+  box.querySelectorAll("[data-mcp-approve-tool]").forEach(function(ab){
+    ab.addEventListener("click",function(){
+      var serverId=ab.getAttribute("data-mcp-approve-server");
+      var tool=ab.getAttribute("data-mcp-approve-tool");
+      ab.disabled=true;ab.textContent="Approving…";
+      fetch("/api/mcp/approve",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({id:serverId,tool:tool})})
+      .then(function(r){return r.json()})
+      .then(function(d){
+        if(!d||!d.ok)throw new Error((d&&d.error)||"Approve failed.");
+        // Refresh approved state from the server, then update
+        // only this server's list in place — the discovered
+        // tools stay open so the next tool can be approved
+        // straight away, no Discover tools press needed.
+        return fetch("/api/mcp/servers").then(function(r){return r.json()}).then(function(fresh){
+          if(fresh&&fresh.servers)mcpServers=fresh.servers;
+          else if(d.server){var cur=mcpServerById(serverId);if(cur)cur.approvedTools=d.server.approvedTools||[]}
+          if(mcpDiscovered[serverId])mcpDiscovered[serverId].approvedTools=mcpApprovedList(serverId);
+          var sum=el("mcpApproved-"+serverId);
+          if(sum)sum.textContent="Approved: "+(mcpApprovedList(serverId).join(", ")||"none");
+          renderMcpTools(serverId);
+          el("mcpMsg").textContent=tool+" approved. The list stays open — approve the next tool, or close Settings.";
+        });
+      })
+      .catch(function(e){ab.disabled=false;ab.textContent="Approve tool";
+        el("mcpMsg").textContent=(e&&e.message)||"Could not approve that tool. Try again.";});
+    });});
+}
+function renderMcp(){
+  var box=el("mcpList");
+  if(!mcpServers.length){box.innerHTML='<p class="hint">No MCP servers yet. Add one below.</p>';return}
+  box.innerHTML=mcpServers.map(function(s){
+    return '<div class="row"><strong>'+escHtml(s.name)+'</strong><span class="hint">'+escHtml(s.url||s.command||"")+'</span>'
+    +(s.signedIn?'<span class="hint">Signed in</span>':"")
+    +'<span class="hint" id="mcpApproved-'+escHtml(s.id)+'">Approved: '+escHtml((s.approvedTools||[]).join(", ")||"none")+'</span>'
+    +'<button type="button" data-mcp-discover="'+escHtml(s.id)+'">Discover tools</button>'
+    +'<button type="button" data-mcp-remove="'+escHtml(s.id)+'">Remove</button></div>'
+    +'<div id="mcpTools-'+escHtml(s.id)+'"></div>';}).join("");
+  // Re-open any already-discovered tool lists: approving a
+  // tool (or any refresh) must never close the list and force
+  // another Discover tools press.
+  mcpServers.forEach(function(s){if(mcpDiscovered[s.id])renderMcpTools(s.id)});
+  box.querySelectorAll("[data-mcp-discover]").forEach(function(b){b.addEventListener("click",function(){
+    var id=b.getAttribute("data-mcp-discover");
+    mcpDiscovered[id]={loading:true,tools:[],approvedTools:mcpApprovedList(id)};
+    renderMcpTools(id);
+    fetch("/api/mcp/discover",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:id})})
+    .then(function(r){return r.json()}).then(function(d){
+      if(d&&d.ok){
+        var approved=(d.server&&d.server.approvedTools)||d.approvedTools||mcpApprovedList(id);
+        var cur=mcpServerById(id);if(cur)cur.approvedTools=approved.slice();
+        mcpDiscovered[id]={tools:d.tools||[],approvedTools:approved.slice()};
+      }else mcpDiscovered[id]={error:(d&&d.error)||"Discover failed.",tools:[],approvedTools:mcpApprovedList(id)};
+      renderMcpTools(id);
+    }).catch(function(){mcpDiscovered[id]={error:"Discover failed. Is Kelik running on this computer?",tools:[],approvedTools:mcpApprovedList(id)};renderMcpTools(id)});
+  })});
+  box.querySelectorAll("[data-mcp-remove]").forEach(function(b){b.addEventListener("click",function(){
+    var id=b.getAttribute("data-mcp-remove");
+    fetch("/api/mcp/remove",{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({id:id})}).then(function(){delete mcpDiscovered[id];loadMcp()});});});
+}
 function loadMcp(){
   fetch("/api/mcp/servers").then(function(r){return r.json()}).then(function(d){
-    var box=el("mcpList");
-    if(!d||d.available===false){box.innerHTML='<p class="hint">MCP client is not available in this build.</p>';return;}
-    if(!d.servers.length){box.innerHTML='<p class="hint">No MCP servers yet. Add one below.</p>';return;}
-    box.innerHTML=d.servers.map(function(s){
-      return '<div class="row"><strong>'+escHtml(s.name)+'</strong><span class="hint">'+escHtml(s.url||s.command||"")+'</span>'
-      +(s.signedIn?'<span class="hint">Signed in</span>':"")
-      +'<span class="hint">Approved: '+escHtml((s.approvedTools||[]).join(", ")||"none")+'</span>'
-      +'<button type="button" data-mcp-discover="'+s.id+'">Discover tools</button>'
-      +'<button type="button" data-mcp-remove="'+s.id+'">Remove</button></div>'
-      +'<div id="mcpTools-'+s.id+'"></div>';}).join("");
-    box.querySelectorAll("[data-mcp-discover]").forEach(function(b){b.addEventListener("click",function(){
-      var id=b.getAttribute("data-mcp-discover");
-      el("mcpTools-"+id).innerHTML='<p class="hint">Looking for tools… if this server needs sign-in, its sign-in page opens in your browser — finish there and the tools appear here.</p>';
-      fetch("/api/mcp/discover",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:id})})
-      .then(function(r){return r.json()}).then(function(d){
-        el("mcpTools-"+id).innerHTML=d.ok?d.tools.map(function(t){
-          return '<div class="row"><span>'+escHtml(t.name)+'</span><span class="hint">'+escHtml(t.description||"")+'</span>'
-          +'<button type="button" data-mcp-approve="'+id+"|"+t.name+'">Approve tool</button></div>';}).join("")
-          :'<p class="hint">'+escHtml(d.error||"Discover failed.")+'</p>';
-        el("mcpTools-"+id).querySelectorAll("[data-mcp-approve]").forEach(function(ab){
-          ab.addEventListener("click",function(){var parts=ab.getAttribute("data-mcp-approve").split("|");
-            fetch("/api/mcp/approve",{method:"POST",headers:{"content-type":"application/json"},
-              body:JSON.stringify({id:parts[0],tool:parts[1]})}).then(function(){loadMcp()});});});
-      });});});
-    box.querySelectorAll("[data-mcp-remove]").forEach(function(b){b.addEventListener("click",function(){
-      fetch("/api/mcp/remove",{method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({id:b.getAttribute("data-mcp-remove")})}).then(function(){loadMcp()});});});
+    if(!d||d.available===false){el("mcpList").innerHTML='<p class="hint">MCP client is not available in this build.</p>';return}
+    mcpServers=d.servers||[];
+    mcpServers.forEach(function(s){if(mcpDiscovered[s.id])mcpDiscovered[s.id].approvedTools=(s.approvedTools||[]).slice()});
+    renderMcp();
   }).catch(function(){el("mcpList").innerHTML='<p class="hint">Could not load MCP servers.</p>'});
 }
 loadMcp();

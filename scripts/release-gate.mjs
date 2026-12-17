@@ -1,0 +1,11 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const require = createRequire(import.meta.url);
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const { runReleaseGate } = require(path.join(root, "desktop/release-gate.cjs"));
+const gate = runReleaseGate(root, { installer: process.argv[2], sha256: process.argv[3] });
+for (const c of gate.checks) console.log(`${c.pass ? "PASS" : "FAIL"} ${c.name}${c.note ? " — " + c.note : ""}`);
+console.log(`version ${gate.version} automatedPass=${gate.automatedPass} releaseApproved=${gate.releaseApproved}`);
+console.log(gate.note);
+process.exit(gate.automatedPass ? 0 : 1);

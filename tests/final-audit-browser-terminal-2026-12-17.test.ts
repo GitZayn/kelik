@@ -87,8 +87,8 @@ describe("final audit 2026-12-17", () => {
     expect(bg).toContain("useOpenedTab");
     expect(bg).toContain("holdMs = 10000");
     expect(read("../extension/content.js")).toContain('"stop-task"');
-    expect(JSON.parse(read("../extension/manifest.json")).version).toBe("1.6.7");
-    expect(read("../desktop/extension-bridge.cjs")).toContain('"1.6.7"');
+    expect(JSON.parse(read("../extension/manifest.json")).version).toBe("1.6.9");
+    expect(read("../desktop/extension-bridge.cjs")).toContain('"1.6.9"');
   });
 
   it("max-3: persistent retry and decision-loop caps in code", () => {

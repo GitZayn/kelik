@@ -53,13 +53,12 @@ function fakeElectron(workArea = { x: 0, y: 0, width: 1920, height: 1040 }) {
 
 describe("floating pill state -> html (English UI only)", () => {
   it("Listening: label, animated bars, mascot, no Stop (no task to stop)", () => {
-    const html = buildOverlayHtml(
-      { mode: "listening" },
-      { mascotUrl: "file:///C:/Kelik/desktop/assets/avatar/head.png" });
+    const html = buildOverlayHtml({ mode: "listening" });
     expect(pillLabel({ mode: "listening" })).toBe("Listening");
     expect(html).toContain(">Listening<");
     expect(html).toContain('class="bars"');
-    expect(html).toContain("head.png");
+    expect(html).toContain('aria-label="Kelik"');
+    expect(html).not.toContain("head.png");
     expect(html).not.toContain(">Stop<");
     expect(pillShowsStop({ mode: "listening" })).toBe(false);
   });
@@ -235,10 +234,12 @@ describe("floating pill clicks: Stop is per-task, body opens Kelik", () => {
 describe("floating pill wiring in main.cjs (source check)", () => {
   const main = readFileSync(join(process.cwd(), "desktop", "main.cjs"), "utf8");
 
-  it("main creates the pill from overlay.cjs with the avatar mascot", () => {
+  it("main creates the pill from overlay.cjs; Kelik icon is inline SVG", () => {
     expect(main).toContain('require("./overlay.cjs")');
-    expect(main).toContain("assets\", \"avatar\", \"head.png\"");
-    expect(existsSync(join(process.cwd(), "desktop", "assets", "avatar", "head.png"))).toBe(true);
+    expect(main).not.toContain("avatar/head.png");
+    const overlay = readFileSync(join(process.cwd(), "desktop", "overlay.cjs"), "utf8");
+    expect(overlay).toContain("kelikIconSvg");
+    expect(overlay).not.toContain("head.png");
   });
 
   it("server and pill share one task manager; Stop cancels by clientTaskId/taskId", () => {

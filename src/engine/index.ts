@@ -82,6 +82,7 @@ export {
   DESIGN_PAGE_FOCUS,
   DESIGN_STYLES,
   UK_DESIGN_PRIORS,
+  designOptions,
   parseDesignDirection,
   ukPriorSectionOrder,
   type DesignDirection,

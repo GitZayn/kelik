@@ -106,5 +106,5 @@
     "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
-  "version": "3.20.72"
+  "version": "3.20.73"
 }

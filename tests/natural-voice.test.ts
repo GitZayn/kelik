@@ -37,7 +37,13 @@ describe("natural voice (Zain: robotic voice hai)", () => {
     expect(script).toContain("SpeakSsml");
     expect(script).toContain("'Natural'");
     const picked = windowsSpeakScript("Hello.", { voiceName: "Microsoft Sonia Online (Natural)" });
-    expect(Buffer.from(picked.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)![1], "base64").toString()).toContain("Sonia");
+    // Voice is picked with SelectVoice (preferred name base64),
+    // never embedded as <voice> inside SSML <prosody> — System.Speech
+    // rejects that nesting and the call reply goes silent.
+    const decoded = [...picked.matchAll(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/g)]
+      .map((m) => Buffer.from(m[1], "base64").toString());
+    expect(decoded.some((d) => d.includes("Sonia"))).toBe(true);
+    expect(decoded[0]).not.toContain("<voice");
   });
 
   it("lists installed voices, most natural first", async () => {

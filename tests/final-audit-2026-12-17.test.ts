@@ -72,7 +72,7 @@ describe("final audit: chat smalltalk vs action priority", () => {
 describe("final audit: voice call latency / no cutoff", () => {
   const html = voiceInterfaceHtml("3.20.71");
   it("240ms silence (realtime endpoint), pre-roll, partial guard, echo flag per utterance", () => {
-    expect(html).toContain("silenceMs>240");
+    expect(html).toContain("silenceMs>endpointMs()");
     expect(html).not.toContain("silenceMs>750");
     expect(html).toContain("preChunks.push(new Float32Array(input))");
     expect(html).toContain("partialBusy");
