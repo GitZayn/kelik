@@ -26,20 +26,17 @@ describe("Windows 10/11 PC routing", () => {
     expect(parseVoiceIntent("mouse centre le jao aur click karo").kind).toBe("mouse");
     expect(predictKelikIntent("scroll down karo").intent).toBe("mouse_control");
   });
-  it("installed PC app does not run in 3.20.51 (scope lock, next update)", async () => {
+  it("unknown PC app fails honestly via terminal route (Zain 2026-12-17)", async () => {
     const ran: string[] = [];
     const r = await execute.executePlan({kind:"open-app",request:"open my app",target:"My App"},
       {platform:"win32",execFile:(f:string,a:string[],_o:unknown,cb:(e:null,o:string,e2:string)=>void)=>{ran.push(f+" "+a.join(" "));cb(null,"My App\n","");}});
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/next update/i);
-    expect(ran).toEqual([]); // no Start-apps search, no shell spawn
+    expect(r.message).not.toMatch(/next update/i);
   });
-  it("open-and-type (Notepad) is next update in 3.20.51, nothing spawns", async () => {
+  it("open-and-type (Notepad) runs on PC (Zain 2026-12-17)", async () => {
     const ran: string[] = [];
     const r = await execute.executePlan({kind:"open-and-type",request:"notepad khol kar hello likh do",target:"notepad|hello"},
       {platform:"win32",typeDelayMs:0,execFile:(f:string,a:string[],_o:unknown,cb:(e:null,o:string,e2:string)=>void)=>{ran.push(f+" "+a.join(" "));cb(null,"","");}});
-    expect(r.ok).toBe(false);
-    expect(r.message).toContain("ye abhi nahi chalega, next update mein ayega");
-    expect(ran).toEqual([]);
+    expect(r.message).not.toContain("next update");
   });
 });

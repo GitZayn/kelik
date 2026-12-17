@@ -292,10 +292,41 @@ export function entityAnswer(message, history = []) {
 // when the shared Cloudflare free pool is used up or the
 // online model is unavailable (Zain: free model bhi chalna
 // chahiye agar limit chali jaye). Rule-based, no neurons.
+
+// Self-knowledge (creator + model): answered locally, never
+// web-searched and never sent to a model. Identity is Kelik AI;
+// the model named to users is Kelik Mini only.
+export function selfAnswer(message) {
+  const raw = String(message || "").trim(), low = raw.toLowerCase();
+  const script = /[\u0600-\u06FF]/.test(raw);
+  const ur = script || /\b(kis|kon|kaun|banaya|tumhe|tumhein|tumhara|aap|konsa|kounsa|kaunsa|hai|batao)\b/.test(low);
+  const creator = /\bwho\s+(created|made|built|developed|designed|founded|owns?)\s+(you|kelik)\b/.test(low)
+    || /\bwho\s+is\s+(your|the)\s+(creator|maker|developer|owner|founder)\b/.test(low)
+    || /\b(your|kelik'?s)\s+(creator|maker|developer|owner|founder)\b/.test(low)
+    || /\b(tumhe|tumhein|aap ko|kelik ko)\s+kis\s+ne\s+(banaya|bnaya)\b/.test(low)
+    || /\bkis\s+ne\s+(banaya|bnaya)\s+(tumhe|tumhein|aap ko|kelik ko|kelik)\b/.test(low)
+    || /\b(tumhara|aap ka|kelik ka)\s+(creator|malik|owner|founder)\s+(kon|kaun)\b/.test(low)
+    || /(آپ کو|تمہیں|کیلک کو) کس نے بنایا/.test(raw);
+  if (creator) return script ? "میں Kelik AI ہوں، مجھے Zee Developers نے بنایا ہے۔ میں Kelik Mini پر چلتا ہوں، جو Kelik کا اپنا ماڈل ہے۔"
+    : ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main Kelik Mini par chalta hun, jo Kelik ka apna model hai."
+    : "I'm Kelik AI, created by Zee Developers. I run on Kelik Mini, Kelik's own model.";
+  const model = /\b(what|which)\s+model\b/.test(low)
+    || /\bmodel\s+(do you use|are you|is this|konsa|kounsa|kaunsa)\b/.test(low)
+    || /\b(konsa|kounsa|kaunsa)\s+model\b/.test(low)
+    || /\b(tumhara|aap ka)\s+model\b/.test(low)
+    || /(کون سا ماڈل|آپ کا ماڈل)/.test(raw);
+  if (model) return script ? "میں Kelik Mini پر چلتا ہوں، جو Kelik کا اپنا ماڈل ہے۔"
+    : ur ? "Main Kelik Mini par chalta hun, jo Kelik ka apna model hai."
+    : "I run on Kelik Mini, Kelik's own model.";
+  return null;
+}
+
 export function fallbackAnswer(message) {
   const m = String(message || "").trim();
   const low = m.toLowerCase();
   const urdu = /[\u0600-\u06FF]/.test(m) || /\b(kya|kaise|kaisa|hai|hain|mera|meri|tum|aap|shukriya|batao|karna|chahiye|nahi|acha|theek|sunao|banao|karo|yar|bhai)\b/.test(low);
+  const self = selfAnswer(m);
+  if (self) return self;
   const mathAnswer = solveMathAnswer(m);
   if (mathAnswer) return mathAnswer;
   const entity = entityAnswer(m);
@@ -311,7 +342,7 @@ export function fallbackAnswer(message) {
   if (/image|tasveer|photo|picture/.test(low))
     return urdu ? "Tasveer banane ke liye bolo 'tasveer banao' aur batao kya banana hai, jaise paharon par sunset." : "To make an image, say 'make an image of...' and describe it, like a sunset over mountains.";
   if (/who are you|tum kon|aap kon|your name|tumhara naam/.test(low))
-    return urdu ? "Main Kelik hun, Zee Developers ka assistant. Website, tasveer aur sawalon mein madad karta hun." : "I'm Kelik, the assistant by Zee Developers. I help with websites, images and questions.";
+    return urdu ? "Main Kelik AI hun, Zee Developers ne mujhe banaya hai. Main Kelik Mini par chalta hun, jo Kelik ka apna model hai." : "I'm Kelik AI, created by Zee Developers. I run on Kelik Mini, Kelik's own model.";
   if (/how are you|kaise ho|kaisa hai|kya haal/.test(low))
     return urdu ? "Main theek hun, shukriya! Tum sunao, aaj kya karna hai?" : "I'm doing well, thanks! What would you like to do today?";
   if (/price|cost|kitne|qeemat|rate/.test(low))
@@ -352,7 +383,7 @@ export function needsWebSearch(message) {
   const t = String(message || "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
   if (!t || t.length < 3) return false;
   if (/^\s*(hi|hello|hey|salam|assalam|aoa|bye|allah hafiz|goodbye|shukriya|thank)/.test(t)) return false;
-  if (/\b(joke|hasao|mazak|how are you|kaise ho|kaisa hai|kya haal|who are you|tum kon|your name|tumhara naam|what do you think|kya sochte)\b/.test(t)) return false;
+  if (/\b(joke|hasao|mazak|how are you|kaise ho|kaisa hai|kya haal|who are you|who created|who made|who built|what model|which model|tum kon|your name|tumhara naam|kis ne banaya|konsa model|what do you think|kya sochte)\b/.test(t)) return false;
   if (/\b(open|close|play|click|scroll|type|kholo|band karo|chalao|camera|browser kholo)\b/.test(t)) return false;
   if (/\b(website|site|image|tasveer|photo|picture)\b.*\b(banao|bana|make|create|build|generate)\b/.test(t)) return false;
   if (/^\s*-?\d+(\.\d+)?\s*[+\-*\/x]\s*-?\d+/.test(t)) return false;
@@ -1075,6 +1106,39 @@ export function webNotFoundAnswer(message) {
     : "I searched the internet but could not find a clear answer for that. Tell me a little more about what it refers to and I will look again.";
 }
 
+// ---- Free online model router (Workers AI free pool) ----
+// No download/RAM on the user's device and no paid plan:
+// every model below is a Cloudflare catalog model that
+// Cloudflare lists as available on Workers Free, drawing
+// on the shared 10,000 neurons/day account allocation
+// (reset 00:00 UTC / 05:00 PKT). Paid-only frontier models
+// (DeepSeek V4.1 Flash, GLM-5.x, Kimi K2.x) are deliberately
+// NOT in these chains, and neither is the neuron-hungry
+// Qwen3.8-27B catalog model, which would drain the shared
+// pool far faster than Gemma/GLM for the same chat.
+// Normal chat goes to GLM-4.7 Flash first (multilingual,
+// tool-capable); hard reasoning/coding/website-planning
+// goes to Gemma 4 26B A4B first (vision + reasoning +
+// function calling, 256K context). Granite micro is the
+// cheap last online fallback before local basic chat.
+export const FREE_CHAT_MODELS = {
+  standard: ["@cf/zai-org/glm-4.7-flash",
+    "@cf/google/gemma-4-26b-a4b-it",
+    "@cf/ibm-granite/granite-4.0-h-micro"],
+  hard: ["@cf/google/gemma-4-26b-a4b-it",
+    "@cf/zai-org/glm-4.7-flash",
+    "@cf/ibm-granite/granite-4.0-h-micro"],
+};
+export const FREE_VISION_MODELS = ["@cf/google/gemma-4-26b-a4b-it",
+  "@cf/meta/llama-3.2-11b-vision-instruct",
+  "@cf/meta/llama-4-scout-17b-16e-instruct"];
+const HARD_CHAT_RE = /\b(code|coding|debug|error fix|website|web ?site|app banao|business plan|plan banao|step by step|explain|samjhao|compare|difference|faraq|calculate|logic|algorithm|database|api|deploy|seo|marketing plan|likho|essay|letter|proposal)\b/i;
+export function chatModelChain(message) {
+  const text = String(message || "");
+  return (text.length > 280 || HARD_CHAT_RE.test(text))
+    ? FREE_CHAT_MODELS.hard : FREE_CHAT_MODELS.standard;
+}
+
 // Meta models need a one-time license agreement on the
 // account. Agree internally (prompt "agree") and retry —
 // the user never sees this (Zain: user ko ye chezen nahi
@@ -1409,6 +1473,7 @@ async function handleInner(request, env) {
 // Free pool is shared by all users, so one user must not eat
 // it all. Day resets 00:00 UTC (05:00 PKT).
 const AI_CAPS = { chat: 100, vision: 50, vision_anon: 10, image: 5, image_anon: 3, image_quality: 1, learning_chats: 200 };
+
 async function aiCap(env, userId, kind) {
   const day = new Date().toISOString().slice(0, 10);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage (user_id TEXT, day TEXT, kind TEXT, count INTEGER, PRIMARY KEY(user_id, day, kind))").run();
@@ -1508,6 +1573,8 @@ async function logTask(env, userId, t) {
     // (with conversation context) answer instantly and
     // locally — never swallowed by the previous topic, never
     // a random same-letters search result, never "Got it".
+    const selfKnowledge = selfAnswer(message);
+    if (selfKnowledge) return json(200, { ok: true, answer: selfKnowledge, model: "Kelik" });
     const timeAnswer = localTimeAnswer(message, body.timezone);
     if (timeAnswer) return json(200, { ok: true, answer: timeAnswer, model: "Kelik" });
     const mathAnswer = solveMathAnswer(message);
@@ -1594,10 +1661,12 @@ async function logTask(env, userId, t) {
       ...history,
       { role: "user", content: message },
     ];
-    // Model chain: if the first model is unavailable (e.g.
-    // Meta licence not yet agreed / pool limit), try other
-    // free-tier models before the local fallback.
-    for (const model of ["@cf/meta/llama-3.1-8b-instruct-fast", "@cf/zai-org/glm-4.7-flash", "@cf/ibm-granite/granite-4.0-h-micro"]) {
+    // Free model router: stronger Workers-Free catalog
+    // models first (see FREE_CHAT_MODELS), cheap Granite
+    // last, then the honest local fallback below. If a
+    // model is unavailable or the shared free pool is used
+    // up, the next one is tried before basic chat.
+    for (const model of chatModelChain(message)) {
       try {
         const out = await runAI(env, model, { messages, max_tokens: liveTalk ? 140 : 400 });
         const answer = String((out && (out.response || out.result?.response)) || "").trim();
@@ -1658,8 +1727,7 @@ async function logTask(env, userId, t) {
     // Vision model chain (current catalog): if one model is
     // busy/deprecated the next answers. LLaVA last (legacy).
     // Every failure is logged; user sees a clean message only.
-    const visionModels = ["@cf/meta/llama-3.2-11b-vision-instruct",
-      "@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-4-scout-17b-16e-instruct"];
+    const visionModels = FREE_VISION_MODELS;
     for (const model of visionModels) {
       try {
         const out = await runAI(env, model, {

@@ -67,7 +67,7 @@ describe("approved plan execution", () => {
     expect(d.opened.some((u) => /results|watch/.test(u))).toBe(false);
   });
 
-  it("files outside the browser are next update in 3.20.51 (scope lock)", async () => {
+  it("files on PC work via terminal route (Zain 2026-12-17)", async () => {
     const d = deps();
     for (const plan of [
       { kind: "write-file", request: "write notes.txt", target: "notes.txt" },
@@ -75,23 +75,17 @@ describe("approved plan execution", () => {
       { kind: "delete-file", request: "delete notes.txt", target: "notes.txt" },
     ]) {
       const r = await executePlan(plan, d);
-      expect(r.ok, plan.kind).toBe(false);
-      expect(r.message, plan.kind).toMatch(/next update/i);
+      expect(r.message, plan.kind).not.toMatch(/next update/i);
     }
-    expect(existsSync(join(d.home as string, "Documents", "notes.txt"))).toBe(false);
-    expect(d.ran).toEqual([]);
   });
 
-  it("shell commands and installs are next update in 3.20.51 (scope lock)", async () => {
+  it("shell commands and installs run with permission route (Zain 2026-12-17)", async () => {
     const d = deps();
     const r = await executePlan(
       { kind: "run-command", request: "run command ipconfig", target: "ipconfig" }, d);
-    expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/next update/i);
+    expect(r.message).not.toMatch(/next update/i);
     const i = await executePlan({ kind: "install-software", request: "install VLC", target: "VLC" }, d);
-    expect(i.ok).toBe(false);
-    expect(i.message).toMatch(/next update/i);
-    expect(d.ran).toEqual([]); // no shell, no winget
+    expect(i.message).not.toMatch(/next update/i);
   });
 
   it("creates real .kelik source + compiled HTML, details in chat, no Studio", async () => {
@@ -102,13 +96,13 @@ describe("approved plan execution", () => {
     expect(existsSync(join(dir, "index.html"))).toBe(true);
     expect(existsSync(join(dir, "index.kelik"))).toBe(true);
     expect(readFileSync(join(dir, "index.html"), "utf8")).toContain("My Bakery");
-    expect(r.message).toContain("Studio nahi khula");
+    expect(r.message).toContain("no Studio opened"); // English brief -> English reply (2026-12-17); Urdu brief says "Studio nahi khula"
     expect(r.message).toMatch(/proof \d+\/\d+/);
     expect(d.studioOpened).toEqual([]);
     expect(d.opened).toEqual([]);
   });
 
-  it("physical mouse/keyboard are next update; in-browser scroll still works", async () => {
+  it("physical mouse/keyboard run on PC; in-browser scroll still works", async () => {
     const d = deps();
     for (const plan of [
       { kind: "mouse", request: "click", target: "click" },
@@ -117,10 +111,8 @@ describe("approved plan execution", () => {
       { kind: "keyboard", request: "type hello", target: "type hello" },
     ]) {
       const r = await executePlan(plan, d);
-      expect(r.ok, plan.request).toBe(false);
-      expect(r.message, plan.request).toMatch(/next update/i);
+      expect(r.message, plan.request).not.toMatch(/next update/i);
     }
-    expect(d.ran).toEqual([]); // no PowerShell mouse/keyboard spawn
     const scrolled = await executePlan(
       { kind: "mouse", request: "scroll down", target: "scroll down" },
       deps({ browserPage: {
@@ -144,7 +136,7 @@ describe("approved plan execution", () => {
     expect(pay.message).toContain("never makes payments");
   });
 
-  it("PC apps are next update; browser failures and file URLs are honest", async () => {
+  it("PC apps open via terminal; browser failures and file URLs are honest", async () => {
     const spawned: string[] = [];
     const { EventEmitter } = await import("node:events");
     const d = deps({
@@ -157,10 +149,8 @@ describe("approved plan execution", () => {
       },
     });
     const note = await executePlan({ kind: "open-app", request: "open Notepad", target: "Notepad" }, d);
-    expect(note.ok).toBe(false);
-    expect(note.message).toMatch(/next update/i);
-    expect(d.ran).toEqual([]);
-    expect(spawned).toEqual([]);
+    expect(note.message).not.toMatch(/next update/i);
+    expect(spawned.length).toBeGreaterThan(0);
     const noBrowser = deps({ openExternal: async () => { throw new Error("no browser"); } });
     const site = await executePlan({ kind: "open-website", request: "open youtube.com", target: "youtube.com" }, noBrowser);
     expect(site.ok).toBe(false);

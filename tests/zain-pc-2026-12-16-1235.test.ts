@@ -58,7 +58,7 @@ describe("persistent retry + own tab", () => {
     expect(bg).toContain("useCurrentTab");
     const manifest = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8"));
     expect(manifest.permissions).toContain("tabGroups");
-    expect(manifest.version).toBe("1.6.3");
+    expect(manifest.version).toBe("1.6.4");
   });
   it("decision loop retries varied strategies instead of early fail", async () => {
     let calls = 0;

@@ -97,7 +97,7 @@ export function settingsHtml(version = ""): string {
     <option value="once">Allow once only — Kelik asks again next time</option>
   </select>
   <label class="check"><input id="askEveryTime" type="checkbox"> Ask before every PC action (recommended)</label>
-  <p class="hint">Everyday actions (play a song, open Chrome/websites, search, fill a form, create a website) run straight away with no permission card. In this version Kelik works only inside the Kelik app and Chrome/Kelik Browser — installed PC apps (like Notepad), files outside the browser and shell commands come in the next update. Kelik only asks first for risky actions: publish, screen, logins and payments.</p>
+  <p class="hint">Everyday actions (play a song, open Chrome/websites, search, fill a form, create a website) run straight away with no permission card. Kelik routes work itself: chat, Kelik Browser, your Chrome, or your PC through a visible terminal panel. Kelik only asks first for risky actions: publish, screen, logins and payments.</p>
 </section>
 
 <section><h2>Language</h2>
@@ -188,6 +188,8 @@ export function settingsHtml(version = ""): string {
   <p class="hint">Only if you turn this on and are logged in: small correction/outcome signals (the command words and what they meant) go to the central Zee Developers Cloudflare dataset, where Kelik Mini is retrained and the better model is published online. Error reports contain only the redacted technical error (no chat, prompts or images). Private chat, conversation, replies, screen notes, passwords and personal details are never sent by this option. Turn it off any time to stop sharing and delete your shared signals.</p>
   <label class="check"><input id="shareChats" type="checkbox"> Share my chats to help train Kelik (off by default)</label>
   <p class="hint">Only if you turn this on and are logged in: the text of your chats with Kelik is sent to Zee Developers' Cloudflare storage so Kelik Mini can be trained from it every Thursday. Before anything is sent, passwords, one-time codes, card numbers, email addresses and phone numbers are masked on this device. Images and camera pictures are never sent. Your shared chats are deleted after the Thursday training run, and never kept longer than 14 days. You can turn this off at any time to stop sharing, and press "Delete my pending chats" at any time to delete chats that have not been trained on yet. If this is off, your chats stay on this device and nothing is sent.</p>
+  <label class="check"><input id="robotSync" type="checkbox"> Robot Simulator: share robot lesson labels to help train Kelik (off by default)</label>
+  <p class="hint">Only if you turn this on and are logged in: robot lesson text only (action names, spoken lines you typed, corrections) uploads automatically to the Kelik learning dataset. Raw video, frames, audio and passwords are never sent. Off = nothing goes online; use the manual export in the Robot Simulator instead. <a href="/robot">Open Robot Simulator</a></p>
   <p class="hint" id="shareChatsStatus" role="status"></p>
   <div class="row"><button type="button" class="deny" id="deletePendingChats">Delete my pending chats</button></div>
   <p class="hint" id="learnCount"></p>
@@ -299,7 +301,7 @@ function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption
       li.appendChild(input);li.appendChild(sb);li.appendChild(cb);input.focus()});
     li.appendChild(eb);
     var b=document.createElement("button");b.type="button";b.textContent="Delete";b.addEventListener("click",function(){if(S&&S.longMemory)S.longMemory.items=S.longMemory.items.filter(function(x){return x.id!==m.id});save("Memory deleted.")});li.appendChild(b);lm.appendChild(li)});
-  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);el("shareChats").checked=!!(s.learning&&s.learning.shareChats);loadShareChatsStatus();
+  el("learningEnabled").checked=!s.learning||s.learning.enabled!==false;el("shareSignals").checked=!!(s.learning&&s.learning.shareSignals);el("shareChats").checked=!!(s.learning&&s.learning.shareChats);el("robotSync").checked=!!(s.learning&&s.learning.robotSync);loadShareChatsStatus();
   var hist=(s.learning&&s.learning.history)||[];
   var corrList=(s.learning&&s.learning.corrections)||[];
   var slNotes=(s.screenLearning&&s.screenLearning.notes)||[];
@@ -342,7 +344,7 @@ function collect(){return{version:1,
   language:el("language").value,theme:el("theme").value,
   model:{provider:el("modelProvider").value,name:el("modelName").value,baseUrl:el("modelBaseUrl").value.trim()||undefined,apiKeyReference:el("apiKeyReference").value||undefined,apiKey:el("apiKeyRemove").checked?"__REMOVE__":(el("apiKey").value.trim()||undefined)},
   shortcut:el("shortcut").value,browser:el("browserChoice").value,
-  learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,shareChats:el("shareChats").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
+  learning:{enabled:el("learningEnabled").checked,shareSignals:el("shareSignals").checked,shareChats:el("shareChats").checked,robotSync:el("robotSync").checked,corrections:(S&&S.learning&&S.learning.corrections)||[],history:(S&&S.learning&&S.learning.history)||[]},
   screenLearning:{enabled:el("screenLearningEnabled").checked,notes:(S&&S.screenLearning&&S.screenLearning.notes)||[]},
   privacy:{telemetry:el("telemetry").checked,screenCapture:el("screenCapture").checked,saveHistory:el("saveHistory").checked,localOnly:true},
   account:{name:el("accountName").value,email:el("accountEmail").value,accountsUrl:(S&&S.account&&S.account.accountsUrl)||undefined},
@@ -370,12 +372,12 @@ el("screenLearningEnabled").addEventListener("change",function(){save(el("screen
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;if(backup.voice)delete backup.voice.azureKey;if(backup.learning)backup.learning.shareChats=false;Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;if(backup.voice)delete backup.voice.azureKey;if(backup.learning){backup.learning.shareChats=false;backup.learning.robotSync=false}Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
   var f=el("importFile").files[0];if(!f)return;
-  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;if(restored.learning)restored.learning.shareChats=false;fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
+  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;if(restored.learning){restored.learning.shareChats=false;restored.learning.robotSync=false}fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
 
 function loadShareChatsStatus(){

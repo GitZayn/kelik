@@ -157,10 +157,18 @@ export function naturalReply(userText, ok, message, kind = "") {
     // Verify honesty, said like a person.
     const unconfirmed = /^I tried, but I couldn't confirm (.+?) worked\b.*$/i.exec(m);
     if (unconfirmed) {
+        // Never repeat the whole request as the task name (Zain PC
+        // 2026-12-17: a full website prompt was read back verbatim).
+        const what = unconfirmed[1].length > 60 ? (lang === "en" ? "that" : "ye kaam") : unconfirmed[1];
         return lang === "en"
-            ? `I tried, but I couldn't confirm ${unconfirmed[1]} worked — I don't want to claim it did. I will keep trying another way myself — you do not need to repeat it.`
-            : `Try kiya tha yar, lekin confirm nahi ho saka ke ${unconfirmed[1]} ho gaya — jhoot nahi bolunga. Ek baar phir kaho, dusre tareeqe se karta hun.`;
+            ? `I tried, but I couldn't confirm ${what} worked — I don't want to claim it did. I will keep trying another way myself — you do not need to repeat it.`
+            : `Try kiya tha yar, lekin confirm nahi ho saka ke ${what} ho gaya — jhoot nahi bolunga. Ek baar phir kaho, dusre tareeqe se karta hun.`;
     }
+    // Already-natural failure (executor message naturalised once,
+    // then conversationalReply passes it through again): return
+    // as-is, never append a second "Naam bata do" tail.
+    if (!ok && /confirm nahi ho saka|jhoot nahi bolunga/.test(m))
+        return m;
     for (const rule of RULES) {
         const match = rule.re.exec(m);
         if (match)
@@ -177,7 +185,7 @@ export function naturalReply(userText, ok, message, kind = "") {
             .replace(/^That did not work \(([^)]*)\)\.?$/i, "That didn't work ($1).");
         if (lang !== "en") {
             const core = /[؀-ۿ]/.test(m) || /\b(hai|nahi|karo|batao|yar)\b/i.test(m) ? m : `Ye nahi ho saka yar — ${m}`;
-            return /bata do|try karta/.test(core) ? core : `${core.replace(/\.?$/, ".")} Naam bata do, main phir try karta hun.`;
+            return /bata do|try karta/.test(core) || core.length > 160 ? core : `${core.replace(/\.?$/, ".")} Naam bata do, main phir try karta hun.`;
         }
         return m;
     }
