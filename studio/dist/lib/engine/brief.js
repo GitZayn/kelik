@@ -593,7 +593,11 @@ export function validateBrief(input, knownTypes) {
             err("KB1021", `"design" must be an object`, "design");
         }
         else {
-            const design = {};
+            const design = {
+                style: str(input.design.style, "design.style"),
+                palette: str(input.design.palette, "design.palette"),
+                pageFocus: str(input.design.pageFocus, "design.pageFocus"),
+            };
             if (Array.isArray(input.design.avoidFingerprints)) {
                 design.avoidFingerprints = input.design.avoidFingerprints
                     .filter((f) => typeof f === "string" && f.trim() !== "")

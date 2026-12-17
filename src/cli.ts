@@ -206,6 +206,9 @@ const USAGE = `Usage:
                                                    Apply compiler machine fixes until the project compiles clean
   kelik qa [dir] [--out <qa-dir>] [--no-browser] [--json]
                                                    Deterministic QA: compile, proof, SEO, contrast, visual checks + screenshots
+  kelik review [dir] [--json]                    Review a website built in ANY stack (React/Next, Vue, Angular, Svelte, HTML, PHP/WordPress, Python templates, Rails): mobile, contrast, forms, SEO, links, honesty flags
+  kelik fix [dir] [--write] [--json]             Apply Kelik's safe fixes to that site (diff shown; --write saves; never invents prices/reviews)
+  kelik proof [dir] [--json]                     Before/after proof: score, categories pass/fail, what still needs a human
   kelik deploy --target vercel|github-pages [dir] [--dry-run] [--json]
                                                    Build and deploy (Vercel CLI when available; GitHub Pages workflow otherwise)
   kelik add <name> [--registry <url>] [--dir <project>] [--json]
@@ -5012,6 +5015,70 @@ async function commandAssets(args: string[]): Promise<number> {
   return 0;
 }
 
+
+/* Kelik Review: perfect websites built in other stacks. */
+async function commandReview(kind: "review" | "fix" | "proof", args: string[]): Promise<number> {
+  let dir = "."; let dirSet = false; let json = false; let write = false;
+  for (const arg of args) {
+    if (arg === "--json") json = true;
+    else if (arg === "--write") write = true;
+    else if (arg.startsWith("-")) return usageError(`unknown flag: ${arg}`);
+    else if (!dirSet) { dir = arg; dirSet = true; }
+    else return usageError(`unexpected argument: ${arg}`);
+  }
+  if (!existsSync(dir)) { process.stderr.write(`Error: not found: ${dir}\n`); return 1; }
+  const { reviewProject, fixProject, proofProject } = await import("./review.js");
+  const files: Record<string, string> = {};
+  const skip = new Set(["node_modules", "dist", ".git", ".next", "vendor", "__pycache__"]);
+  const walk = (d: string, rel: string): void => {
+    for (const name of readdirSync(d)) {
+      if (skip.has(name)) continue;
+      const full = path.join(d, name); const r = rel ? `${rel}/${name}` : name;
+      const st = statSync(full);
+      if (st.isDirectory()) walk(full, r);
+      else if (st.size < 2_000_000 && /\.(html?|jsx?|tsx?|vue|svelte|css|scss|php|erb|py|json)$/i.test(name)) {
+        files[r] = readFileSync(full, "utf8");
+      }
+    }
+  };
+  if (statSync(dir).isDirectory()) walk(dir, "");
+  else files[path.basename(dir)] = readFileSync(dir, "utf8");
+
+  if (kind === "review") {
+    const report = reviewProject(files);
+    if (json) { process.stdout.write(`${JSON.stringify(report, null, 2)}\n`); }
+    else {
+      process.stdout.write(`Stack: ${report.stacks.join(", ")} · ${report.files} files · score ${report.summary.score}/100\n`);
+      for (const f of report.findings) process.stdout.write(`${f.severity.toUpperCase()} ${f.code} ${f.file}:${f.line} ${f.message}\n  fix: ${f.fix}${f.fixable ? " (kelik fix can apply)" : ""}\n`);
+      process.stdout.write(`${report.summary.error} errors, ${report.summary.warn} warnings, ${report.summary.fixable} auto-fixable. Run: kelik fix ${dir} --write\n`);
+    }
+    return report.summary.error > 0 ? 1 : 0;
+  }
+  if (kind === "fix") {
+    const result = fixProject(files);
+    if (write) {
+      for (const a of result.applied) {
+        const target = statSync(dir).isDirectory() ? path.join(dir, a.file) : dir;
+        writeFileSync(target, result.files[a.file] as string);
+      }
+    }
+    if (json) process.stdout.write(`${JSON.stringify({ applied: result.applied, diff: result.diff, before: result.before.summary, after: result.after.summary, written: write }, null, 2)}\n`);
+    else {
+      process.stdout.write(result.diff ? `${result.diff}\n` : "No safe fixes to apply.\n");
+      process.stdout.write(`Score ${result.before.summary.score} → ${result.after.summary.score}/100 · ${result.applied.length} fix(es) ${write ? "written" : "preview only — add --write to save"}.\n`);
+    }
+    return 0;
+  }
+  const proof = proofProject(files);
+  if (json) process.stdout.write(`${JSON.stringify(proof, null, 2)}\n`);
+  else {
+    process.stdout.write(`Stack: ${proof.stacks.join(", ")} · score ${proof.scoreBefore} → ${proof.scoreAfter}/100 after ${proof.fixed} safe fix(es)\n`);
+    for (const c of proof.categories) process.stdout.write(`${c.status.toUpperCase()} ${c.category}: ${c.detail}\n`);
+    process.stdout.write(`${proof.verdict}\n`);
+  }
+  return proof.verdict.startsWith("NOT READY") ? 1 : 0;
+}
+
 async function commandQa(args: string[]): Promise<number> {
   let dir = ".";
   let dirSet = false;
@@ -5739,6 +5806,12 @@ export async function main(argv: string[]): Promise<number> {
       return commandRepair(args);
     case "qa":
       return commandQa(args);
+    case "review":
+      return commandReview("review", args);
+    case "fix":
+      return commandReview("fix", args);
+    case "proof":
+      return commandReview("proof", args);
     case "deploy":
       return commandDeploy(args);
     case "tools":

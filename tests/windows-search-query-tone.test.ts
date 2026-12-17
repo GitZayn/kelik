@@ -15,17 +15,16 @@ describe("Windows taskbar search, not browser", () => {
     expect(parseWindowsSearchQuery("search pasoori in your browser")).toBeNull();
     expect(parseVoiceIntent("search pasoori in your browser").kind).toBe("search-web");
   });
-  it("executor: Windows search is next update in 3.20.51, no Win+S, no browser", async () => {
+  it("executor: Windows search runs via Win+S (scope lock lifted 2026-12-17), no browser", async () => {
     const opened: string[] = []; const ran: string[] = [];
     const r = await execute.executePlan(
       { kind: "windows-search", request: "search windows in search bar", target: "windows" },
       { platform: "win32", openExternal: async (u: string) => { opened.push(u); },
         execFile: (f: string, a: string[], _o: unknown, cb: (e: null, o: string, e2: string) => void) => { ran.push(`${f} ${a.join(" ")}`); cb(null, "", ""); } },
     );
-    expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/next update/i);
-    expect(opened).toEqual([]);
-    expect(ran).toEqual([]);
+    expect(r.message).not.toMatch(/next update/i);
+    expect(opened).toEqual([]); // taskbar search, never a browser search
+    expect(ran.length).toBeGreaterThan(0);
   });
 });
 
