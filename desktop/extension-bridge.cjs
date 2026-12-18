@@ -35,6 +35,44 @@ const LONG_POLL_MS = 25000;
 
 const hash = (s) => createHash("sha256").update(String(s)).digest("hex");
 
+/** Plain-English Chrome downloads answer from the real list
+ * the extension read (name/state/size only). In-progress
+ * first with percent; honest "nothing downloading" + the
+ * most recent finished ones. Never a web lookup. */
+function formatChromeDownloads(items) {
+  const list = Array.isArray(items) ? items : [];
+  const size = (n) => {
+    const b = Number(n) || 0;
+    if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+    if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${b} B`;
+  };
+  const active = list.filter((d) => d.state === "in_progress");
+  const lines = [];
+  if (active.length) {
+    lines.push("Downloading now in your Chrome:");
+    for (const d of active) {
+      const pct = d.totalBytes > 0
+        ? ` — ${Math.min(100, Math.floor((d.bytesReceived / d.totalBytes) * 100))}% (${size(d.bytesReceived)} of ${size(d.totalBytes)})`
+        : ` — ${size(d.bytesReceived)} so far`;
+      lines.push(`• ${d.name}${pct}${d.paused ? " (paused)" : ""}`);
+    }
+  } else {
+    lines.push("Nothing is downloading in your Chrome right now.");
+  }
+  const recent = list.filter((d) => d.state !== "in_progress").slice(0, 3);
+  if (recent.length) {
+    lines.push("Most recent downloads:");
+    for (const d of recent) {
+      const state = d.state === "complete" ? "done"
+        : d.state === "interrupted" ? "interrupted" : (d.state || "unknown");
+      lines.push(`• ${d.name} — ${state}${d.totalBytes > 0 ? ` (${size(d.totalBytes)})` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
 /** Combined open+play/search ("Open YouTube and play Odnogo
  * song") must run the full play flow in Chrome too — never
  * open-only + false done. Mirrors execute.cjs combinedPlayQuery. */
@@ -367,7 +405,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.13");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.14");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -846,6 +884,25 @@ function createExtensionBridge(options = {}) {
       pairingCard: result.pairingCard, stoppedBeforeSubmit: result.stoppedBeforeSubmit,
       stoppedBeforeSend: result.stoppedBeforeSend,
       verification: result.verification });
+    if (plan.kind === "chrome-downloads") {
+      // Real downloads list from the user's Chrome (extension
+      // 1.6.14+ downloads-state). Old extension = honest
+      // reload message, noRetry — never a web lookup instead.
+      const r = await command({ type: "downloads-state",
+        taskId: task ? task.id : undefined, __signal: signal }, 15000)
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
+      if (r && r.ok && Array.isArray(r.downloads)) {
+        return { ok: true, message: formatChromeDownloads(r.downloads),
+          verification: { verified: true,
+            evidence: `Chrome downloads list read via extension (${r.downloads.length} recent items)` } };
+      }
+      const err = String((r && (r.error || r.message)) || "");
+      return { ok: false, noRetry: true,
+        message: /unknown kelik command|reload kelik|cannot read chrome downloads/i.test(err)
+          ? "I could not read your Chrome downloads — the Kelik extension needs a reload for this: open chrome://extensions, press Reload on Kelik (1.6.14), then ask again. I did not search the web instead."
+          : `I could not read your Chrome downloads (${err || "no answer from the extension"}). I did not search the web instead.`,
+        verification: { verified: false, evidence: "downloads-state failed; no web lookup substituted" } };
+    }
     if (plan.kind === "close-app") {
       const name = target.toLowerCase()
         .replace(/^(close|quit|shut( down)?|exit|stop)\s+(the\s+)?/, "")
@@ -1427,4 +1484,4 @@ function createExtensionBridge(options = {}) {
     } };
 }
 
-module.exports = { createExtensionBridge, EXTENSION_PORT, cleanDestinationQuery, cleanCombinedQuery, combinedPlayQuery };
+module.exports = { createExtensionBridge, EXTENSION_PORT, cleanDestinationQuery, cleanCombinedQuery, combinedPlayQuery, formatChromeDownloads };

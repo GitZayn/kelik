@@ -129,8 +129,13 @@ function isBatteryRequest(text) {
  * backend search learns how -> the learned safe command
  * EXECUTES in the terminal, user only sees the answer.
  */
-function learnedHintOp(hint) {
-  const h = String(hint || "");
+function learnedHintOp(hint, request) {
+  // Request + searched method together: the method names the
+  // tool, the request names the goal. Either alone missed
+  // most unknown tasks (Zain: "searches wala kam bekar, nhi
+  // kar raha kaam") — only 6 ops were mapped, so a searched
+  // method for anything else changed nothing and never ran.
+  const h = `${String(request || "")} ${String(hint || "")}`;
   if (/netsh\s+wlan|wlan show interfaces|wi-?fi[^.]{0,60}\b(signal|channel)\b|\b(signal|channel)\b[^.]{0,60}wi-?fi/i.test(h))
     return "wifi-info";
   if (/dxdiag|win32_videocontroller|video controller|graphics card.*driver|driver.*graphics/i.test(h))
@@ -151,6 +156,42 @@ function learnedHintOp(hint) {
     return "hardware-info";
   if (/get-dnsclientserveraddress|dns server/i.test(h))
     return "hardware-info";
+  // Read-only safe ops a searched method can legitimately
+  // name. Dangerous ops (delete/install/close/power/network
+  // toggle/startup-disable) are NEVER mapped from search
+  // text — those stay permission-gated on the user's order.
+  if (/duplicate files?|same file (twice|two times)|find duplicates/i.test(h))
+    return "duplicate-files";
+  if (/downloads? folder[^.]{0,80}\b(space|size|clean|using|used)\b|\b(space|size|clean|using|used)\b[^.]{0,80}downloads? folder|clean(?: up)? (?:my )?downloads?\b/i.test(h))
+    return "downloads-space";
+  if (/startup apps?|apps? (that )?(start|launch|open) (automatically|at (sign-in|login|startup|boot))|win32_startupcommand|task manager.{0,30}startup/i.test(h))
+    return "startup-apps";
+  if (/unused apps?|apps? (not|never) used|haven.t used|not used in \d+ (months?|mahine)/i.test(h))
+    return "unused-apps";
+  if (/largest files?|biggest files?|sab se bari files?/i.test(h))
+    return "largest-files";
+  if (/oldest files?|sab se purani files?/i.test(h))
+    return "oldest-files";
+  if (/disk space|free space|storage (full|space)|drive (full|space)|get-psdrive|win32_logicaldisk/i.test(h))
+    return "disk-info";
+  if (/installed apps?|installed programs?|list of (apps|programs) installed/i.test(h))
+    return "installed-apps";
+  if (/running programs?|programs? running|apps? running|get-process/i.test(h))
+    return "list-programs";
+  if (/top processes|cpu usage|memory usage|which (app|program) (is )?using (cpu|memory|ram)|task manager.{0,30}(cpu|memory)/i.test(h))
+    return "top-processes";
+  if (/bluetooth devices?|paired devices?/i.test(h))
+    return "bluetooth-devices";
+  if (/\bprinters?\b|get-printer/i.test(h))
+    return "printers";
+  if (/recycle bin/i.test(h))
+    return "recycle-bin";
+  if (/windows version|os version|build number|winver/i.test(h))
+    return "windows-version";
+  if (/network adapters?|ethernet adapter|get-netadapter/i.test(h))
+    return "network-adapters";
+  if (/system info|how much (ram|memory)|ram (kitni|installed)|cpu (konsa|model|info)|processor (konsa|model)/i.test(h))
+    return "system-info";
   return null;
 }
 
@@ -622,6 +663,194 @@ async function trashDuplicateExtra(file, platform, deps) {
 }
 
 
+/** Downloads-folder space + safe-clean advice (batch
+ *  3.20.80): "Check how much space my Downloads folder is
+ *  using, check online what is safe to clean" failed as
+ *  multiple terminal tasks — no op owned it ("space" missed
+ *  the disk rule, the folder ask missed list-files), so
+ *  recovery kept spawning panels. This is a READ-ONLY
+ *  recursive bounded scan of the exact Downloads folder:
+ *  total size, file count, category sizes, largest and
+ *  oldest items, safe-clean candidates with reasons, and
+ *  the online half via hidden backend search with a generic
+ *  query only (file names/paths never leave the PC).
+ *  It NEVER deletes: "safe to clean" is advice, an explicit
+ *  delete order with no advice/check ask stays on the
+ *  dangerous gated path, and the reply carries the
+ *  permission note either way. */
+function isDownloadsSpaceRequest(text) {
+  const t = String(text || "").toLowerCase();
+  const folder = /\bdownloads?\s+folder\b/.test(t)
+    || /\b(my|mere|meri|mera)\s+downloads?\b/.test(t)
+    || /\bclean(?:\s+up)?\s+(?:my\s+)?downloads?\b/.test(t);
+  if (!folder) return false;
+  if (/\bhow (do|can|to)\b[^.]*\bdownload\b|\bdownload kaise\b|\bkaise download\b/.test(t))
+    return false;
+  if (!/\b(space|size|using|used|how much|how big|kitni jagah|kitna size|clean|cleanup|clean up|free up|jagah)\b/.test(t))
+    return false;
+  // Explicit delete ORDER with no advice/check/space ask is
+  // not this advice workflow — it stays dangerous/gated.
+  if (/\b(delete|hatao|remove|erase)\b/.test(t)
+      && !/\b(safe|which|konsi|kaun si|check|how much|space|size|online|internet|advice|should|batao)\b/.test(t))
+    return false;
+  return true;
+}
+const DOWNLOADS_CATEGORIES = [
+  ["installers", "Installers", new Set([".exe", ".msi", ".dmg", ".pkg", ".deb", ".rpm", ".appimage", ".iso", ".img"])],
+  ["archives", "Archives", new Set([".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".zst", ".cab"])],
+  ["videos", "Videos", new Set([".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v"])],
+  ["images", "Images", new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".bmp", ".svg", ".tiff", ".avif"])],
+  ["documents", "Documents", new Set([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv", ".rtf", ".odt", ".epub"])],
+  ["apps", "Apps", new Set([".apk", ".ipa", ".vsix", ".crx", ".jar", ".war"])],
+  ["other", "Other", new Set()],
+];
+function downloadsCategoryFor(name, rel) {
+  // Files inside a macOS .app bundle are app payload, not
+  // loose documents/other.
+  if (/(^|[\\/])[^\\/]+\.app([\\/]|$)/i.test(String(rel || name || ""))) return "apps";
+  const ext = path.extname(String(name || "")).toLowerCase();
+  for (const [key, , exts] of DOWNLOADS_CATEGORIES)
+    if (exts.has(ext)) return key;
+  return "other";
+}
+/** Bounded recursive scan of <home>/Downloads only.
+ *  Symlinks are never followed (no leaving the folder, no
+ *  loops); depth/file caps hit = truncated, said plainly,
+ *  totals are then a lower bound, never claimed complete. */
+function downloadsSpace(home, nowMs) {
+  const dir = path.join(home, "Downloads");
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const categories = {};
+  for (const [key, label] of DOWNLOADS_CATEGORIES)
+    categories[key] = { label, count: 0, bytes: 0 };
+  const base = { path: dir, exists: false, totalBytes: 0, fileCount: 0,
+    folderCount: 0, categories, largest: [], oldest: [], candidates: [],
+    candidateBytes: 0, checkFirstBytes: 0, truncated: false, skipped: 0 };
+  let rootStat = null;
+  try { rootStat = fs.statSync(dir); } catch { return base; }
+  if (!rootStat.isDirectory()) return base;
+  base.exists = true;
+  const MAX_DEPTH = 8, MAX_FILES = 20000;
+  const files = [];
+  const walk = (cur, depth) => {
+    if (base.truncated) return;
+    if (depth > MAX_DEPTH) { base.truncated = true; return; }
+    let entries = [];
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); }
+    catch { base.skipped++; return; }
+    base.folderCount++;
+    for (const e of entries) {
+      if (base.truncated) return;
+      const full = path.join(cur, e.name);
+      if (e.isSymbolicLink()) { base.skipped++; continue; }
+      if (e.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!e.isFile()) { base.skipped++; continue; }
+      if (files.length >= MAX_FILES) { base.truncated = true; return; }
+      try {
+        const st = fs.statSync(full);
+        const rel = path.relative(dir, full);
+        files.push({ name: e.name, rel, size: st.size, mtime: st.mtimeMs,
+          category: downloadsCategoryFor(e.name, rel) });
+      } catch { base.skipped++; }
+    }
+  };
+  walk(dir, 0);
+  for (const f of files) {
+    base.totalBytes += f.size;
+    categories[f.category].count++;
+    categories[f.category].bytes += f.size;
+  }
+  base.fileCount = files.length;
+  const bySize = files.slice().sort((a, b) => b.size - a.size || a.rel.localeCompare(b.rel));
+  const byAge = files.slice().sort((a, b) => a.mtime - b.mtime || a.rel.localeCompare(b.rel));
+  base.largest = bySize.slice(0, 5);
+  base.oldest = byAge.slice(0, 5);
+  // Safe-clean candidates with reasons. One entry per file,
+  // reasons merged; checkFirst = not confirmed safe until
+  // the user verifies (archive extraction unknown, duplicate
+  // hint unverified, partial download possibly still active).
+  const cand = new Map();
+  const addCand = (f, reason, checkFirst) => {
+    const cur = cand.get(f.rel) || { name: f.name, rel: f.rel, size: f.size,
+      mtime: f.mtime, category: f.category, reasons: [], checkFirst: false };
+    if (!cur.reasons.includes(reason)) cur.reasons.push(reason);
+    cur.checkFirst = cur.checkFirst || Boolean(checkFirst);
+    cand.set(f.rel, cur);
+  };
+  const DAY = 86400000;
+  for (const f of files) {
+    const ext = path.extname(f.name).toLowerCase();
+    const ageDays = Math.max(0, Math.floor((now - f.mtime) / DAY));
+    if ([".crdownload", ".part", ".partial", ".download"].includes(ext)) {
+      if (ageDays >= 1)
+        addCand(f, `partial download left behind (${ageDays} days old) — likely abandoned; confirm the browser is not still downloading it`, false);
+      else
+        addCand(f, "partial download from today — check first: it may still be downloading", true);
+    } else if ([".tmp", ".temp"].includes(ext) && ageDays >= 7) {
+      addCand(f, `temp file (${ageDays} days old) — usually safe to clean once no app is using it`, false);
+    }
+    if (f.category === "installers" && ageDays >= 90)
+      addCand(f, `old installer (${ageDays} days old) — if the app is already installed you can usually re-download it; keep only if you need this exact version offline`, false);
+    if (f.category === "archives")
+      addCand(f, "archive — check first: I cannot tell from the scan whether it was extracted; only safe to clean after the extracted copy or a backup is verified", true);
+  }
+  // Duplicates hint only: same size AND same name pattern
+  // (copy / (1) suffix). Size+name never proves identity —
+  // the reason says verify before deleting.
+  const stemOf = (name) => path.basename(name, path.extname(name)).toLowerCase()
+    .replace(/\s*\(\d+\)\s*$/, "").replace(/[\s_-]+copy(?:\s*\(\d+\))?\s*$/, "").trim();
+  const groups = new Map();
+  for (const f of files) {
+    if (f.size <= 0) continue;
+    const key = `${f.size}|${stemOf(f.name)}|${path.extname(f.name).toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(f);
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const copies = g.filter((f) => /\(\d+\)|\bcopy\b/i.test(f.name));
+    const extras = copies.length ? copies
+      : g.slice().sort((a, b) => a.mtime - b.mtime).slice(1);
+    for (const f of extras)
+      addCand(f, "possible duplicate (same size and name pattern as another file) — hint only, verify it is identical before deleting; keep one copy", true);
+  }
+  base.candidates = [...cand.values()]
+    .sort((a, b) => b.size - a.size || a.rel.localeCompare(b.rel)).slice(0, 25);
+  base.candidateBytes = base.candidates.reduce((s, c) => s + c.size, 0);
+  base.checkFirstBytes = base.candidates.filter((c) => c.checkFirst)
+    .reduce((s, c) => s + c.size, 0);
+  return base;
+}
+function downloadsSpaceMessage(result) {
+  if (!result.exists)
+    return `I could not find a Downloads folder at ${result.path}, so I won't guess how much space it uses. Nothing was deleted.`;
+  const lines = [
+    `Downloads folder: ${result.path}`,
+    `Total: ${humanBytes(result.totalBytes)} across ${result.fileCount} file(s) in ${result.folderCount} folder(s), scanned recursively.${result.truncated ? " The scan hit its safety cap, so this total is a lower bound, not the complete size." : ""}${result.skipped ? ` ${result.skipped} item(s) were skipped (symlinks or unreadable).` : ""}`,
+    "By category:",
+    ...DOWNLOADS_CATEGORIES.map(([key, label]) =>
+      `- ${label}: ${humanBytes(result.categories[key].bytes)} (${result.categories[key].count} file(s))`),
+  ];
+  const item = (f, i) =>
+    `${i + 1}. ${f.rel} (${humanBytes(f.size)}, ${new Date(f.mtime).toISOString().slice(0, 10)})`;
+  if (result.largest.length)
+    lines.push("Largest items:", ...result.largest.map(item));
+  if (result.oldest.length)
+    lines.push("Oldest items:", ...result.oldest.map(item));
+  if (result.candidates.length) {
+    lines.push("Safe-clean candidates (advice only — nothing deleted):",
+      ...result.candidates.slice(0, 10).map((c, i) =>
+        `${i + 1}. ${c.rel} (${humanBytes(c.size)}) — ${c.reasons.join("; ")}`));
+    if (result.candidates.length > 10)
+      lines.push(`…and ${result.candidates.length - 10} more candidate(s).`);
+    lines.push(`Potential space in these candidates: ${humanBytes(result.candidateBytes)}${result.checkFirstBytes ? ` (of which ${humanBytes(result.checkFirstBytes)} is check-first — not confirmed safe until you verify)` : ""}.`);
+  } else {
+    lines.push("No safe-clean candidates found — nothing here looks like an old installer, partial download, archive or duplicate copy.");
+  }
+  lines.push("Nothing was deleted. Deleting anything needs your explicit permission first, and then only to the Recycle Bin/trash so it can be restored.");
+  return lines.join("\n");
+}
+
 /** Unused-apps intent (Zain PC 3.20.76 screenshot, out-of-box
  * prompt never given before: "Mere PC ki wo apps batao jo 6
  * mahine se use nahi hui, internet par dekho unko band karne
@@ -841,6 +1070,11 @@ function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
   if (SECRET.test(t)) return { op: "refuse", reason: "Kelik never reads or types passwords/codes in the terminal." };
   if (FORBIDDEN.test(t)) return { op: "refuse", reason: "Registry/admin/disk-format work is not done by Kelik — too risky." };
+  // Downloads-folder space + safe-clean advice is ONE
+  // read-only scan + online half, never several terminal
+  // tasks and never a delete (batch 3.20.80).
+  if (isDownloadsSpaceRequest(t))
+    return { op: "downloads-space", label: "Check Downloads folder space and safe-clean advice" };
   // Duplicate files + safe-delete advice is a read-only hash
   // scan, never the dangerous delete op: "konsi delete karna
   // safe hai" asks WHICH are safe, it does not order a delete
@@ -1339,7 +1573,12 @@ function wantsOnlinePart(request) {
     // too: local startup list + hidden backend search,
     // generic query only (app names never leave the PC).
     || (isStartupAppsRequest(t)
-        && /\b(safe|turn off|disable|online|internet|speed|faster|slow|boot)\b/.test(t));
+        && /\b(safe|turn off|disable|online|internet|speed|faster|slow|boot)\b/.test(t))
+    // Downloads-folder space + what is safe to clean is
+    // combined too: local recursive scan + hidden backend
+    // search, generic query only (file names never leave).
+    || (isDownloadsSpaceRequest(t)
+        && /\b(safe|clean|cleanup|clean up|online|internet|delete|free up)\b/.test(t));
 }
 /** Query from non-private facts only — by construction the
  *  SSID/BSSID/IP can never be in it. */
@@ -1360,6 +1599,9 @@ function onlineQueriesFor(op, facts) {
   if (op === "startup-apps")
     return ["which Windows startup programs are safe to disable and which should stay enabled security drivers updaters",
       "disabling startup apps Windows what is safe to turn off Task Manager startup impact"];
+  if (op === "downloads-space")
+    return ["what is safe to delete from the Windows Downloads folder old installers partial downloads archives duplicates cleanup best practices",
+      "cleaning Downloads folder safely which files can be removed installers crdownload partial downloads verify before deleting"];
   if (op === "unused-apps")
     return ["does uninstalling unused programs speed up Windows PC or only free disk space startup programs impact",
       "disabling startup programs vs uninstalling unused apps Windows performance difference"];
@@ -1480,7 +1722,7 @@ async function runPcTask(request, deps = {}) {
         "wifi-info": "Check Wi-Fi signal and channel",
         "ip-info": "Check this PC's IP address",
         "battery-health": "Check battery health",
-        "hardware-info": "Check Windows 11 readiness" }[learnedHintOp(deps.recoveryHint)] : null;
+        "hardware-info": "Check Windows 11 readiness" }[learnedHintOp(deps.recoveryHint, request)] : null;
   const label = learnedLabel || task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
@@ -1502,7 +1744,7 @@ async function runPcTaskInner(request, deps = {}) {
   // dxdiag searched in the Windows search bar, nothing ran;
   // Wi-Fi signal question died generic). Search text itself
   // is data — an arbitrary page command never runs.
-  const learnedOp = learnedHintOp(deps.recoveryHint);
+  const learnedOp = learnedHintOp(deps.recoveryHint, request);
   if (task.op === "unknown" && learnedOp)
     task = { op: learnedOp, learned: true,
       label: { "gpu-info": "Check graphics card and driver",
@@ -1523,6 +1765,35 @@ async function runPcTaskInner(request, deps = {}) {
   let result;
   try {
     switch (task.op) {
+      case "downloads-space": {
+        const found = downloadsSpace(home, deps.now);
+        if (!found.exists) {
+          result = { ok: false, message: downloadsSpaceMessage(found), downloads: found,
+            verification: { verified: false,
+              evidence: `Downloads folder not found at ${found.path}; nothing deleted` } };
+          break;
+        }
+        const catBytes = Object.values(found.categories).reduce((s, c) => s + c.bytes, 0);
+        const catCount = Object.values(found.categories).reduce((s, c) => s + c.count, 0);
+        const sumsOk = catBytes === found.totalBytes && catCount === found.fileCount;
+        const sortedOk = found.largest.every((f, i) => i === 0 || found.largest[i - 1].size >= f.size)
+          && found.oldest.every((f, i) => i === 0 || found.oldest[i - 1].mtime <= f.mtime);
+        let message = downloadsSpaceMessage(found);
+        let ok = sumsOk && sortedOk && !found.truncated;
+        let evidence = `read-only recursive scan of ${found.path}: ${found.fileCount} files, ${humanBytes(found.totalBytes)}, ${found.folderCount} folders, categories sum verified, ${found.candidates.length} safe-clean candidate(s) (${humanBytes(found.candidateBytes)}, check-first ${humanBytes(found.checkFirstBytes)})${found.truncated ? ", scan cap hit (lower bound, said plainly)" : ""}${found.skipped ? `, ${found.skipped} skipped` : ""}; nothing deleted`;
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("downloads-space", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = ok && online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !ok, message, downloads: found,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, partial: found.truncated, message, downloads: found,
+            verification: { verified: ok, evidence } };
+        }
+        break;
+      }
       case "duplicate-files": {
         const found = duplicateFiles(home);
         const hashOk = found.groups.every((g) =>
@@ -2072,4 +2343,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage, isStartupAppsRequest, startupAdviceFor, parseStartupLines, startupAppsMessage, STARTUP_APPS_SCRIPT };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage, isStartupAppsRequest, startupAdviceFor, parseStartupLines, startupAppsMessage, STARTUP_APPS_SCRIPT, isDownloadsSpaceRequest, downloadsCategoryFor, downloadsSpace, downloadsSpaceMessage };

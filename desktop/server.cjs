@@ -2230,7 +2230,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     // (dxdiag / netsh wlan / ipconfig) EXECUTES
                     // in the terminal — never Windows search,
                     // never an arbitrary command from a page.
-                    if (hint && pcTerminal.learnedHintOp(hint)
+                    if (hint && pcTerminal.learnedHintOp(hint, originalText)
                         && ["pc-terminal", "unknown", "question", "windows-search", "mouse", "keyboard"].includes(executedPlan.kind)) {
                       p = { ...executedPlan, kind: "pc-terminal",
                         request: originalText, target: originalText, recoveryHint: hint };
@@ -2395,8 +2395,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               && typeof onApproved === "function"
               && typeof options.webAnswer === "function"
               && typeof data.text === "string"
-              && /\b(check|batao|kholo|open|run|karo|dikhao|find|dhundo|chalao|lagao|fix|theek karo)\b/i.test(data.text)
-              && !/^\s*(what|who|why|when|where|kya|kaun|kyun)\b/i.test(data.text)) {
+              && errorRecovery.isUnknownTaskRequest(data.text)) {
             try {
               const learnedRun = await errorRecovery.learnUnknown({
                 request: originalText, plan: turn.plan,

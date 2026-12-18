@@ -1197,6 +1197,15 @@ async function executePlanInner(plan, deps = {}) {
         kelikBrowserAdapter(deps, openExternal), post);
       return stepResult(result, plan);
     }
+    case "chrome-downloads": {
+      // Reached only when the Chrome extension route did not
+      // run (not connected/paired). Honest stop — the real
+      // list lives in the user's Chrome, and a web lookup is
+      // never a substitute (Zain PC 3.20.78 screenshot).
+      return { ok: false, noRetry: true,
+        message: "I cannot read your Chrome downloads yet — the Kelik Chrome extension is not connected. Open your Chrome (extension 1.6.14, Reload at chrome://extensions if needed), then ask again. I did not search the web instead.",
+        verification: { verified: false, evidence: "extension not connected; downloads list not read, no web lookup substituted" } };
+    }
     case "read-page": {
       const result = await stepBrowser.readPageStepByStep(
         kelikBrowserAdapter(deps, openExternal));
@@ -1267,7 +1276,7 @@ async function executePlanInner(plan, deps = {}) {
       // typed into the Windows search bar (Zain PC: dxdiag was
       // searched there and nothing ran). Backend search stays
       // hidden; the learned command executes in the terminal.
-      const learnedOp = pcTerminal.learnedHintOp(plan.recoveryHint);
+      const learnedOp = pcTerminal.learnedHintOp(plan.recoveryHint, plan.request || target);
       if (/\b(dxdiag|graphics card|gpu|display adapter|netsh|wi-?fi|ipconfig|battery|powercfg)\b/i.test(`${target} ${plan.request || ""}`)
           || learnedOp) {
         const fallback = { "gpu-info": "graphics card konsa hai aur driver kitna purana hai",

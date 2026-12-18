@@ -114,12 +114,16 @@ function buildSearchQueries(request, plan, result) {
     push("what is netsh wlan show interfaces");
   if (/windows 11|win ?11/i.test(req))
     push("how to check Windows 11 readiness TPM 2.0 Secure Boot Get-Tpm Confirm-SecureBootUEFI"),
-    push("Windows 11 system requirements TPM Secure Boot CPU RAM storage");
+    push("what are Windows 11 system requirements TPM Secure Boot CPU RAM storage");
   if (/\bip address\b/i.test(req))
     push("how to check my IP address on Windows ipconfig"),
     push("what is ipconfig");
-  // 1. How to do the task itself.
-  push(`how to ${req}`);
+  // 1. How to do the task itself. PC/Windows context in the
+  // query or results answer for phones/Mac and the method
+  // maps to nothing Kelik can run.
+  const pcContext = /\b(pc|computer|laptop|windows|chrome|downloads?|folder|files?|apps?)\b/i.test(req)
+    && !/\bwindows\b/i.test(req);
+  push(`how to ${req}${pcContext ? " on Windows" : ""}`);
   // 2. How to fix this exact failure.
   if (err && diag.cause !== "unknown-task") push(`how to fix ${err} ${kind}`.trim());
   // 3. What is the thing / error (unknown tasks, not-found).
@@ -220,7 +224,7 @@ const HINT_KINDS = new Set(["pc-terminal", "unknown", "question",
 function planWithLearnedMethod(plan, method, request) {
   if (!plan || !method) return null;
   const hint = String(method);
-  const op = pcTerminal.learnedHintOp(hint);
+  const op = pcTerminal.learnedHintOp(hint, request || plan.request);
   if (op && HINT_KINDS.has(plan.kind)) {
     return { changed: plan.kind !== "pc-terminal" || plan.recoveryHint !== hint,
       op, plan: { ...plan, kind: "pc-terminal",
@@ -235,9 +239,11 @@ function planWithLearnedMethod(plan, method, request) {
       op: "open-website", plan: { ...plan, kind: "open-website", target,
         destination: "chrome", recoveryHint: hint, __learnedMethod: hint } };
   }
-  if (HINT_KINDS.has(plan.kind) && plan.recoveryHint !== hint)
-    return { changed: true, op: null,
-      plan: { ...plan, recoveryHint: hint, __learnedMethod: hint } };
+  // Hint-only is NOT a change: no executor consumes a bare
+  // recoveryHint (unknown kind falls to "does not know how
+  // to run that yet"), so claiming changed:true made search
+  // look like learning while nothing performed (Zain:
+  // "searches wala kam bekar"). Null = try the next method.
   return null;
 }
 
@@ -506,6 +512,29 @@ async function recover(opts) {
   };
 }
 
+
+/** Is this unknown plan a TASK (search hidden, learn, perform)
+ *  or a question/conversation (answer only)? The old server
+ *  gate allowed only check/open/run/karo... verbs, so most
+ *  unknown tasks ("make my PC faster", "clean my downloads",
+ *  "how to turn off bluetooth") never searched at all and
+ *  fell through to a web answer that only TOLD, never did. */
+function isUnknownTaskRequest(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return false;
+  if (/^(hi|hello|hey|salam|assalam|thanks|thank you|shukriya|bye|ok|okay|yes|no|haan|nahi)\b/.test(t)) return false;
+  if (/what'?s my name|what is my name|how are you|how'?s it going|mera naam/.test(t)) return false;
+  // How-to + an action = a task to perform, not just explain.
+  if (/^how (to|do i|can i)\b/.test(t)
+      && /\b(turn|switch|enable|disable|check|find|open|close|clean|delete|remove|fix|update|change|set|stop|start|free|speed|make|get|see|show|list)\b/.test(t))
+    return true;
+  if (/^(what|who|why|when|where|which|kya|kaun|kyun|kab|kahan)\b/.test(t)) return false;
+  if (/\b(check|find|show|list|open|close|run|start|stop|turn|switch|enable|disable|clean|clear|free|fix|repair|update|upgrade|change|set|make|speed|remove|delete|move|copy|rename|compress|convert|download|install|uninstall|print|scan|search|look|tell|batao|dikhao|kholo|chalao|karo|dhundo|lagao|band|theek)\b/.test(t))
+    return true;
+  // PC-object ask with no verb we know still earns a search.
+  return /\b(my pc|mera pc|my computer|windows|chrome|downloads folder|startup|bluetooth|wifi|wi-fi|battery|disk space|duplicate files)\b/.test(t);
+}
+
 /** Unknown task: backend search first (how to/what is/who is),
  *  then attempt with the information found. */
 async function learnUnknown(opts) {
@@ -562,9 +591,15 @@ async function learnUnknown(opts) {
   attempts.push({ name: "observe-replan", hint: findingsList[0] || "" });
   attempts.push({ name: "official-route", hint: findingsList[0] || "" });
   let result = null; let hint = "";
+  const seenHints = new Set();
   for (const a of attempts.slice(0, MAX_RECOVERY_STRATEGIES)) {
     const sig = `${a.name}:${String(a.hint || "").slice(0, 160)}`;
     if (alreadyTried.has(sig)) continue;
+    // Same hint under a new strategy name performs the same
+    // plan again — panels repeat, nothing new is learned.
+    const hintKey = String(a.hint || "").slice(0, 200);
+    if (hintKey && seenHints.has(hintKey)) continue;
+    seenHints.add(hintKey);
     hint = a.hint;
     try {
       result = await attempt(a.name, a.hint,
@@ -613,5 +648,5 @@ async function learnUnknown(opts) {
 
 module.exports = { recover, learnUnknown, isHardStop, plainProgress, problemKey,
   diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk, learnedSolutions,
-  planWithLearnedMethod, lookupBeforeTask, recordLearnedOutcome, searchTerms,
+  planWithLearnedMethod, lookupBeforeTask, recordLearnedOutcome, searchTerms, isUnknownTaskRequest,
   MAX_RECOVERY_STRATEGIES, recoveryCheckpoint };

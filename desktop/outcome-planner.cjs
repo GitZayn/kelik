@@ -241,19 +241,44 @@ async function runOutcomeLoop({ goal, initialPlan, execute, observe, maxSteps = 
       return { ...(last || { ok: false }), ok: false, stopped: true, partial: history.length > 0,
         message: "Stopped — task ended there, nothing more was done.", outcomeSteps: history };
     }
-    const result = await execute(plan);
-    last = result;
-    history.push({ kind: plan.kind, target: plan.target || "", request: plan.request || goal,
-      ok: Boolean(result && result.ok), verified: Boolean(result && result.verification && result.verification.verified) });
-    const obs = observe ? await observe(result, plan) : {
-      ok: Boolean(result && result.ok), verified: Boolean(result && result.verification && result.verification.verified),
-      message: result && result.message, evidence: result && result.verification && result.verification.evidence,
-      url: result && result.url, title: result && result.title, text: result && result.text,
-      partial: Boolean(result && result.partial), needsPermission: Boolean(result && result.needsPermission),
-      blocked: Boolean(result && result.blocked), stopped: Boolean(result && result.stopped),
-      answer: result && result.answer, playing: result && result.playing,
-    };
-    const decision = chooseNextStep({ goal, observation: obs, history });
+    let result, decision, recorded = false;
+    try {
+      result = await execute(plan);
+      last = result;
+      history.push({ kind: plan.kind, target: plan.target || "", request: plan.request || goal,
+        ok: Boolean(result && result.ok), verified: Boolean(result && result.verification && result.verification.verified) });
+      recorded = true;
+      const obs = observe ? await observe(result, plan) : {
+        ok: Boolean(result && result.ok), verified: Boolean(result && result.verification && result.verification.verified),
+        message: result && result.message, evidence: result && result.verification && result.verification.evidence,
+        url: result && result.url, title: result && result.title, text: result && result.text,
+        partial: Boolean(result && result.partial), needsPermission: Boolean(result && result.needsPermission),
+        blocked: Boolean(result && result.blocked), stopped: Boolean(result && result.stopped),
+        answer: result && result.answer, playing: result && result.playing,
+      };
+      decision = chooseNextStep({ goal, observation: obs, history });
+    } catch {
+      // Phase 1 (no dead ends): a step that throws must not kill
+      // the loop and lose the trail — the caller would only see a
+      // raw error, finished steps could be repeated by recovery,
+      // and partial work would vanish. Return the same honest
+      // structured failure as every other exit: not done, not
+      // verified, finished steps named so they are never repeated.
+      // The raw error is never shown (it can carry paths/secrets);
+      // recovery upstream still runs its varied strategies on
+      // this ok:false result.
+      if (!recorded) history.push({ kind: (plan && plan.kind) || "unknown",
+        target: (plan && plan.target) || "", request: (plan && plan.request) || goal,
+        ok: false, verified: false, threw: true });
+      const partial = history.some((h) => h.ok);
+      return { ok: false, partial, outcomeComplete: false, outcomeSteps: history,
+        completedSteps: history.filter((h) => h.ok).map((h) => `${h.kind}:${h.target}`),
+        message: partial
+          ? "Partly done, not fully — a step hit an unexpected error, so I stopped there instead of guessing. The finished steps are saved and will not be repeated."
+          : "A step hit an unexpected error, so I stopped there instead of guessing. Nothing is claimed done.",
+        verification: { verified: false,
+          evidence: `step ${(plan && plan.kind) || "unknown"} threw before verification; outcome not claimed, trail kept` } };
+    }
     if (decision.action === "done") {
       return { ...result, ok: true, outcomeComplete: true, outcomeSteps: history,
         verification: { verified: true, evidence: (result.verification && result.verification.evidence) || decision.reason } };
