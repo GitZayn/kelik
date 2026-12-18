@@ -104,6 +104,12 @@ function createSkills(opts = {}) {
     // even if some executor marked them ok (call echo bug).
     if (/^\s*(anytime|glad (that|it) helped|anything else|want anything else|you'?re welcome|no problem|my pleasure|happy to help|thank(s| you)|shukriya|koi baat nahi|khushi hui madad|aur kuch)[\s.!?]*$/i.test(String(input.request || plan.request || "")))
       return { saved: false, reason: "smalltalk" };
+    // Small talk / personal-memory asks are never a skill, even
+    // if a search executor marked them ok (Zain PC 3.20.76:
+    // "How song you're going" and "whats my name?" were both
+    // saved as skills).
+    if (/\b(how are you|how'?s it going|hows it going|how is it going|how song (?:you'?re |you )?going|how you doing|what'?s up|whats up|what'?s my name|whats my name|what is my name|mera naam kya hai|what'?s my business|whats my business|what do you remember)\b/i.test(String(input.request || plan.request || "")))
+      return { saved: false, reason: "smalltalk" };
     const proofRaw = input.proof || execution.proof || execution.message || "";
     const proof = learned.cleanField(proofRaw, 300);
     if (!proof.ok) return { saved: false, reason: "no-proof", reasons: proof.reasons };
@@ -326,7 +332,7 @@ function createSkills(opts = {}) {
 
 /* ---------------- chat commands ---------------- */
 
-function isUrdu(t) { return /\b(meri|mera|dikhao|chalao|karo|kholo|naam|badlo|hatao|delete karo)\b/i.test(t); }
+function isUrdu(t) { return false; }
 
 function parseSkillCommand(text) {
   const t = String(text || "").trim();
@@ -356,7 +362,7 @@ function parseSkillCommand(text) {
 function handleSkillCommand(skills, text, opts = {}) {
   const cmd = parseSkillCommand(text);
   if (!cmd) return null;
-  const urdu = isUrdu(text);
+  const urdu = false;
   if (cmd.action === "list") {
     const all = skills.list();
     if (!all.length)

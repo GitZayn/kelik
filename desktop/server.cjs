@@ -27,6 +27,8 @@ const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
 const selfHeal = require("./self-heal.cjs");
+const workTabs = require("./work-tabs.cjs");
+const reelsWatch = require("./reels-watch.cjs");
 const videoEditing = require("./video-editing.cjs");
 const autoUpdate = require("./auto-update.cjs");
 const guardrails = require("./guardrails.cjs");
@@ -411,10 +413,14 @@ function isLoopbackHost(host) {
   const h = String(host || "").trim().toLowerCase();
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(h);
 }
-function isLoopbackOrigin(value) {
+function isLoopbackOrigin(value, host) {
   try {
     const u = new URL(String(value));
-    return u.protocol === "http:" && isLoopbackHost(u.host);
+    // Exact origin, port included: cookies ignore ports and
+    // 127.0.0.1:<other-port> is same-site, so any-loopback-port
+    // would let another local page CSRF with Kelik's cookie.
+    return u.protocol === "http:" && isLoopbackHost(u.host)
+      && (!host || u.host.toLowerCase() === String(host).trim().toLowerCase());
   } catch { return false; }
 }
 function localApiGuard(req, token) {
@@ -422,16 +428,18 @@ function localApiGuard(req, token) {
   const origin = req.headers.origin;
   const referer = req.headers.referer || req.headers.referrer;
   const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-  if (origin && !isLoopbackOrigin(origin)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
-  if (!origin && referer && !isLoopbackOrigin(referer)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
-  if (fetchSite === "cross-site") return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  if (origin && !isLoopbackOrigin(origin, req.headers.host)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  if (referer && !isLoopbackOrigin(referer, req.headers.host)) return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
+  // same-site = another port on this host, not Kelik's page.
+  if (fetchSite === "cross-site" || fetchSite === "same-site") return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
   const mutating = !["GET", "HEAD", "OPTIONS"].includes(req.method || "GET");
   const fromBrowser = Boolean(origin || referer || fetchSite);
   if (mutating && fromBrowser && String(req.url || "").startsWith("/api/")) {
     const cookie = String(req.headers.cookie || "").match(/kelik_local_token=([^;]+)/);
     const header = req.headers["x-kelik-token"];
     const presented = header ? String(header) : (cookie ? decodeURIComponent(cookie[1]) : "");
-    if (!token || presented !== token) return { ok: false, status: 403, error: "Blocked: reload Kelik on this computer and try again." };
+    const a = Buffer.from(String(presented)), b = Buffer.from(String(token || ""));
+    if (!token || a.length !== b.length || !nodeCrypto.timingSafeEqual(a, b)) return { ok: false, status: 403, error: "Blocked: reload Kelik on this computer and try again." };
   }
   return { ok: true };
 }
@@ -528,8 +536,20 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
   // new chats into old history). A stale/deleted chatId also
   // starts fresh instead of resurrecting its context.
   // Permission answers without a chatId continue the last chat.
+  // Privacy toggle, enforced: "Save voice history" OFF means
+  // no chat turn (text or image preview) is written to disk.
+  const saveHistoryOn = () => {
+    try {
+      const st = options.settings ? options.settings.load() : null;
+      return !(st && st.privacy && st.privacy.saveHistory === false);
+    } catch { return true; }
+  };
+  const appendChat = (id, ...args) => {
+    if (!options.chats || !saveHistoryOn()) return { id: id || null };
+    return options.chats.append(id, ...args);
+  };
   function resolveChatId(given, isAnswer) {
-    if (!options.chats) return given || (isAnswer ? lastChatId : null);
+    if (!options.chats || !saveHistoryOn()) return given || (isAnswer ? lastChatId : null);
     if (given && options.chats.get(given)) return given;
     if (!given && isAnswer && lastChatId && options.chats.get(lastChatId)) return lastChatId;
     try { return options.chats.create().id; } catch { return given || null; }
@@ -700,9 +720,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
       return;
     }
     if (req.url.startsWith("/api/update")) {
-      // In-app auto-update: check GitHub, background download,
-      // one-tap install (explicit approved:true only — Kelik
-      // never installs by itself, data is never touched).
+      // In-app auto-update + force update: check GitHub,
+      // background download, notice + 24h grace, then Kelik
+      // installs by itself internally (the API route below
+      // still needs explicit approved:true; data never touched).
       const updater = options.autoUpdater ||
         (options.autoUpdater = autoUpdate.createAutoUpdater({ currentVersion: version || "0.0.0" }));
       if (req.method === "GET" && req.url === "/api/update/status") {
@@ -955,7 +976,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         const text = String(d.text || d.message || d.task || "").trim();
         if (!text) { json(res, 400, { ok: false, error: "Send text." }); return; }
         const addr = server.address();
-        const payload = JSON.stringify({ text, chatId: d.chatId || undefined });
+        const payload = JSON.stringify({ text, chatId: d.chatId || undefined, apiKeyScope: scope });
         const inner = require("node:http").request({
           host: "127.0.0.1", port: addr && addr.port, path: "/api/voice", method: "POST",
           headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload),
@@ -1189,7 +1210,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (!binding) {
             password = "";
             json(res, 200, { ok: false, filled: false,
-              reply: "Ye secure card expire ho gaya hai ya pehle use ho chuka hai, is liye password kahin nahi bhara. Login page khula rakh kar dobara bolo, naya card dunga." });
+              reply: "That secure card expired or was already used, so no password was filled anywhere. Keep the login page open and ask again for a new card." });
             return;
           }
           if (typeof options.fillSecurePassword !== "function") {
@@ -1256,7 +1277,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const preview = typeof img.previewDataUrl === "string" && img.previewDataUrl.length <= 400000
                 ? { name: String(img.name || "image"), mimeType: String(img.mimeType || "image/jpeg"), dataUrl: img.previewDataUrl }
                 : undefined;
-              chatId = options.chats.append(chatId,
+              chatId = appendChat(chatId,
                 question || `[Image: ${String(img.name || "attached image")}]`,
                 String(result.answer || ""), Date.now(), preview).id;
             } catch {}
@@ -1329,7 +1350,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           let chatId = resolveChatId(data.chatId || null, false);
           if (options.chats) {
-            try { chatId = options.chats.append(chatId, "Summarise " + name, reply).id; } catch {}
+            try { chatId = appendChat(chatId, "Summarise " + name, reply).id; } catch {}
           }
           json(res, 200, { ok: true, reply, chatId, plan: { kind: "file-summary", request: name, summary: reply } });
         } catch (e) {
@@ -1379,6 +1400,18 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           data.chatId = resolveChatId(data.chatId || null, isAnswer);
           if (data.chatId) lastChatId = data.chatId;
           const session = sessionFor(data.chatId);
+          // An API key can never approve: guarded work it starts
+          // waits for the user in Kelik. Without this, sending
+          // text "yes" in the same chat self-approved it.
+          if (data.apiKeyScope && (data.answer || session.pending
+              || session.pendingClarification || pendingSkillApproval)) {
+            json(res, 200, { reply: "This needs your approval in Kelik itself — an API key cannot approve it. Nothing was done.",
+              chatId: data.chatId, execution: null, needsPermission: true,
+              readyToRun: false, plan: { kind: "api-key-approval", request: "", summary: "Approval needed in Kelik" },
+              card: typeof voice.pendingPermissionCard === "function"
+                ? voice.pendingPermissionCard(session) : null, tasks: tasks.status() });
+            return;
+          }
           // Secret-word gate (guarded voice/chat approval):
           // intercept BEFORE anything records, notes, learns
           // from, or sends this text anywhere, so a spoken
@@ -1451,7 +1484,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 }
                 let chatId = data.chatId || null;
                 if (options.chats) {
-                  try { chatId = options.chats.append(chatId, redactedSaid, reply).id; } catch {}
+                  try { chatId = appendChat(chatId, redactedSaid, reply).id; } catch {}
                 }
                 json(res, 200, {
                   reply, chatId, execution: null,
@@ -1483,7 +1516,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             const running = tasks.findRunning(data.chatId, dupKey);
             if (running) {
               json(res, 200, {
-                reply: "Yehi kaam pehle se chal raha hai — dobara shuru karke duplicate nahi karunga. Khatam honay do, ya Stop dabao.",
+                reply: "That task is already running — I will not start a duplicate. Let it finish, or press Stop.",
                 chatId: data.chatId, duplicate: true, taskId: running.id,
                 execution: null, needsPermission: false, readyToRun: false,
                 plan: { kind: "status", request: data.text, summary: "Already running." },
@@ -1522,6 +1555,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const tg = typeof voice.transferGuidance === "function" ? voice.transferGuidance(text) : "";
               if (tg) goal += "\n\n" + tg;
             } catch {}
+            // Conversational understanding: example/correction/
+            // teasing/venting/ellipsis read from this thread, so
+            // the brain answers the meaning, not just the words.
+            try {
+              const ug = typeof voice.conversationUnderstandingGuidance === "function"
+                ? voice.conversationUnderstandingGuidance(text, chatTurns) : "";
+              if (ug) goal += "\n\n" + ug;
+            } catch {}
             return goal;
           };
           const recordChat = (reply, intent, outcome, kelikPreview) => {
@@ -1529,7 +1570,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             if (typeof said !== "string" || !said.trim()) return data.chatId || null;
             let chatId = data.chatId || null;
             if (options.chats) {
-              try { chatId = options.chats.append(data.chatId || null, said.trim(), String(reply || ""), Date.now(), undefined, kelikPreview).id; } catch {}
+              try { chatId = appendChat(data.chatId || null, said.trim(), String(reply || ""), Date.now(), undefined, kelikPreview).id; } catch {}
             }
             // Central chat learning: the host queues/uploads
             // ONLY with the Settings consent toggle on + login,
@@ -1554,7 +1595,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             // Zain 2026-12-16: learning details live only in
             // Settings — chat just points there, no list/counts.
             const reply = /\b(kya seekha|seekha hai)\b/i.test(data.text)
-              ? "Learning ki details Settings mein hain — wahan Learning section kholo."
+              ? "Learning details are in Settings — open the Learning section there."
               : "Learning details live in Settings — open the Learning section there.";
             json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "greeting", request: data.text, summary: reply }, card: null });
             if (task) tasks.finish(task); return;
@@ -1607,6 +1648,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 if (task) tasks.finish(task); return;
               }
               const sr2 = skillsModule.handleSkillCommand(skills, txt);
+              if (sr2 && sr2.action === "run" && data.apiKeyScope === "chat") {
+                const reply = "A chat-only API key cannot run skills or PC actions. Use a tasks key, or run it in Kelik.";
+                json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: true, readyToRun: false, plan: { kind: "skills", action: "run", request: txt, summary: reply }, card: reply });
+                if (task) tasks.finish(task); return;
+              }
               if (sr2 && sr2.action === "run") {
                 if (sr2.needsPermission) {
                   const reply = /chalao|meri/.test(txt)
@@ -1624,7 +1670,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 const execution = await withTimeout(Promise.resolve().then(() => onApproved(plan)), 150000, "Skill")
                   .catch((e) => ({ ok: false, message: cleanUserError(e) }));
                 const rec = skills.recordRun(sr2.skill.id, { ok: Boolean(execution && execution.ok), verified: Boolean(execution && execution.ok) });
-                const urdu = /chalao|meri/.test(txt);
+                const urdu = false;
                 const reply = execution && execution.ok
                   ? (urdu ? `Skill "${sr2.skill.name}" chal gayi aur saboot se check bhi ho gayi. ${execution.message || ""}`.trim()
                           : `Skill "${sr2.skill.name}" ran and was verified. ${execution.message || ""}`.trim())
@@ -1845,7 +1891,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 }
               }
             } catch (e) {
-              reply = "Canva poster nahi bana: " + cleanUserMessage(String((e && e.message) || e)) +
+              reply = "The Canva poster could not be made: " + cleanUserMessage(String((e && e.message) || e)) +
                 " Random tasveer nahi banai.";
             }
             if (task.cancelled()) reply = "Rok diya — Canva poster nahi banaya.";
@@ -1878,7 +1924,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     const preview = dataUrl && dataUrl.length <= 400000
                       ? { name: "generated-image", mimeType: made.mimeType || "image/png", dataUrl }
                       : undefined;
-                    chatId = options.chats.append(data.chatId || null, data.text.trim(),
+                    chatId = appendChat(data.chatId || null, data.text.trim(),
                       String(made.reply || ""), Date.now(), undefined, preview).id;
                   } catch {}
                 }
@@ -1898,7 +1944,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 // chat could start the same work a second time.
                 if (isTimeout(e)) tasks.cancel(task.id, "timeout");
                 const reply = task.cancelReason === "timeout"
-                  ? "Tasveer banne mein bohot dair ho gayi, maine rok diya hai. Dobara kehne se pehle thoda ruko — pehli wali abhi mukammal ho sakti hai."
+                  ? "The image was taking too long, so I stopped it. Wait a little before asking again — the first one may still finish."
                   : "Rok diya — tasveer nahi banai.";
                 json(res, 200, { reply, chatId: recordChat(reply), cancelled: true, timedOut: isTimeout(e), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "image-generate", request: data.text.trim(), summary: reply }, card: null });
                 if (task) tasks.finish(task); return;
@@ -1941,7 +1987,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const songFollowUp = typeof data.text === "string" && data.text.trim()
             && typeof voice.songNameFollowUp === "function"
             ? voice.songNameFollowUp(session, data.text.trim(), chatTurns) : null;
-          if (typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !songFollowUp && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
+          if (data.apiKeyScope !== "chat" && typeof options.runAgent === "function" && typeof data.text === "string" && data.text.trim() && !songFollowUp && !(typeof voice.isEverydayCommand === "function" && voice.isEverydayCommand(data.text.trim()))) {
             const agentPromise = Promise.resolve().then(() => options.runAgent(goalWithContext(data.text.trim()), task));
             try {
               const agent = await withTimeout(agentPromise, 75000, "Agent brain");
@@ -1957,7 +2003,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 if (task) tasks.finish(task); return;
               }
               if (agent && agent.cancelled) {
-                const reply = cleanUserMessage(agent.message) || "Rok diya — ye kaam band kar diya hai.";
+                const reply = cleanUserMessage(agent.message) || "Stopped — I cancelled that task.";
                 json(res, 200, { reply, chatId: recordChat(reply, "agent", "failed"), cancelled: true, execution: { ok: false, cancelled: true, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "agent", request: data.text.trim(), summary: reply }, steps: agent.steps || [], card: null });
                 if (task) tasks.finish(task); return;
               }
@@ -1985,10 +2031,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
               logError("agent_brain_failed", e, "/api/voice");
               const reply = timedOut
-                ? "Ye kaam bohot dair se chal raha tha, maine rok diya hai. Screen par jo ho gaya hai wo dekh lo — dobara kehne se pehle confirm kar lo, main yehi kaam duplicate nahi karunga."
+                ? "That was taking too long, so I stopped it. Check what already happened on screen before asking again — I will not duplicate it."
                 : task.cancelled()
-                  ? "Rok diya — ye kaam band kar diya hai."
-                  : "Ye kaam abhi nahi ho saka. Screen check karke phir bolo — main andazay se dobara nahi karunga.";
+                  ? "Stopped — I cancelled that task."
+                  : "That could not be done yet. Check the screen and tell me again — I will not retry blindly.";
               json(res, 200, { reply, chatId: recordChat(reply, "agent", "failed"), cancelled: Boolean(task.cancelled()), timedOut, execution: { ok: false, cancelled: Boolean(task.cancelled()), timedOut, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "agent", request: data.text.trim(), summary: reply }, card: null });
               if (!timedOut && task) tasks.finish(task);
               return;
@@ -2029,7 +2075,10 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           let retryInfo = null;
           let executedPlan = turn.plan;
           let usedLearnedHit = null; // pre-task learned method actually applied
-          if (turn.readyToRun && turn.plan) {
+          if (turn.readyToRun && turn.plan && data.apiKeyScope === "chat") {
+            execution = { ok: false, message: "A chat-only API key cannot run PC or browser actions." };
+            reply = "A chat-only API key cannot run PC or browser actions. Use a tasks key, or ask in Kelik itself. Nothing was done.";
+          } else if (turn.readyToRun && turn.plan) {
             if (typeof onApproved === "function") {
               // Learned route first: if this phrase failed on its
               // first route before and the alternate worked, skip
@@ -2078,8 +2127,15 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                   // Game sessions legitimately run minutes
                   // (read wheel, drag, verify per word); stop
                   // still cancels instantly.
-                  const r = await withTimeout(actionPromise,
-                    plan.kind === "play-game" ? 600000 : 150000, "Action");
+                  // Reels watch runs until the user's Stop by
+                  // design — the 150s action timeout must not
+                  // cut the feed loop off mid-watch.
+                  const isReelsWatch = /^reels-watch\b/.test(String(plan.target || ""))
+                    || reelsWatch.isReelsWatchRequest(plan.request);
+                  const r = isReelsWatch
+                    ? await actionPromise
+                    : await withTimeout(actionPromise,
+                      plan.kind === "play-game" ? 600000 : 150000, "Action");
                   // Superseded while running: never report the
                   // old task's result as if it still matters.
                   if (task.cancelled() && !(r && r.ok)) return task.result();
@@ -2098,7 +2154,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     }
                     actionPromise.then(() => tasks.finish(task), () => tasks.finish(task));
                     return { ok: false, cancelled: true, timedOut: true, taskId: task.id,
-                      message: "Ye kaam bohot dair se chal raha tha, maine sirf yehi rok diya hai — doosra kaam apni tab mein chalta rahega. Screen check kar lo; jo step ho gaya hai wo dobara nahi karunga." };
+                      message: "That was taking too long, so I stopped only this task — the other task keeps running in its tab. Check the screen; I will not repeat finished steps." };
                   }
                   if (task.cancelled()) return task.result();
                   logError("action_failed", error, "/api/voice");
@@ -2234,6 +2290,62 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     execution = { ...execution, learnedMethod: recovery.learnedMethod };
                 }
               }
+              // Self-healing auto-invoke (Zain 2026-12-18:
+              // "self healing pehle perfect karo" — it existed
+              // but never ran on a failure): still failed after
+              // recovery -> diagnose from the request, hidden
+              // backend search, allow-listed safe fix only
+              // (reroute to the known op / retry the exact step /
+              // reconnect extension / forget a failed learned
+              // method), verify the real task result, learn the
+              // verified heal. Hard stops never heal.
+              if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
+                  && !execution.noRetry
+                  && !execution.partial && !execution.needsPermission
+                  && !errorRecovery.isHardStop(execution, executedPlan)) {
+                const healLibrary = options.learnedLibrary || skillLibrary;
+                const healed = await selfHeal.heal({
+                  signal: { message: execution.message || "", kind: executedPlan.kind, request: originalText, tab: workTabs.tabForPlan(executedPlan, originalText) },
+                  library: healLibrary,
+                  search: typeof options.webAnswer === "function"
+                    ? (q) => options.webAnswer(q, task.signal) : null,
+                  fixes: {
+                    "reroute-known-op": async () => {
+                      const cls = pcTerminal.classifyPcTask(originalText);
+                      if (!cls || cls.op === "unknown" || cls.op === "refuse")
+                        throw new Error("no known safe op");
+                      const p = { ...executedPlan, kind: "pc-terminal",
+                        request: originalText, target: originalText, __selfHeal: true };
+                      executedPlan = p;
+                      return { result: await runOnce(p) };
+                    },
+                    "retry-varied": async () => {
+                      const adSkip = /skip.*\bad\b|\bad\b.*skip/i.test(originalText);
+                      const p = adSkip
+                        ? { ...executedPlan, kind: executedPlan.kind === "keyboard" ? "keyboard" : "mouse",
+                            target: "skip ad", request: "skip ad", __selfHealRetry: true }
+                        : { ...executedPlan, __selfHealRetry: true };
+                      executedPlan = p;
+                      return { result: await runOnce(p) };
+                    },
+                    "reconnect-extension": async () => {
+                      if (options.extensionBridge && typeof options.extensionBridge.repair === "function")
+                        await options.extensionBridge.repair().catch(() => null);
+                      return { result: await runOnce(executedPlan) };
+                    },
+                    "forget-failed-learned": async () => {
+                      try { if (healLibrary && healLibrary.forget) healLibrary.forget(originalText); } catch {}
+                      return { result: await runOnce(executedPlan) };
+                    },
+                  },
+                }).catch(() => null);
+                if (healed && healed.outcome === "healed" && healed.result && healed.result.ok) {
+                  execution = { ...healed.result, selfHealed: true,
+                    learnedMethod: healed.learned ? `reroute-known-op:${healed.issue}` : execution.learnedMethod };
+                } else if (healed) {
+                  execution = { ...execution, selfHeal: { issue: healed.issue, outcome: healed.outcome } };
+                }
+              }
               }
             } else {
               execution = { ok: false, message: "Kelik cannot use your PC from this page alone. Start the Kelik desktop app, or kelik voice-app, on this computer." };
@@ -2243,16 +2355,16 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 ? voice.conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, executedPlan.kind)
                 : (execution.ok ? execution.message : "That didn't work — " + execution.message + " Tell me the exact name and I'll try again.");
               if (turn.learnedCorrection) {
-                const urduLearned = /\b(nahi|mera matlab|galat)\b/i.test(originalText);
+                const urduLearned = false;
                 reply = (urduLearned ? "Samajh gaya — seekh liya hai, agli baar yahi karunga. " : "Got it — I learned that, and I'll do it this way next time. ") + reply;
               }
               if (execution.ok && execution.usedLearned) {
-                const urduL = /\b(karo|kholo|chalao|nahi|mera|meri|batao|kaam)\b/i.test(originalText);
+                const urduL = false;
                 reply = (urduL ? "Seekha hua tareeqa use kiya. "
                   : "I used the method I learned last time. ") + reply;
               }
               if (retryInfo) {
-                const urdu = /\b(karo|kholo|chalao|nahi|mera|kal|kaam)\b/i.test(originalText);
+                const urdu = false;
                 reply = (execution.ok
                   ? (urdu ? "Pehla tareeqa nahi chala, to dusre tareeqe se kar diya. " : "The first way didn't work, so I did it another way. ")
                   : (urdu ? "Pehla tareeqa nahi chala, dusra tareeqa bhi try kiya. " : "The first way didn't work, so I also tried another way. ")) + reply;
@@ -2290,10 +2402,36 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               });
               if (learnedRun && learnedRun.ok) {
                 execution = learnedRun;
-                const urduU = /\b(karo|kholo|batao|mera|meri)\b/i.test(originalText);
+                const urduU = false;
                 reply = (learnedRun.usedLearned
                   ? (urduU ? "Seekha hua tareeqa use kiya. " : "I used the method I learned last time. ")
                   : "") + (learnedRun.message || reply);
+              } else {
+                // Self-heal the unknown: if the request is really
+                // a known safe PC op (duplicate files, unused
+                // apps), diagnose + hidden search + reroute +
+                // verify + learn instead of giving up.
+                const healed = await selfHeal.heal({
+                  signal: { message: "unknown task", kind: "unknown", request: originalText, tab: workTabs.tabForRequest(originalText) },
+                  library: options.learnedLibrary || skillLibrary,
+                  search: (q) => options.webAnswer(q, task.signal),
+                  fixes: {
+                    "reroute-known-op": async () => {
+                      const cls = pcTerminal.classifyPcTask(originalText);
+                      if (!cls || cls.op === "unknown" || cls.op === "refuse")
+                        throw new Error("no known safe op");
+                      const p = { ...turn.plan, kind: "pc-terminal",
+                        request: originalText, target: originalText,
+                        __task: task, __selfHeal: true };
+                      executedPlan = p;
+                      return { result: await onApproved(p) };
+                    },
+                  },
+                }).catch(() => null);
+                if (healed && healed.outcome === "healed" && healed.result && healed.result.ok) {
+                  execution = { ...healed.result, selfHealed: true };
+                  reply = healed.result.message || reply;
+                }
               }
             } catch (e) { logError("learn_unknown_failed", e, "/api/voice"); }
           }
@@ -2314,7 +2452,9 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           // Skill Learning: a verified completed task becomes
           // a named skill (no personal data). Reply says so.
-          if (execution && execution.ok && !execution.partial && executedPlan && !executedPlan.__skillId
+          if (execution && execution.ok && !execution.partial && !execution.cancelled
+            && !/^reels-watch\b/.test(String((executedPlan && executedPlan.target) || ""))
+            && executedPlan && !executedPlan.__skillId
             && !(/\b(deployment|latest release)\b/i.test(originalText)
               && !(execution.verification && execution.verification.verified))
             && !(execution.verification && execution.verification.verified === false)) {
@@ -2325,7 +2465,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                 execution: { ok: true, verified: true, message: execution.message || reply },
               });
               if (sv.saved) {
-                const urdu = /\b(karo|kholo|chalao|mera|meri|batao)\b/i.test(originalText);
+                const urdu = false;
                 reply += urdu
                   ? ` Ye kaam skill "${sv.skill.name}" ke naam se save kar liya hai — agli dafa bolo: skill chalao ${sv.skill.name}.`
                   : ` Saved as skill "${sv.skill.name}" — next time say: run skill ${sv.skill.name}.`;
@@ -2375,6 +2515,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             readyToRun: turn.readyToRun,
             plan: executedPlan ? { ...executedPlan, __task: undefined } : executedPlan,
             ...(retryInfo ? { retried: true, firstPlanKind: turn.plan.kind } : {}),
+            workTab: workTabs.tabForPlan(executedPlan, originalText),
             taskId: task.id, cancelled: Boolean(execution && execution.cancelled),
             timedOut: Boolean(execution && execution.timedOut),
             tasks: tasks.status(),

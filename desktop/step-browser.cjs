@@ -2022,6 +2022,20 @@ async function loginStepByStep(adapter, opts = {}) {
  * verify the video is playing / ad gone before claiming. */
 async function skipAdStepByStep(adapter) {
   const run = makeRunner(adapter);
+  // Real Chrome first (Zain PC: ad still not skipping): the
+  // extension waits out the countdown, lands a trusted CDP
+  // click on YouTube's own Skip button (synthetic + keyboard
+  // fallbacks), and verifies ad-showing cleared. The decision
+  // loop below then still confirms the video itself playing.
+  let sawAdPreset = false;
+  if (typeof adapter.skipAd === "function") {
+    const r = await adapter.skipAd().catch(() => null);
+    if (r && (r.skipped || r.ended)) sawAdPreset = true;
+    if (r && r.cancelled)
+      return { ok: false, cancelled: true, steps: run.steps, decisions: [],
+        message: r.message || "Stopped — the ad was not skipped.",
+        verification: { verified: false, evidence: "skip cancelled by user" } };
+  }
   const decide = (snap, ctx) => {
     const text = `${snap.title || ""} ${snap.text || ""}`;
     if (/something went wrong/i.test(text)) {
@@ -2030,7 +2044,7 @@ async function skipAdStepByStep(adapter) {
       return { type: "fail", reason: "Reload ke baad bhi video error hai.",
         message: "The video player still shows an error after reloading, so I couldn't recover it. Try pressing Play yourself, or ask me to play it again." };
     }
-    if (youtubeAdState(snap).showing) ctx.sawAd = true;
+    if (sawAdPreset || youtubeAdState(snap).showing) ctx.sawAd = true;
     const unexpected = unexpectedScreenDecision(snap, ctx);
     if (unexpected && unexpected.type !== "wait") return unexpected;
     if (unexpected && unexpected.type === "wait" && unexpected.ad) return unexpected;

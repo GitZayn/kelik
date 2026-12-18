@@ -264,7 +264,7 @@ async function runOutcomeLoop({ goal, initialPlan, execute, observe, maxSteps = 
         needsPermission: decision.action === "ask" ? Boolean(result && result.needsPermission) : result && result.needsPermission,
         askUser: decision.action === "ask" || Boolean(result && result.askUser),
         message: result && result.message ? result.message
-          : `${partial ? "Aadha kaam ho gaya, poora nahi. " : ""}${decision.reason}.`,
+          : `${partial ? "Partly done, not fully. " : ""}${decision.reason}.`,
         verification: { verified: false, evidence: decision.reason } };
     }
     plan = { ...decision.plan, request: goal };

@@ -25,6 +25,7 @@ const guardrails = require("./guardrails.cjs");
 const googleRouting = require("./google-routing.cjs");
 const gameWords = require("./game-words.cjs");
 const wordAdapter = require("./game-words-adapter.cjs");
+const reelsWatch = require("./reels-watch.cjs");
 
 const EXTENSION_PORT = 47653;
 const PAIR_TTL_MS = 5 * 60 * 1000;
@@ -170,6 +171,11 @@ function combinedActionPlan(plan) {
     || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
   if (typeSearch) return { ...plan, kind: "search-web",
     target: cleanCombinedQuery(typeSearch[1]) || typeSearch[1].trim() };
+  if (reelsWatch.isReelsWatchRequest(req)) {
+    const site = reelsWatch.reelsSiteFromRequest(req);
+    return { ...plan, kind: "mouse",
+      target: site ? `reels-watch ${site}` : "reels-watch" };
+  }
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
@@ -361,7 +367,7 @@ function createExtensionBridge(options = {}) {
   // status connected -> offline -> connected (drop loop).
   const connected = () => Boolean(tokenHash) && Date.now() - lastSeenAt < 90000;
 
-  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.9");
+  const bundledExtVersion = String(options.bundledExtensionVersion || "1.6.13");
   const versionLt = (a, b) => {
     const pa = String(a || "0").split(".").map(Number), pb = String(b).split(".").map(Number);
     for (let i = 0; i < 3; i += 1) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); }
@@ -646,10 +652,10 @@ function createExtensionBridge(options = {}) {
       const filled = Array.isArray(r.filled) ? r.filled : [];
       const missing = Array.isArray(r.missing) ? r.missing : [];
       const sensitive = Array.isArray(r.sensitive) ? r.sensitive : [];
-      const urdu = Boolean(cmd.urdu);
+      const urdu = false;
       if (!r.fieldsFound)
         return { ok: false, verified: false, ...r, message: urdu
-          ? "Tumhare Chrome ke is page par form nahi mila. Form wali website kholo, phir \"form bhar do\" kehna. Kuch type nahi kiya."
+          ? "No form was found on this Chrome page. Open a website with a form and ask again. Nothing was typed."
           : "I looked in your Chrome but couldn't find a form on this page. Open the form page, then ask again. Nothing was typed." };
       if (!filled.length && missing.length)
         return { ok: false, verified: false, ...r, message: urdu
@@ -809,6 +815,12 @@ function createExtensionBridge(options = {}) {
         const r = await actOwn({ type: "type", field: label, text, submit: opts.submit, keepValue: opts.keepValue });
         return { ...r, typed: Boolean(r.typed || r.ok) };
       },
+      // Dedicated ad-skip: extension waits out the countdown,
+      // trusted CDP click + synthetic + keyboard fallbacks,
+      // verified ad-gone. Long timeout: countdown + pod ads.
+      skipAd: async () => command({ type: "skip-ad",
+        useCurrentTab: explicitCurrentTab, useOpenedTab,
+        taskId: task ? task.id : undefined, __signal: signal }, 75000),
       scroll: async (direction) => actOwn({ type: "scroll", direction }),
       reload: async () => actOwn({ type: "reload" }),
       back: async () => actOwn({ type: "back" }),
@@ -942,7 +954,7 @@ function createExtensionBridge(options = {}) {
         const v = dictated[k] ?? formDetails[k];
         if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
       }
-      const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(request);
+      const urdu = false;
       const resume = plan.resumeState || null;
       if (dictated.loginSite || (resume && resume.flow === "login")) {
         return stepOut(await stepBrowser.loginStepByStep(stepAdapter, {
@@ -1026,6 +1038,46 @@ function createExtensionBridge(options = {}) {
       return stepOut(result);
     }
     if (plan.kind === "mouse") {
+      // Continuous reels watch in Chrome (Zain PC TikTok):
+      // same loop as Kelik Browser, driven through extension
+      // reels-state/open/next/play commands, until Stop.
+      if (/^reels-watch\b/.test(String(target || "").toLowerCase())
+        || reelsWatch.isReelsWatchRequest(request)) {
+        const siteKey = reelsWatch.reelsSiteFromRequest(request)
+          || (String(target || "").match(/reels-watch\s+(\w+)/) || [])[1] || null;
+        if (siteKey && reelsWatch.REELS_SITES[siteKey]) {
+          const opened = await actOwn({ type: "open-url",
+            url: reelsWatch.REELS_SITES[siteKey] });
+          if (!opened.ok) return { ok: false, noRetry: true, siteOpenFailed: true,
+            message: `That site didn't open in your Chrome, so I didn't scroll on the previous tab. ${opened.message || ""}`.trim(),
+            verification: { verified: false, evidence: "named reels site did not open in Chrome" } };
+        }
+        const probe = await actOwn({ type: "reels-state" }).catch(() => null);
+        if (!probe || probe.ok === false) {
+          const err = String((probe && (probe.error || probe.message)) || "");
+          return { ok: false, noRetry: true,
+            message: /unknown|not paired|did not answer|reload|purani/i.test(err)
+              ? "The Chrome extension needs a reload for the reels watch loop — reload Kelik in chrome://extensions, reload the page, then ask again. Nothing was scrolled."
+              : "I could not reach the reels page in your Chrome, so nothing was scrolled. Open TikTok there, then ask again.",
+            verification: { verified: false, evidence: `reels-state unreachable in Chrome: ${err.slice(0, 120)}` } };
+        }
+        let firstState = probe.state || null;
+        const result = await reelsWatch.runReelsWatchLoop({
+          getState: async () => {
+            if (firstState) { const s = firstState; firstState = null; return s; }
+            const r = await actOwn({ type: "reels-state" }).catch(() => null);
+            return r && r.state ? r.state : null;
+          },
+          openFeed: () => actOwn({ type: "reels-open" }).catch(() => null),
+          next: (attempt) => actOwn({ type: "reels-next", attempt }).catch(() => null),
+          play: () => actOwn({ type: "reels-play" }).catch(() => null),
+          isStopped: () => Boolean(signal && signal.aborted),
+          sleep: options2.reelsSleep, pollMs: options2.reelsPollMs,
+          maxVideos: options2.reelsMaxVideos, maxMs: options2.reelsMaxMs,
+        });
+        return { ...result,
+          message: result.ok ? `${result.message} (in your Chrome)` : result.message };
+      }
       // Media control FIRST (Zain PC 2026-12-18): mute/pause
       // the already-playing Chrome tab — never open YouTube
       // again, never a click hunt. Verified by the extension.
@@ -1165,7 +1217,17 @@ function createExtensionBridge(options = {}) {
     req.on("end", () => done(body));
   }
 
+  // Host must be loopback (DNS-rebinding) and a browser Origin,
+  // when present, must be the extension itself — a website the
+  // user visits must not reach /pair (code guessing/DoS) at all.
+  const bridgeRequestAllowed = (req) => {
+    if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(
+      String(req.headers.host || "").trim().toLowerCase())) return false;
+    const origin = String(req.headers.origin || "");
+    return !origin || /^(chrome-extension|moz-extension):\/\//.test(origin);
+  };
   const server = createServer((req, res) => {
+    if (!bridgeRequestAllowed(req)) { json(res, 403, { ok: false, error: "Blocked." }); return; }
     const url = new URL(req.url, "http://127.0.0.1");
     // Pairing: the only unauthenticated route, code-gated above.
     if (req.method === "POST" && url.pathname === "/pair") {
@@ -1246,6 +1308,7 @@ function createExtensionBridge(options = {}) {
   });
 
   server.on("upgrade", (req, socket) => {
+    if (!bridgeRequestAllowed(req)) { socket.destroy(); return; }
     const url = new URL(req.url, "http://127.0.0.1");
     const key = req.headers["sec-websocket-key"];
     if (!key || !["/mirror-producer", "/mirror-consumer"].includes(url.pathname)) {

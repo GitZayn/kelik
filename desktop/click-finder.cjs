@@ -115,26 +115,79 @@ async function kelikClickByLabel(want) {
   // Spoken variants that mean the same control.
   // YouTube Skip button text is just "Skip" (Zain PC fail).
   if (/^skip( ad| ads)?$/.test(W)) {
-    var skipBtns = document.querySelectorAll(
-      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
-    for (var si = 0; si < skipBtns.length; si++) {
-      var sb = skipBtns[si], sr = sb.getBoundingClientRect();
-      if (sr.width > 0 && sr.height > 0 && !sb.disabled
-          && sb.getAttribute("aria-disabled") !== "true"
-          && !/^skip in/i.test(String(sb.innerText || "").trim())) {
-        var sAck = null;
-        try { sAck = await window.__kelikEnsureCursor("Skip ad", sr.left + sr.width / 2, sr.top + sr.height / 2); } catch (e) {}
-        sb.focus && sb.focus();
+    // Wait out the countdown (saying "skip" early found no
+    // enabled button and gave up — Zain PC), click with a
+    // pointer sequence, verify ad-showing cleared, keyboard
+    // (focus + Enter/Space) as the varied fallback.
+    var skipDeadline = Date.now() + 20000;
+    var skipAttempts = [];
+    for (;;) {
+      var playerEl = document.querySelector("#movie_player, .html5-video-player");
+      var adOn = playerEl && /\bad-(showing|interrupting)\b/.test(String(playerEl.className || ""));
+      var skipBtns = document.querySelectorAll(
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[class*='skip-ad'], [class*='ytp-ad-skip'] button, .videoAdUiSkipButton, button[aria-label='Skip ad' i], button[aria-label='Skip Ads' i]");
+      var sb = null;
+      for (var si = 0; si < skipBtns.length; si++) {
+        var cand = skipBtns[si], cr = cand.getBoundingClientRect();
+        if (cr.width > 0 && cr.height > 0 && !cand.disabled
+            && cand.getAttribute("aria-disabled") !== "true"
+            && !/^skip in/i.test(String(cand.innerText || "").trim())) { sb = cand; break; }
+      }
+      if (!sb && playerEl) {
+        var pBtns = playerEl.querySelectorAll("button, [role='button']");
+        for (var pi = 0; pi < pBtns.length; pi++) {
+          var pt = String(pBtns[pi].getAttribute("aria-label") || pBtns[pi].innerText || "").trim();
+          var pr = pBtns[pi].getBoundingClientRect();
+          if (/^skip( ad| ads)?$/i.test(pt) && pr.width > 0 && pr.height > 0
+              && !pBtns[pi].disabled) { sb = pBtns[pi]; break; }
+        }
+      }
+      if (!adOn && !sb && skipAttempts.length)
+        return { clicked: true, verified: true, found: true, layer: "structure",
+          label: "Skip ad", cursorMoved: true, attempts: skipAttempts };
+      if (!sb) {
+        if (!adOn && !skipAttempts.length && Date.now() > skipDeadline - 18500)
+          break; // no ad at all: fall through to label search
+        if (Date.now() >= skipDeadline) break;
+        await new Promise(function (r) { setTimeout(r, 250); });
+        continue;
+      }
+      var sr = sb.getBoundingClientRect();
+      var sAck = null;
+      try { sAck = await window.__kelikEnsureCursor("Skip ad", sr.left + sr.width / 2, sr.top + sr.height / 2); } catch (e) {}
+      sb.focus && sb.focus();
+      if (skipAttempts.length === 0) {
         ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(function (type) {
           try { sb.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true,
             clientX: sr.left + sr.width / 2, clientY: sr.top + sr.height / 2, view: window })); } catch (e) {}
         });
         sb.click();
-        await new Promise(function (r) { setTimeout(r, 700); });
+        skipAttempts.push("pointer-click");
+      } else if (skipAttempts.length === 1) {
+        ["keydown", "keypress", "keyup"].forEach(function (type) {
+          try { sb.dispatchEvent(new KeyboardEvent(type,
+            { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); } catch (e) {}
+        });
+        skipAttempts.push("keyboard-enter");
+      } else if (skipAttempts.length === 2) {
+        ["keydown", "keypress", "keyup"].forEach(function (type) {
+          try { sb.dispatchEvent(new KeyboardEvent(type,
+            { key: " ", code: "Space", keyCode: 32, which: 32, bubbles: true, cancelable: true })); } catch (e) {}
+        });
+        skipAttempts.push("keyboard-space");
+      } else break;
+      await new Promise(function (r) { setTimeout(r, 900); });
+      var afterEl = document.querySelector("#movie_player, .html5-video-player");
+      var stillAd = afterEl && /\bad-(showing|interrupting)\b/.test(String(afterEl.className || ""));
+      if (!stillAd)
         return { clicked: true, verified: true, found: true, layer: "structure",
-          label: "Skip ad", cursor: sAck, cursorMoved: true };
-      }
+          label: "Skip ad", cursor: sAck, cursorMoved: true, attempts: skipAttempts };
+      if (Date.now() >= skipDeadline) break;
     }
+    if (skipAttempts.length)
+      return { clicked: true, verified: false, found: true, layer: "structure",
+        label: "Skip ad", cursorMoved: true, attempts: skipAttempts,
+        error: "Skip clicked (" + skipAttempts.join(", ") + ") but the ad is still showing." };
   }
   var aliases = {
     "skip ad": ["skip ad", "skip ads", "skip"],
@@ -994,7 +1047,7 @@ async function kelikUnifiedSnapshot(opts) {
       return r.width > 0 && r.height > 0 && !isHiddenStyle(el, window);
     };
     var skipBtn = document.querySelector(
-      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
+      ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[class*='skip-ad'], [class*='ytp-ad-skip'] button, .videoAdUiSkipButton, button[aria-label='Skip ad' i], button[aria-label='Skip Ads' i]");
     var skipVisible = visEl(skipBtn)
       && !(skipBtn.disabled || skipBtn.getAttribute("aria-disabled") === "true");
     var adText = "";

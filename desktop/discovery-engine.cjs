@@ -118,8 +118,8 @@ function stats(){const s=load();return{documents:s.documents.length,chunks:allCh
 /** Chat command handler. English UI; reply language follows user. */
 function handleResearchCommand(text){
   const t=String(text||"").trim(),low=t.toLowerCase();
-  const urdu=/\b(karo|batao|dikhao|kholo|mein|hai|kya)\b/.test(low);
-  const R=(en,ur)=>urdu?ur:en;
+  const urdu=false;
+  const R=(en,ur)=>en;
   if(/^(research|discovery)( tab)? (kholo|open)|open research/.test(low))
     return{kind:"research",action:"open",reply:R("Opening Research — import documents, search, find patterns and hypotheses with sources.","Research khol raha hun — documents import karo, search, pattern aur hypothesis source ke sath milenge.")};
   let m=low.match(/research (?:mein )?(?:search|dhoondo|talash)[: ]+(.+)/)||low.match(/search research[: ]+(.+)/);

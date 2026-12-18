@@ -34,6 +34,8 @@ const agentContract = require("./agent-contract.cjs");
 const verifyInterface = require("./verify-interface.cjs");
 const planner = require("./planner.cjs");
 const outcomePlanner = require("./outcome-planner.cjs");
+const reelsWatch = require("./reels-watch.cjs");
+const clickFinder = require("./click-finder.cjs");
 let liveModeOn = false;
 const liveOverride = skydive.createOverride();
 const os = require("node:os");
@@ -446,6 +448,11 @@ function combinedActionPlan(plan) {
     || /\bsearch\s+(?:box|bar\s+)?(?:mein|main|me)\s+(.+?)\s+(?:likho|likh do|type karo)/i.exec(req);
   if (typeSearch) return { ...plan, kind: "search-web",
     target: cleanQuery(typeSearch[1]) || typeSearch[1].trim() };
+  if (reelsWatch.isReelsWatchRequest(req)) {
+    const site = reelsWatch.reelsSiteFromRequest(req);
+    return { ...plan, kind: "mouse",
+      target: site ? `reels-watch ${site}` : "reels-watch" };
+  }
   if (/\bsubscribe\b/i.test(req) && !/\bunsubscribe\b|don\'t|do not|mat\b/i.test(req))
     return { ...plan, kind: "mouse", target: "click subscribe" };
   const findItem = /\b(?:find|dhundo|dhund|look for)\s+(?:the\s+)?(.+?)\s+(?:project|repo|repository|item|card)\b/i.exec(req)
@@ -569,9 +576,7 @@ function chromeFallbackNote(plan) {
  * Chrome itself (explicit open/close) and web destinations
  * (Kelik Browser, YouTube, Gmail pages) still work.
  */
-function isRomanUrduText(text) {
-  return /\b(karo|kar do|kholo|khol|band|chalao|lagao|likho|likh|mein|main|mera|meri|mere|kya|hai|nahi|nhi|bhar|dhundo|batao|sunao|gaana|par|pe|jao|theek)\b/i.test(String(text || ""));
-}
+function isRomanUrduText(text) { return false; }
 function nextUpdateReply(request) {
   return isRomanUrduText(request)
     ? "Sorry yar, ye abhi nahi chalega, next update mein ayega. Is version mein main sirf Kelik app aur Chrome/Kelik Browser ke andar kaam karta hun — PC apps, notebook aur shell abhi nahi kholta. Kuch aur bolo, browser mein kar deta hun."
@@ -790,6 +795,36 @@ function slug(text) {
 }
 
 /**
+ * Path containment for create-website writes. The site folder,
+ * every generated source path and every compiled page path must
+ * resolve INSIDE ~/Documents/Kelik Websites/<site> — a brief,
+ * business name or generated file map carrying "../", an
+ * absolute path or a drive letter must never write elsewhere on
+ * the PC. Returns the absolute path, or null when it escapes.
+ * Lexical check here; callers re-check the realpath of the site
+ * folder after creating it, so a pre-planted symlink named like
+ * the site cannot redirect writes outside either.
+ */
+function containedWebsitePath(root, rel) {
+  const rootAbs = path.resolve(String(root || ""));
+  const relText = String(rel ?? "");
+  if (!relText || relText.includes("\0")) return null;
+  const normalized = relText.replace(/\\/g, "/");
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) return null;
+  const parts = [];
+  for (const part of normalized.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") return null;
+    parts.push(part);
+  }
+  if (!parts.length) return null;
+  const abs = path.resolve(rootAbs, ...parts);
+  const relToRoot = path.relative(rootAbs, abs);
+  if (!relToRoot || relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) return null;
+  return abs;
+}
+
+/**
  * Step-by-step adapter over Kelik Browser (Zain rule): direct
  * navigation only opens the named site's home page; after that
  * the visible cursor clicks/types one verified step at a time
@@ -945,7 +980,7 @@ async function executePlanInner(plan, deps = {}) {
       && ["gmail-compose", "open-website", "open-browser", "open-app",
         "fill-form", "register-account", "mouse"].includes(plan.kind)
       && (!deps.extensionConnected || plan.destination === "kelik-browser")) {
-    const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
+    const urduG = false;
     return { ok: false, askUser: true, pairingCard: true,
       googleService: googleGateNeed.service.id,
       message: googleRouting.pairingCardMessage(googleGateNeed.service,
@@ -1133,7 +1168,7 @@ async function executePlanInner(plan, deps = {}) {
       if (target === "stop") {
         liveModeOn = false; liveOverride.stop();
         if (typeof page.clearAnnotation === "function") await page.clearAnnotation().catch(() => {});
-        return done("Live mode band kar diya. Kelik ruk gaya hai.");
+        return done("Live mode is off. Kelik has stopped.");
       }
       liveModeOn = true; liveOverride.reset();
       if (typeof page.annotateTarget === "function") {
@@ -1272,9 +1307,7 @@ async function executePlanInner(plan, deps = {}) {
     }
     case "library": {
       return { ok: true,
-        message: isRomanUrduText(plan.request)
-          ? "Library khol raha hun — bheji aur mili hui tasveerein yahin dikhengi."
-          : "Opening Library — your sent and received images are here.",
+        message: "Opening Library — your sent and received images are here.",
         verification: { verified: true, evidence: "in-app Library tab; chat page opens the gallery, no Chrome/website" } };
     }
     case "open-app": {
@@ -1285,9 +1318,7 @@ async function executePlanInner(plan, deps = {}) {
       // stops a legacy open-app plan reaching terminal/recovery.
       if (name === "library" || /^\s*(library\s+(kholo|khol do|open karo|open)|open\s+(the\s+)?library)\s*[.!?]*$/i.test(String(plan.request || ""))) {
         return { ok: true,
-          message: isRomanUrduText(plan.request)
-            ? "Library khol raha hun — bheji aur mili hui tasveerein yahin dikhengi."
-            : "Opening Library — your sent and received images are here.",
+          message: "Opening Library — your sent and received images are here.",
           verification: { verified: true, evidence: "in-app Library tab plan; no Chrome, website or PC program opened" } };
       }
       // "open chrome and use chatgpt" arriving as open-app:
@@ -1352,7 +1383,7 @@ async function executePlanInner(plan, deps = {}) {
       const guard = chromeGuardOf(deps);
       const reuse = () => ({ ok: true,
         message: isRomanUrduText(plan.request)
-          ? "Chrome pehle se khula hai — wahi window use kar raha hun, dobara nahi khola."
+          ? "Chrome is already open — I am using that window, not opening another."
           : "Chrome is already open — I'm reusing the same window, not opening another one.",
         verification: { verified: true, evidence: "chrome launch guard: already launched this session, reused" } });
       if (guard.inFlight) { await guard.inFlight.catch(() => {}); if (guard.launchedAt) return reuse(); }
@@ -1669,7 +1700,7 @@ async function executePlanInner(plan, deps = {}) {
       // placeholder preview, never a browser/search.
       const spec = String(plan.request || target || "");
       const isApp = /\b(web ?app|dashboard|management|crm|system|invoices?|crud|database)\b/i.test(spec);
-      const urdu = /\b(banao|bana do|chahiye|meri|mere|karo|hai)\b/i.test(spec);
+      const urdu = false;
       if (target === "__brief_form__" || target === "__brief_chat__"
           || (!isApp && spec.replace(/\b(create|make|build|design|website|site|page|for me|please|a|an|the|my)\b/gi, " ").trim().length < 8)) {
         return { ok: true, askUser: true, message: urdu
@@ -1685,8 +1716,22 @@ async function executePlanInner(plan, deps = {}) {
       const earlyBrief = briefModEarly ? briefModEarly.parseChatWebsiteBrief(spec, target) : null;
       const name = isApp ? businessApp.parseBusinessSpec(spec).slug + "-app"
         : slug((earlyBrief && earlyBrief.name) || "my-website");
-      const dir = path.join(home, "Documents", "Kelik Websites", name);
+      const websitesRoot = path.join(home, "Documents", "Kelik Websites");
+      const dir = containedWebsitePath(websitesRoot, name);
+      if (!dir)
+        return fail("Kelik could not use that website name safely, so nothing was built. Nothing was written outside the Kelik Websites folder.");
       fs.mkdirSync(dir, { recursive: true });
+      // Symlink guard: a pre-existing link with the site's name
+      // must not redirect the build outside Kelik Websites.
+      try {
+        if (typeof fs.realpathSync === "function") {
+          const realRoot = fs.realpathSync(websitesRoot);
+          const realDir = fs.realpathSync(dir);
+          const relReal = path.relative(realRoot, realDir);
+          if (!relReal || relReal.startsWith("..") || path.isAbsolute(relReal))
+            return fail("That website folder points outside the Kelik Websites folder, so Kelik wrote nothing there. Rename or remove that link and ask again.");
+        }
+      } catch { /* realpath unavailable: lexical containment above still applies */ }
       const file = path.join(dir, "index.html");
       if (isApp) {
         fs.writeFileSync(file, businessApp.buildBusinessAppHtml(spec));
@@ -1720,20 +1765,32 @@ async function executePlanInner(plan, deps = {}) {
       if (!generated.ok)
         return fail("Kelik could not generate the website from those details: "
           + generated.diagnostics.map((d) => d.message).join("; "));
+      // Validate EVERY generated path before writing any of
+      // them: one escaping path refuses the whole build.
+      const generatedWrites = [];
       for (const [rel, content] of Object.entries(generated.files)) {
-        const out = path.join(dir, rel);
+        const out = containedWebsitePath(dir, rel);
+        if (!out)
+          return fail("Kelik refused to build this website: a generated file path pointed outside the website folder, so nothing from it was written.");
+        generatedWrites.push([out, content]);
+      }
+      for (const [out, content] of generatedWrites) {
         fs.mkdirSync(path.dirname(out), { recursive: true });
         fs.writeFileSync(out, content);
       }
       fs.writeFileSync(path.join(dir, "BRIEF.md"), spec);
-      progress("Pages ban gaye, ab har page compile aur check kar raha hun...");
+      progress("Pages are ready, now compiling and checking every page...");
       const build = engine.buildProject(generated.files);
       const pageLines = [];
       let proofOk = 0, budgetOk = 0, a11yOk = 0;
       for (const page of build.pages) {
+        if (!containedWebsitePath(dir, page.path))
+          return fail("Kelik refused to write a compiled page whose path pointed outside the website folder.");
+      }
+      for (const page of build.pages) {
         const r = page.result;
         if (r.html) {
-          const out = path.join(dir, page.path);
+          const out = containedWebsitePath(dir, page.path);
           fs.mkdirSync(path.dirname(out), { recursive: true });
           fs.writeFileSync(out, r.html);
         }
@@ -1755,7 +1812,7 @@ async function executePlanInner(plan, deps = {}) {
       const pageNames = build.pages.filter((pg) => !/404/.test(pg.path))
         .map((pg) => pg.path.replace(/\.html$/, "")).join(", ");
       // Verify brief facts actually landed on the pages.
-      const allHtml = build.pages.map((pg) => { try { return fs.readFileSync(path.join(dir, pg.path), "utf8"); } catch { return ""; } }).join("\n");
+      const allHtml = build.pages.map((pg) => { try { const p = containedWebsitePath(dir, pg.path); return p ? fs.readFileSync(p, "utf8") : ""; } catch { return ""; } }).join("\n");
       const factChecks = [
         ["business name", allHtml.includes(brief.name)],
         ...((brief.pricingPlans || []).slice(0, 3).map((pl) => [`price ${pl.price}`, allHtml.includes(pl.price.replace(/^From\s*/i, ""))])),
@@ -1803,7 +1860,7 @@ async function executePlanInner(plan, deps = {}) {
       if (googleNeed) {
         // Reached here only if the Chrome route did not run it:
         // Google auth still never runs in Kelik Browser.
-        const urduG = /\b(karo|kholo|mein|mere|bhar|likho)\b/i.test(String(plan.request || ""));
+        const urduG = false;
         return { ok: false, askUser: true, pairingCard: true,
           googleService: googleNeed.service.id,
           message: googleRouting.pairingCardMessage(googleNeed.service,
@@ -1826,7 +1883,7 @@ async function executePlanInner(plan, deps = {}) {
         const v = dictated[k] ?? (deps.formDetails || {})[k];
         if (typeof v === "string" && v.trim()) details[k] = v.trim().slice(0, 200);
       }
-      const urdu = /\b(karo|kar do|likho|bhar|mein|mere|meri|jao|pe|par)\b/i.test(String(plan.request || ""));
+      const urdu = false;
       const chromeNamed = /\bchrome\b/i.test(String(plan.request || ""));
       if (!deps.browserPage || typeof deps.browserPage.fillForm !== "function")
         return fail(urdu
@@ -1951,7 +2008,7 @@ async function executePlanInner(plan, deps = {}) {
       if (!r || !r.fieldsFound)
         return fail((urdu
           ? (asked || chromeNamed
-            ? "Kelik Browser ke is page par koi form nahi hai. Form wali website kholo, phir \"form bhar do\" kehna — main cursor le ja kar bhar dunga. Kuch type nahi kiya."
+            ? "There is no form on this Kelik Browser page. Open a website with a form and ask again — I will move the cursor there and fill it. Nothing was typed."
             : "Is page par form nahi mila. Form wali website kholo, phir kehna. Kuch type nahi kiya.")
           : "I looked at this page in Kelik Browser but couldn't find a form to fill. Open the form page, then ask again. Nothing was typed.")
           + chromeFallbackNote(plan));
@@ -1960,7 +2017,7 @@ async function executePlanInner(plan, deps = {}) {
       const sensitive = Array.isArray(r.sensitive) ? r.sensitive : [];
       if (r.stopped)
         return fail(urdu
-          ? "Tum ne browser ka control le liya, is liye main wahin ruk gaya. Control wapas do, main wahin se form bhar dunga."
+          ? "You took control of the browser, so I paused there. Give control back and I will fill the form from that step."
           : "You took control of the browser, so I stopped there. Give control back and I'll continue filling from the same page.");
       if (!filled.length && missing.length)
         return fail(urdu
@@ -2038,6 +2095,63 @@ async function executePlanInner(plan, deps = {}) {
       // "scroll down/up", "move the mouse to the centre / top left /
       // bottom right", "drag to the centre".
       const want = `${plan.request || ""} ${target}`.toLowerCase();
+      // Continuous reels watch (Zain PC 3.20.76 TikTok):
+      // "show me reels until i stop you scroll after one video
+      // ends" must run the watch loop, never a pointer click.
+      // Kelik Browser here; Chrome route is extension-bridge.
+      if (/^reels-watch\b/.test(String(target || "").toLowerCase())
+        || reelsWatch.isReelsWatchRequest(plan.request)) {
+        if (!deps.browserPage || typeof deps.browserPage.evaluate !== "function")
+          return { ok: false, noRetry: true,
+            message: "Kelik Browser is not available here, so I cannot show reels. Nothing was clicked.",
+            verification: { verified: false, evidence: "no browser page for reels watch loop" } };
+        if ((await openSiteFirst(plan, openExternal, deps)) === false)
+          return { ok: false, noRetry: true, message: SITE_OPEN_FAILED,
+            verification: { verified: false, evidence: "named site did not open; reels loop not started on previous page" } };
+        // Named site but no open clause ("tiktok reels dikhao
+        // jab tak main na rokun") and the tab is elsewhere:
+        // open that site's home first, then the loop clicks
+        // into the feed. Already on the site = never reload.
+        const siteKey = reelsWatch.reelsSiteFromRequest(plan.request)
+          || (String(target || "").match(/reels-watch\s+(\w+)/) || [])[1] || null;
+        if (siteKey && reelsWatch.REELS_SITES[siteKey]
+          && typeof deps.browserPage.snapshot === "function") {
+          const snap = await deps.browserPage.snapshot().catch(() => null);
+          if (!snap || !sameSiteHost(snap.url, reelsWatch.REELS_SITES[siteKey])) {
+            const opened = await openUrl(openExternal, reelsWatch.REELS_SITES[siteKey]);
+            if (!opened.ok || !(await waitForSiteHost(deps, reelsWatch.REELS_SITES[siteKey])))
+              return { ok: false, noRetry: true, message: SITE_OPEN_FAILED,
+                verification: { verified: false, evidence: `${siteKey} did not open; reels loop not started` } };
+          }
+        }
+        if (typeof deps.browserPage.ensureOpen === "function") {
+          const state = await deps.browserPage.ensureOpen().catch((e) => {
+            if (e && e.code === "KELIK_BROWSER_PAUSED") throw e;
+            return null;
+          });
+          if (state && state.asked && !siteKey)
+            return { ok: false, noRetry: true, askUser: true,
+              message: "I opened Kelik Browser on the side. Which site's reels should I show — TikTok, Instagram, or YouTube Shorts?",
+              verification: { verified: false, evidence: "no site named and no page open; asked instead of guessing" } };
+        }
+        const evalScript = (script) => deps.browserPage.evaluate(
+          clickFinder.withCursorHelpers(script)).catch(() => null);
+        const result = await reelsWatch.runReelsWatchLoop({
+          getState: () => evalScript(reelsWatch.buildReelsStateScript()),
+          openFeed: () => evalScript(reelsWatch.buildReelsOpenScript()),
+          next: (attempt) => evalScript(reelsWatch.buildReelsNextScript(attempt)),
+          play: () => evalScript(reelsWatch.buildReelsPlayScript()),
+          isStopped: () => stoppedNow(plan, deps),
+          sleep: deps.reelsSleep, pollMs: deps.reelsPollMs,
+          maxVideos: deps.reelsMaxVideos, maxMs: deps.reelsMaxMs,
+          onProgress: deps.onNarration
+            ? ({ watched }) => deps.onNarration(
+              `Reel ${watched} finished — scrolling to the next. Press Stop any time.`)
+            : undefined,
+        });
+        return { ...result,
+          clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined };
+      }
       // Media control (Zain PC 2026-12-18): mute/unmute/pause
       // the playing video in Kelik Browser, verify the state.
       // Chrome route is extension-bridge; here is Kelik Browser.
@@ -2435,7 +2549,30 @@ async function executePlanInner(plan, deps = {}) {
       const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, { ...deps, outcomeLoop: false });
       if (!opened.ok) return opened;
       await new Promise((r) => setTimeout(r, deps.typeDelayMs ?? 900));
-      const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request }, { ...deps, outcomeLoop: false });
+      // Focus-verify BEFORE typing (Zain PC 3.20.76 poem in
+      // Notepad typed into Kelik): the foreground window must
+      // really be the target app, never Kelik itself. If it
+      // cannot be verified, type NOTHING — text landing in
+      // Kelik's composer submits line by line as tasks.
+      const aliases = appAliases(app.toLowerCase());
+      let focus = null;
+      if (platform === "win32") {
+        focus = typeof deps.focusApp === "function"
+          ? await deps.focusApp(app, aliases)
+          : await pcMouse.ensureAppForeground(pcDepsFor(plan, deps), aliases);
+        if (!focus || !focus.ok || !focus.verified && !(focus.verification && focus.verification.verified)) {
+          if (focus && (focus.takeover || focus.stopped)) return enrichTakeover(focus, plan, deps);
+          const fg = focus && focus.foregroundTitle ? ` (focused window: "${focus.foregroundTitle}")` : "";
+          return { ok: false,
+            message: `Opened ${app}, but I could not verify ${app} is the focused window${fg}. Nothing was typed, so it cannot land in Kelik. Click ${app} once and ask again.`,
+            verification: { verified: false,
+              evidence: (focus && focus.verification && focus.verification.evidence)
+                || `foreground window not verified as ${app}; typing refused` } };
+        }
+      }
+      const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request,
+        expectForeground: aliases, focusVerified: platform === "win32" },
+        { ...deps, outcomeLoop: false });
       if (!typed.ok) return fail(`Opened ${app}, but typing failed: ${typed.message}`);
       let windowText = null;
       try {
@@ -2446,10 +2583,18 @@ async function executePlanInner(plan, deps = {}) {
       const seen = typeof windowText === "string" ? windowText
         : windowText && typeof windowText.text === "string" ? windowText.text : null;
       const squash = (v) => String(v || "").replace(/\s+/g, " ").trim();
-      if (seen !== null && (seen.includes(words) || squash(seen).includes(squash(words))))
-        return { ok: true, message: `Opened ${app} and typed that in: "${words}".`,
+      if (seen !== null && (seen.includes(words) || squash(seen).includes(squash(words)))) {
+        const longText = words.includes("\n") || words.length > 80;
+        const firstLine = words.split("\n").find((l) => l.trim()) || words;
+        return { ok: true,
+          message: longText
+            ? `Opened ${app} and wrote it there, starting with "${firstLine}".`
+            : `Opened ${app} and typed that in: "${words}".`,
           verification: { verified: true,
-            evidence: `window text read back via UIA contains exact typed text "${words}"` } };
+            evidence: longText
+              ? `foreground ${app} focus-verified before typing; window text read back via UIA contains the written text starting "${firstLine}"`
+              : `window text read back via UIA contains exact typed text "${words}"` } };
+      }
       return { ok: false,
         message: seen === null
           ? `Opened ${app} and typed, but I could not read the window text back to verify "${words}" landed. Not claiming done.`
@@ -2511,10 +2656,36 @@ async function executePlanInner(plan, deps = {}) {
             evidence: `key(s) ${keys.join(", ")} pressed on the real keyboard after input-gate check (context: ${context.kind || "ordinary"})` } };
       }
       if (!raw) return fail("Tell me exactly what to type.");
+      // Last gate (Zain PC 3.20.76): typing meant for a named
+      // editor app must focus-verify that app first, whatever
+      // route produced this plan (brain included). Kelik as
+      // foreground = type nothing, never poem lines into the
+      // Kelik composer submitting as tasks.
+      let expectForeground = Array.isArray(plan.expectForeground) && plan.expectForeground.length
+        ? plan.expectForeground : null;
+      if (!expectForeground) {
+        const named = /\b(notepad|wordpad|microsoft word|word)\b/i.exec(plan.request || "");
+        if (named) expectForeground = appAliases(named[1].toLowerCase());
+      }
+      if (expectForeground && platform === "win32" && !plan.focusVerified) {
+        const focus = typeof deps.focusApp === "function"
+          ? await deps.focusApp(expectForeground[0], expectForeground)
+          : await pcMouse.ensureAppForeground(pcDepsFor(plan, deps), expectForeground);
+        if (!focus || !focus.ok || !(focus.verification && focus.verification.verified)) {
+          if (focus && (focus.takeover || focus.stopped)) return enrichTakeover(focus, plan, deps);
+          const fg = focus && focus.foregroundTitle ? ` (focused window: "${focus.foregroundTitle}")` : "";
+          return { ok: false,
+            message: `I could not verify ${expectForeground[0]} is the focused window${fg}. Nothing was typed, so it cannot land in Kelik.`,
+            verification: { verified: false,
+              evidence: (focus && focus.verification && focus.verification.evidence)
+                || "foreground app not verified; typing refused" } };
+        }
+      }
       // Real keyboard, char by char, visible (pc-mouse).
       // Secret text is refused inside typeText too; takeover
       // pauses mid-type and nothing is re-typed as a fallback.
-      const typed = await pcMouse.typeText(pcDepsFor(plan, deps), raw);
+      const typed = await pcMouse.typeText(pcDepsFor(plan, deps), raw,
+        { expectForeground });
       if (!typed.ok) return enrichTakeover(typed, plan, deps);
       return { ok: true, message: "Typed it for you.",
         verification: typed.verification };
@@ -2659,7 +2830,12 @@ async function executePlanGuarded(plan, deps = {}) {
   // on limit: stop and report, never background-retry.
   if (!deps.budget && deps.budget !== false) {
     deps = { ...deps, budget: guardrails.createBudget({
-      maxMs: String(plan.kind || "").startsWith("play-game")
+      // Reels watch runs until the user's Stop by design —
+      // no task-time budget cuts it off mid-feed.
+      maxMs: /^reels-watch\b/.test(String(plan.target || ""))
+          || reelsWatch.isReelsWatchRequest(plan.request)
+        ? Infinity
+        : String(plan.kind || "").startsWith("play-game")
         ? workflow.HARD_LIMITS.gameTimeoutMs
         : workflow.HARD_LIMITS.taskTimeoutMs }) };
   }
@@ -2747,7 +2923,7 @@ async function executePlanGuarded(plan, deps = {}) {
             clearInterval(poll);
             resolve({ ok: false, cancelled: true, stopped: true,
               clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined,
-              message: "Stop kaha gaya, foran band kar diya." });
+              message: "Stopped right away." });
           }
         }, 100);
         inner.then(() => clearInterval(poll), () => clearInterval(poll));
@@ -2758,7 +2934,7 @@ async function executePlanGuarded(plan, deps = {}) {
     result = raced && raced.cancelled
       ? { ok: false, cancelled: true, stopped: true,
           clientTaskId: deps.clientTaskId || plan.clientTaskId || undefined,
-          message: raced.message || "Stop kaha gaya, foran band kar diya." }
+          message: raced.message || "Stopped right away." }
       : raced;
     if (actionLog) actionLog.log(plan, result || {});
   };
@@ -2823,6 +2999,11 @@ async function executeWithOutcome(plan, deps = {}) {
   const goal = plan.request || plan.target || "";
   const analysis = outcomePlanner.analyzeGoal(goal);
   const SELF_CONTAINED = new Set(["pc-terminal","open-and-type","windows-search","terminal","file","assistant","website","research","skills","library","robot","game","reminder"]);
+  // The reels watch loop is self-contained and runs until
+  // Stop — the outcome loop must never re-plan/repeat it.
+  if (/^reels-watch\b/.test(String(plan.target || ""))
+    || reelsWatch.isReelsWatchRequest(plan.request))
+    return executePlanGuarded(plan, deps);
   if (deps.outcomeLoop === false || !analysis.multiStep || SELF_CONTAINED.has(plan.kind)) return executePlanGuarded(plan, deps);
   return outcomePlanner.runOutcomeLoop({
     goal, initialPlan: plan, maxSteps: deps.outcomeMaxSteps || 6,
@@ -2892,4 +3073,4 @@ async function executePlan(plan, deps = {}) {
   return result;
 }
 
-module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, outcomePlanner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };
+module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, outcomePlanner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, containedWebsitePath, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse, reelsWatch };

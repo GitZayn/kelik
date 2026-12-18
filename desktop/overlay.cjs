@@ -35,6 +35,12 @@ const PILL_HEIGHT = 56;
 const PILL_TOP_GAP = 12;
 const PILL_MIN_WIDTH = 250;
 const PILL_MAX_WIDTH = 620;
+// Fixed width while working (Zain 2026-12-18: "kam karty waqt
+// kelik khud ki screen choti bari karty rehta hai"): the pill
+// used to grow/shrink with every step label. One stable width;
+// long labels ellipsis. Only the user clicking Type widens it
+// to the text bar, and closing returns to the same width.
+const PILL_STABLE_WIDTH = 460;
 const MODES = new Set(["listening", "working", "paused", "ready", "idle"]);
 
 function escapeHtml(value) {
@@ -81,11 +87,8 @@ function pillShowsStop(state) {
 }
 
 function pillWidth(state) {
-  if (normalizeState(state).inputOpen) return 620;
-  const label = pillLabel(state);
-  // Mascot + gaps + label at ~7px/char + Stop button.
-  const wanted = 58 + label.length * 7 + 76 + (pillShowsStop(state) ? 92 : 28);
-  return Math.max(PILL_MIN_WIDTH, Math.min(PILL_MAX_WIDTH, Math.round(wanted)));
+  if (normalizeState(state).inputOpen) return PILL_MAX_WIDTH;
+  return PILL_STABLE_WIDTH;
 }
 
 /** Top-center of the given work area; small height, never the
@@ -214,6 +217,7 @@ function createOverlay(deps = {}) {
   let state = normalizeState({ mode: "idle" });
   let lastHtml = "";
   let visible = false;
+  let lastBoundsKey = "";
 
   function workArea() {
     try {
@@ -271,10 +275,18 @@ function createOverlay(deps = {}) {
         });
       }
     }
-    if (win.on) win.on("closed", () => { win = null; visible = false; lastHtml = ""; });
+    if (win.on) win.on("closed", () => { win = null; visible = false; lastHtml = ""; lastBoundsKey = ""; });
     return win;
   }
 
+  function applyBounds() {
+    if (!win || !win.setBounds) return;
+    const b = overlayBounds(workArea(), state);
+    const key = `${b.x},${b.y},${b.width},${b.height}`;
+    if (key === lastBoundsKey) return; // no jump, no repaint
+    lastBoundsKey = key;
+    try { win.setBounds(b); } catch {}
+  }
   function setFocusable(on) {
     if (!win) return;
     try { if (win.setFocusable) win.setFocusable(on); } catch {}
@@ -286,7 +298,7 @@ function createOverlay(deps = {}) {
   function openInput() {
     if (!visible || !win) return false;
     state = { ...state, inputOpen: true };
-    try { if (win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    applyBounds();
     render();
     // Focus is taken ONLY here: the user clicked Type.
     setFocusable(true);
@@ -296,7 +308,7 @@ function createOverlay(deps = {}) {
     if (!state.inputOpen) return false;
     state = { ...state, inputOpen: false };
     setFocusable(false);
-    try { if (win && win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    applyBounds();
     render();
     return true;
   }
@@ -315,7 +327,7 @@ function createOverlay(deps = {}) {
     state = normalizeState(nextState);
     if (state.mode === "idle") { hide(); return false; }
     if (!ensureWindow()) return false;
-    try { if (win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    applyBounds();
     render();
     try {
       // showInactive: appear without taking focus.
@@ -337,7 +349,7 @@ function createOverlay(deps = {}) {
     if (!visible || !win) return show(next);
     if (state.inputOpen) { state = next; return true; }
     state = next;
-    try { if (win.setBounds) win.setBounds(overlayBounds(workArea(), state)); } catch {}
+    applyBounds();
     render();
     return true;
   }
@@ -419,5 +431,5 @@ module.exports = {
   overlayBounds,
   shortStep,
   escapeHtml,
-  PILL_HEIGHT,
+  PILL_HEIGHT, PILL_STABLE_WIDTH,
 };

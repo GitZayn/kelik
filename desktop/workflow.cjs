@@ -852,24 +852,31 @@ function justBeforeClickRecheck(before = {}, after = {}, { tolerancePx = 4 } = {
  *  lafz/flag ho (del, Remove-Item, Set-*, ipconfig /release,
  *  netsh ... set, key=clear, -OutFile, Get-Credential), ya
  *  command pehchani na jaye — to ijazat pehle, hamesha. */
-const SHELL_META_RE = /[;&|<>`^{}\r\n]|\$\(|\$\{|%[a-z_][a-z0-9_]*%/i;
+const SHELL_META_RE = /[;&|<>`^{}\r\n()$"'@]|\$\(|\$\{|%[a-z_][a-z0-9_]*%/i;
 const MUTATING_COMMAND_RE = /(?:^|\s)(del|erase|rm|rmdir|rd|remove-item|move|mv|move-item|ren|rename|rename-item|format|diskpart|shutdown|restart-computer|stop-computer|install|msiexec|winget|choco|curl|wget|invoke-webrequest|invoke-expression|iex|send-mailmessage|set-[a-z]+|new-item|copy|cp|copy-item|out-file|tee-object|add-content|set-content|clear-content|start-process|stop-process|taskkill|get-credential|reg\s+(add|delete)|sc\s+(config|create|delete|start|stop)|net\s+(user|start|stop)|netsh\s+.*\b(set|add|delete|reset)\b|ipconfig\s+\/(release|renew|flushdns|registerdns|setclassid)|powercfg\s+\/(change|setactive|hibernate)|--output|-outfile|-credential|key\s*=\s*clear)\b/i;
 const READONLY_COMMAND_RES = [
   /^ipconfig(\s+\/(all|displaydns))?$/i,
   /^netsh\s+wlan\s+show\s+(interfaces|networks|drivers|capabilities)(\s+[\w=.:-]+)*$/i,
   /^netsh\s+interface\s+show\s+interface$/i,
-  /^dxdiag\s+\/t\s+\S+$/i,
-  /^(dir|ls)(\s+\S+)*$/i,
+  // dxdiag /t writes a report: bare .txt name only, no path.
+  /^dxdiag\s+\/t\s+[\w][\w.-]*\.txt$/i,
+  // No switches/recursion/wildcards: one plain path at most.
+  /^(dir|ls)(\s+(-[la]{1,2}\s+)?[\w.:\\/-]+)?$/i,
   /^(pwd|whoami|hostname|systeminfo|ver)$/i,
-  /^tasklist(\s+\/\w+)*$/i,
+  /^tasklist(\s+\/nh)?$/i,
   /^vol(\s+[a-z]:)?$/i,
-  /^get-[a-z]+(\s+\S+)*$/i,
+  // Named read-only cmdlets only. Any-Get-* allowed
+  // Get-Content/Get-Clipboard/Get-ChildItem -Recurse etc.
+  /^get-(date|psdrive|volume|netadapter|computerinfo|physicaldisk|dnsclientserveraddress|netipconfiguration|tpm)$/i,
+  /^get-ciminstance\s+(-classname\s+)?win32_(videocontroller|operatingsystem|processor|bios|computersystem|physicalmemory|diskdrive|baseboard)$/i,
   /^fsutil\s+volume\s+diskfree(\s+[a-z]:\\)?$/i,
-  /^wmic\s+(path\s+)?[\w]+\s+get\s+[\w,]+$/i,
-  /^(ping|nslookup)(\s+[\w.-]+)+$/i,
-  /^git\s+(status|log|diff)(\s+\S+)*$/i,
-  /^(type|cat)\s+\S+$/i,
-  /^echo(\s+\S+)*$/i,
+  /^ping(\s+-[nc]\s+\d{1,2})?\s+[\w.-]+$/i,
+  /^nslookup\s+[\w.-]+(\s+[\w.-]+)?$/i,
+  /^git\s+status(\s+(-s|-b|--short|--porcelain|--branch))*$/i,
+  /^git\s+log(\s+(--oneline|--stat|-n\s+\d{1,3}|-\d{1,3}))*$/i,
+  /^git\s+diff(\s+(--stat|--name-only|--cached|--staged))*$/i,
+  // No type/cat (arbitrary file read), no wmic (command lines).
+  /^echo(\s+[\w.,:!?\\/-]+)*$/i,
 ];
 function isReadOnlyCommand(command = "") {
   const cmd = String(command).trim().replace(/\s+/g, " ");

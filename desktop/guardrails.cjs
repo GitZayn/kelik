@@ -75,18 +75,26 @@ const CAPTCHA_RE = /\b(not a robot|verify you are human|captcha)\b/i;
 const READ_ONLY_COMMANDS = new Set([
   "ipconfig", "ifconfig", "dir", "ls", "echo", "whoami", "hostname",
   "systeminfo", "tasklist", "ver", "date", "time", "pwd", "get-date",
-  "get-childitem", "get-psdrive", "get-computerinfo", "nslookup",
+  "get-psdrive", "get-computerinfo", "nslookup",
 ]);
+const ORDINARY_APPS = new Set(["chrome", "google chrome", "msedge", "edge",
+  "firefox", "notepad", "calculator", "calc", "mspaint", "paint", "explorer",
+  "winword", "word", "excel", "powerpnt", "powerpoint", "spotify", "whatsapp",
+  "settings", "code", "vscode"]);
 function isOrdinaryCommand(raw) {
   const cmd = String(raw || "").trim()
     .replace(/^(run|execute)\s+(the\s+)?(command\s+)?/i, "")
     .replace(/;+$/, "").trim();
-  if (!cmd || /[|&<>`\n]|\$\(/.test(cmd)) return false;
+  // ; chains commands and ()/$() evaluate subexpressions in
+  // PowerShell: "echo hi; calc" / "echo (Get-Content x)" must
+  // never classify ordinary.
+  if (!cmd || /[|&<>`;\n()$"'@]/.test(cmd)) return false;
   if (/\b(delete|remove|erase|del|rm|rmdir|format|install|uninstall|shutdown|restart|kill|taskkill|stop-process|set-executionpolicy|reg\s+(add|delete)|net\s+user)\b/i.test(cmd))
     return false;
   // App launch: start / Start-Process / open / launch <one app|url>
-  if (/^(?:start|start-process)\s+(?:-filepath\s+)?(?:""\s+|''\s+)?[a-z0-9][a-z0-9._-]*$/i.test(cmd)) return true;
-  if (/^(?:open|launch)\s+[a-z0-9][a-z0-9 ._-]*$/i.test(cmd)) return true;
+  const launch = /^(?:start|start-process|open|launch)\s+(?:-filepath\s+)?(.+)$/i.exec(cmd);
+  if (launch) return ORDINARY_APPS.has(
+    launch[1].trim().toLowerCase().replace(/\.exe$/, ""));
   // Bare known app name / .exe typed as a command.
   if (/^(chrome|msedge|edge|notepad|calculator|calc|mspaint|paint|explorer|winword|excel|powerpnt)(\.exe)?$/i.test(cmd)) return true;
   const first = cmd.split(/\s+/)[0].toLowerCase().replace(/\.exe$/, "");
@@ -229,7 +237,7 @@ function createBudget(opts = {}) {
       if (steps >= maxSteps)
         return { ok: false, reason: "max-steps", message: `Kaam ${maxSteps} steps se aage barh gaya, loop rok diya. Jo ho gaya wo bata raha hun, baqi nahi karunga.` };
       if (now() - startedAt >= maxMs)
-        return { ok: false, reason: "max-time", message: "Kaam bohot dair se chal raha tha, rok diya. Screen check kar lo; jo step ho gaya wo dobara nahi karunga." };
+        return { ok: false, reason: "max-time", message: "That was taking too long, so I stopped it. Check the screen; I will not repeat any step that already happened." };
       return { ok: true };
     },
     step() { steps += 1; return this.check(); },
@@ -254,7 +262,7 @@ function raceStop(promise, stopOrSignal) {
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
     Promise.resolve(promise).then(done, (e) => done({ ok: false, error: e }));
     const cancel = () => done({ cancelled: true, stopped: true,
-      message: "Stop kaha gaya, foran band kar diya." });
+      message: "Stopped right away." });
     if (stopOrSignal && typeof stopOrSignal.onStop === "function") stopOrSignal.onStop(cancel);
     else if (stopOrSignal && typeof stopOrSignal.addEventListener === "function")
       stopOrSignal.addEventListener("abort", cancel, { once: true });

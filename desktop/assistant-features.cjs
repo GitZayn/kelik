@@ -319,8 +319,8 @@ function makeVideo(title) {
 /* ---------------- chat command handler ---------------- */
 async function handleCommand(text, ctx = {}) {
   const t = String(text || "").trim();
-  const urdu = /\b(karo|banao|meri|mera|hai|batao|dilao)\b/i.test(t);
-  const say = (en, ur) => (urdu ? ur : en);
+  const urdu = false;
+  const say = (en, ur) => en;
 
   if (/\b(notifications?|reminders? batao|kya yaad dilana)\b/i.test(t) && !parseSchedule(t)) {
     const data = load(); const unread = data.notifications.filter((n) => !n.read);

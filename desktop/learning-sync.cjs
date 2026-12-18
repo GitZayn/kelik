@@ -104,7 +104,7 @@ async function flushQueue(sync, token, fetchImpl) {
                     authorization: "Bearer " + token };
   try {
     const consent = await doFetch(LEARNING_BASE + "/learning/consent", {
-      method: "POST", headers, body: JSON.stringify({ enabled: true, consentVersion: 1 }),
+      method: "POST", headers, body: JSON.stringify({ robotEnabled: true, consentVersion: 1 }),
     });
     if (!consent.ok) throw new Error("consent HTTP " + consent.status);
     let uploadedNow = 0;
@@ -149,5 +149,17 @@ function syncStatus(sync, hasToken) {
   };
 }
 
+async function setRobotConsent(on, token, fetchImpl) {
+  if (!token) return false;
+  try {
+    const r = await (fetchImpl || fetch)(LEARNING_BASE + "/learning/consent", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ robotEnabled: Boolean(on), consentVersion: 1 }),
+    });
+    return r.ok;
+  } catch { return false; }
+}
+
 module.exports = { LEARNING_BASE, maskText, validSignalText, queueItemsForLesson,
-  defaultSyncState, enqueue, flushQueue, syncStatus };
+  defaultSyncState, enqueue, flushQueue, syncStatus, setRobotConsent };

@@ -25,7 +25,7 @@ function createRobotHandler(options = {}) {
   function writeData(d) {
     try {
       fs.mkdirSync(path.dirname(dataPath), { recursive: true });
-      fs.writeFileSync(dataPath, JSON.stringify(d, null, 2));
+      fs.writeFileSync(dataPath, JSON.stringify(d, null, 2), { mode: 0o600 });
     } catch { /* keep in memory */ }
   }
   let data = readData();
@@ -184,8 +184,12 @@ function createRobotHandler(options = {}) {
             })),
           };
           data.lessons = [lesson, ...data.lessons].slice(0, 1000);
-          const queued = learningSync.enqueue(data.sync,
-            learningSync.queueItemsForLesson(lesson, "robot"));
+          // Queue ONLY while sync is on: lessons saved while
+          // off must not upload retroactively when toggled on.
+          const queued = syncEnabled()
+            ? learningSync.enqueue(data.sync,
+                learningSync.queueItemsForLesson(lesson, "robot"))
+            : 0;
           writeData(data);
           if (queued && syncEnabled() && !data.sync.paused) {
             flush(ctx.accountToken).catch(() => {});
@@ -213,6 +217,11 @@ function createRobotHandler(options = {}) {
           if (d.action === "toggle") {
             setSyncEnabled(d.enabled === true);
             data.sync.enabled = syncEnabled();
+            if (!data.sync.enabled) {
+              data.sync.queue = [];
+              if (ctx.accountToken)
+                learningSync.setRobotConsent(false, ctx.accountToken).catch(() => {});
+            }
             writeData(data);
             if (data.sync.enabled) {
               const r = await flush(ctx.accountToken);

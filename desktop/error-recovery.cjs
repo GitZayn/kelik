@@ -300,7 +300,7 @@ async function recover(opts) {
   // safe strategies. The 3-try cap is per identical step, not per
   // goal — a different route is a different step.
   const maxAttempts = Math.max(1, Math.min(MAX_RECOVERY_STRATEGIES, opts.maxAttempts || MAX_RECOVERY_STRATEGIES));
-  const urdu = /\b(karo|kholo|nahi|mera|meri|hai|chalao)\b/i.test(request || "");
+  const urdu = false;
   const progress = [];
   const say = (step) => {
     const line = plainProgress(step, urdu);
@@ -510,7 +510,7 @@ async function recover(opts) {
  *  then attempt with the information found. */
 async function learnUnknown(opts) {
   const { request, search, attempt, onProgress, log } = opts;
-  const urdu = /\b(karo|kholo|nahi|mera|meri|hai)\b/i.test(request || "");
+  const urdu = false;
   const rawLog = (msg) => { if (typeof log === "function") { try { log(msg); } catch {} } };
   const library = resolveLibrary(opts);
   const plan = opts.plan || { kind: "unknown" };

@@ -25,9 +25,16 @@
  *    in %LOCALAPPDATA%\Programs\Kelik; user data
  *    (%APPDATA%\Kelik, ~/.kelik settings/login/learning/skills)
  *    is never touched — same as every manual install so far.
- *  - never auto-installs: download is automatic, installing
- *    always waits for the user's one tap. A failed check or
- *    download is honest state, never a fake "up to date".
+ *  - FORCE update (Zain 2026-12-18: next version must force
+ *    install): a newer version is mandatory. Kelik shows a
+ *    notice at once, downloads in the background, and gives a
+ *    24-hour grace period (Update now any time inside it).
+ *    When grace ends and the verified installer is ready, Kelik
+ *    installs it by itself with notice — deferred only while a
+ *    task is running, never mid-task. macOS cannot silent-
+ *    install, so there the notice stays until the user opens
+ *    the .dmg. A failed check/download/no-installer never
+ *    bricks the old version: it keeps working and retries.
  */
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -37,6 +44,7 @@ const path = require("node:path");
 const REPO = "GitZayn/kelik";
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const FORCE_GRACE_MS = 24 * 60 * 60 * 1000; // notice + 24h, then forced
 
 function parseVersion(v) {
   const m = String(v || "").trim().replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -73,6 +81,8 @@ function pickAsset(release, platform = process.platform, arch = process.arch) {
   else if (platform === "linux")
     asset = usable.find((a) => /\.AppImage$/i.test(a.name));
   if (!asset) return null;
+  // Asset name becomes a local path: bare filename only.
+  if (/[\\/]/.test(String(asset.name)) || String(asset.name).includes("..")) return null;
   const digest = String(asset.digest || "").replace(/^sha256:/i, "");
   return { name: asset.name, url: asset.browser_download_url,
     size: Number(asset.size) || 0,
@@ -125,16 +135,30 @@ function createAutoUpdater(opts = {}) {
   const downloadDir = opts.downloadDir || defaultDownloadDir();
   const stateFile = opts.stateFile || defaultStateFile();
   const autoDownload = opts.autoDownload !== false;
+  const forceUpdate = opts.forceUpdate !== false;
+  const graceMs = Number(opts.graceMs) >= 0 && opts.graceMs != null ? Number(opts.graceMs) : FORCE_GRACE_MS;
+  const isBusy = typeof opts.isBusy === "function" ? opts.isBusy : () => false;
+  const onNotice = typeof opts.onNotice === "function" ? opts.onNotice : null;
   const now = () => (typeof opts.now === "function" ? opts.now() : Date.now());
 
   let state = { status: "idle", currentVersion, latestVersion: "", updateAvailable: false,
-    asset: null, downloaded: null, progress: 0, lastCheckAt: 0, error: "", notesUrl: "" };
+    asset: null, downloaded: null, progress: 0, lastCheckAt: 0, error: "", notesUrl: "",
+    mandatory: false, firstSeenAt: 0, graceEndsAt: 0, notice: "", forced: false };
+  let savedFirstSeen = null;
   try {
     const saved = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    if (saved && saved.firstSeenVersion && saved.firstSeenAt)
+      savedFirstSeen = { version: saved.firstSeenVersion, at: Number(saved.firstSeenAt) };
     if (saved && saved.downloaded && fs.existsSync(saved.downloaded.path) &&
+        /^[a-f0-9]{64}$/i.test(String(saved.downloaded.sha256 || "")) &&
+        path.dirname(path.resolve(saved.downloaded.path)) === path.resolve(downloadDir) &&
         isNewer(saved.downloaded.version, currentVersion)) {
+      const seenAt = savedFirstSeen && savedFirstSeen.version === saved.downloaded.version
+        ? savedFirstSeen.at : now();
       state = { ...state, status: "ready", latestVersion: saved.downloaded.version,
-        updateAvailable: true, downloaded: saved.downloaded, progress: 100 };
+        updateAvailable: true, downloaded: saved.downloaded, progress: 100,
+        mandatory: forceUpdate, firstSeenAt: seenAt,
+        graceEndsAt: forceUpdate ? seenAt + graceMs : 0 };
     }
   } catch { /* first run */ }
   let downloading = null;
@@ -143,10 +167,30 @@ function createAutoUpdater(opts = {}) {
     try {
       fs.mkdirSync(path.dirname(stateFile), { recursive: true });
       fs.writeFileSync(stateFile, JSON.stringify(
-        { lastCheckAt: state.lastCheckAt, downloaded: state.downloaded }, null, 2), { mode: 0o600 });
+        { lastCheckAt: state.lastCheckAt, downloaded: state.downloaded,
+          firstSeenVersion: state.updateAvailable ? state.latestVersion : "",
+          firstSeenAt: state.updateAvailable ? state.firstSeenAt : 0 }, null, 2), { mode: 0o600 });
     } catch { /* state is a cache, never fatal */ }
   }
-  function status() { return { ...state, asset: state.asset ? { ...state.asset } : null }; }
+  function noticeText() {
+    if (!state.updateAvailable) return "";
+    const v = state.latestVersion;
+    if (!forceUpdate) return `Kelik ${v} is available.`;
+    if (state.status === "installing")
+      return `Updating to Kelik ${v} now. Kelik will close, update itself and open again — your settings, login and learning stay exactly as they are.`;
+    const when = state.graceEndsAt ? new Date(state.graceEndsAt).toLocaleString() : "";
+    if (platform !== "win32")
+      return `Kelik ${v} is a required update and is ${state.downloaded ? "downloaded" : "downloading"}. ` +
+        `Please install it${when ? ` by ${when}` : ""} — tap Update now in Settings. Your settings, login and learning stay.`;
+    return `Kelik ${v} is a required update. It is downloading in the background and will install by itself` +
+      `${when ? ` after ${when}` : " when ready"} (or tap Update now in Settings to do it sooner). ` +
+      "Kelik will close and open again — your settings, login and learning stay exactly as they are.";
+  }
+  function status() {
+    return { ...state, notice: noticeText(),
+      graceRemainingMs: state.graceEndsAt ? Math.max(0, state.graceEndsAt - now()) : 0,
+      asset: state.asset ? { ...state.asset } : null };
+  }
 
   async function check() {
     state = { ...state, status: state.status === "ready" ? "ready" : "checking", error: "" };
@@ -158,7 +202,13 @@ function createAutoUpdater(opts = {}) {
       const latestVersion = String(release.tag_name || "").replace(/^v/i, "");
       const asset = pickAsset(release, platform, arch);
       const updateAvailable = isNewer(latestVersion, currentVersion);
+      const firstSeenAt = !updateAvailable ? 0
+        : state.latestVersion === latestVersion && state.firstSeenAt ? state.firstSeenAt
+        : savedFirstSeen && savedFirstSeen.version === latestVersion ? savedFirstSeen.at
+        : now();
       state = { ...state, latestVersion, updateAvailable, asset,
+        mandatory: forceUpdate && updateAvailable, firstSeenAt,
+        graceEndsAt: forceUpdate && updateAvailable ? firstSeenAt + graceMs : 0,
         notesUrl: String(release.html_url || ""), lastCheckAt: now(),
         status: !updateAvailable ? "up-to-date"
           : state.downloaded && state.downloaded.version === latestVersion ? "ready"
@@ -166,9 +216,11 @@ function createAutoUpdater(opts = {}) {
         error: updateAvailable && !asset
           ? `Kelik ${latestVersion} is out, but no installer for this computer is attached yet.` : "" };
       persist();
+      if (updateAvailable && onNotice) { try { onNotice(status()); } catch {} }
       // Background download: ready before the user even taps.
       if (updateAvailable && asset && autoDownload && state.status === "available")
-        download().catch(() => { /* honest state already set */ });
+        download().then(() => maybeForceInstall()).catch(() => { /* honest state already set */ });
+      else maybeForceInstall().catch(() => {});
       return status();
     } catch (e) {
       state = { ...state, status: state.downloaded ? "ready" : "check-failed",
@@ -223,18 +275,22 @@ function createAutoUpdater(opts = {}) {
         const size = fs.statSync(partPath).size;
         if (asset.size && size !== asset.size)
           throw new Error(`download incomplete (${size} of ${asset.size} bytes)`);
-        let sha256 = "";
-        if (asset.sha256) {
-          sha256 = await sha256File(partPath);
-          if (sha256 !== asset.sha256) {
-            fs.rmSync(partPath, { force: true });
-            throw new Error("download did not match its checksum — discarded, nothing installed");
-          }
+        // No digest = nothing trustworthy to install, ever.
+        // (Size alone would accept a pre-planted .part prefix.)
+        if (!asset.sha256) {
+          fs.rmSync(partPath, { force: true });
+          throw new Error("release has no checksum for this installer — discarded, nothing installed");
+        }
+        const sha256 = await sha256File(partPath);
+        if (sha256 !== asset.sha256) {
+          fs.rmSync(partPath, { force: true });
+          throw new Error("download did not match its checksum — discarded, nothing installed");
         }
         fs.renameSync(partPath, finalPath);
         state = { ...state, status: "ready", progress: 100, error: "",
           downloaded: { version, path: finalPath, name: asset.name, size, sha256 } };
         persist();
+        setTimeout(() => { maybeForceInstall().catch(() => {}); }, 0).unref?.();
         return { ...status(), ok: true };
       } catch (e) {
         state = { ...state, status: "download-failed",
@@ -246,19 +302,25 @@ function createAutoUpdater(opts = {}) {
     return downloading;
   }
 
-  /** ONE tap. Explicit approval required; verified file only. */
-  async function install(approved) {
-    if (approved !== true)
+  /**
+   * Install the verified file. Manual route needs the one tap
+   * (approved:true). The forced route (grace expired, internal
+   * only — never reachable from the API) installs by itself.
+   */
+  async function install(approved, installOpts = {}) {
+    const forced = installOpts.forced === true && forceUpdate;
+    if (approved !== true && !forced)
       return { ok: false, needsApproval: true,
-        error: "Tap Update now in Kelik to install — Kelik never installs by itself." };
+        error: "Tap Update now in Kelik to install, or it will install by itself after the grace period." };
     const d = state.downloaded;
     if (!d || !fs.existsSync(d.path))
       return { ok: false, error: "The update is not downloaded yet. Tap Check for updates first." };
-    if (d.sha256) {
-      const actual = await sha256File(d.path).catch(() => "");
-      if (actual !== d.sha256)
-        return { ok: false, error: "The downloaded update changed on disk — discarded. Check for updates again." };
-    }
+    if (!/^[a-f0-9]{64}$/i.test(String(d.sha256 || "")) ||
+        path.dirname(path.resolve(d.path)) !== path.resolve(downloadDir))
+      return { ok: false, error: "The downloaded update is not a verified Kelik download — discarded. Check for updates again." };
+    const actual = await sha256File(d.path).catch(() => "");
+    if (actual !== String(d.sha256).toLowerCase())
+      return { ok: false, error: "The downloaded update changed on disk — discarded. Check for updates again." };
     const cmd = installCommand(platform, d.path, opts);
     try {
       const child = spawnImpl(cmd.command, cmd.args);
@@ -266,28 +328,58 @@ function createAutoUpdater(opts = {}) {
     } catch (e) {
       return { ok: false, error: `Could not start the installer (${String(e && e.message || e)}).` };
     }
-    state = { ...state, status: "installing" };
+    state = { ...state, status: "installing", forced };
     // Windows helper waits + relaunches; quit so files unlock.
     // Data (%APPDATA%\Kelik, ~/.kelik) is never touched.
     if (cmd.silent && quitImpl) setTimeout(() => { try { quitImpl(); } catch {} }, 400);
-    return { ok: true, installing: true, version: d.version, silent: cmd.silent,
+    return { ok: true, installing: true, forced, version: d.version, silent: cmd.silent,
       message: cmd.silent
         ? `Updating to Kelik ${d.version} now. Kelik will close, update itself and open again — your settings, login and learning stay exactly as they are.`
         : `Opening the Kelik ${d.version} installer. Your settings, login and learning stay exactly as they are.` };
   }
 
-  let timer = null;
+  /**
+   * Grace expired + verified installer ready -> install by
+   * itself, with notice. Deferred (not cancelled) while a task
+   * runs; the minute tick retries. No installer / failed
+   * download / macOS: never bricks, notice stays, retry later.
+   */
+  async function maybeForceInstall() {
+    if (!forceUpdate || !state.updateAvailable || state.status === "installing")
+      return { ok: false, forced: false, reason: "not-mandatory" };
+    if (!state.downloaded || !fs.existsSync(state.downloaded.path))
+      return { ok: false, forced: false, reason: "not-downloaded" };
+    if (now() < state.graceEndsAt)
+      return { ok: false, forced: false, reason: "grace", graceRemainingMs: state.graceEndsAt - now() };
+    if (platform !== "win32") {
+      state = { ...state, status: "ready" };
+      return { ok: false, forced: false, reason: "manual-installer", notice: noticeText() };
+    }
+    let busy = false;
+    try { busy = !!isBusy(); } catch { busy = false; }
+    if (busy) return { ok: false, forced: false, reason: "busy-deferred", notice: noticeText() };
+    if (onNotice) { try { onNotice({ ...status(), status: "installing" }); } catch {} }
+    return install(true, { forced: true });
+  }
+
+  let timer = null, forceTimer = null;
   function start() {
     check().catch(() => {});
     timer = setInterval(() => { check().catch(() => {}); }, CHECK_INTERVAL_MS);
     if (timer && typeof timer.unref === "function") timer.unref();
+    // Grace can end between 6h checks: minute tick forces it.
+    forceTimer = setInterval(() => { maybeForceInstall().catch(() => {}); }, 60 * 1000);
+    if (forceTimer && typeof forceTimer.unref === "function") forceTimer.unref();
     return timer;
   }
-  function stop() { if (timer) clearInterval(timer); timer = null; }
+  function stop() {
+    if (timer) clearInterval(timer); timer = null;
+    if (forceTimer) clearInterval(forceTimer); forceTimer = null;
+  }
 
-  return { check, download, install, status, start, stop };
+  return { check, download, install, maybeForceInstall, status, start, stop };
 }
 
 module.exports = { createAutoUpdater, parseVersion, compareVersions, isNewer,
   pickAsset, isAllowedDownloadUrl, installCommand, sha256File,
-  REPO, LATEST_URL, CHECK_INTERVAL_MS };
+  REPO, LATEST_URL, CHECK_INTERVAL_MS, FORCE_GRACE_MS };

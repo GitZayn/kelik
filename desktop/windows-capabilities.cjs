@@ -156,6 +156,16 @@ const CAPABILITIES = [
  },
  {
   "category": "Apps",
+  "operation": "Unused apps + speed advice",
+  "intentExamples": "6 mahine se use nahi hui apps batao, band karne se PC tez hoga ya nahi",
+  "method": "uninstall entries + prefetch/recent last-used evidence + startup names, read-only; online speed advice via hidden backend search",
+  "permission": "none",
+  "verification": "apps classified unused/likely/recent/unknown from evidence read; nothing disabled",
+  "risk": "low",
+  "status": "implemented"
+ },
+ {
+  "category": "Apps",
   "operation": "Install/uninstall",
   "intentExamples": "app install karo",
   "method": "winget route",

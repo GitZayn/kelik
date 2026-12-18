@@ -145,7 +145,7 @@ function createPcSession(options = {}) {
     if (qi >= 0) {
       const [task] = queue.splice(qi, 1);
       task.resolve({ ok: false, cancelled: true,
-        message: "Ye kaam rok diya hai — baqi queue chalta rahega." });
+        message: "Stopped this task — the rest of the queue will continue." });
       emit();
       return task;
     }
@@ -204,7 +204,7 @@ function createPcSession(options = {}) {
     startedAt = 0;
     while (queue.length) {
       queue.shift().resolve({ ok: false, cancelled: true,
-        message: "PC session band kar diya hai." });
+        message: "PC session closed." });
     }
     emit();
     return status();

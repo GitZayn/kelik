@@ -220,11 +220,23 @@ async function loadVoiceModule() {
 
 function isLocalUrl(url) {
   try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+    // Exact Kelik origin incl. port: any other localhost port is
+    // another app/page — no media grant, no main-window
+    // navigation (preload + token cookie would ride along).
+    if (!localUrl) return false;
+    return new URL(url).origin === new URL(localUrl).origin;
   } catch {
     return false;
   }
+}
+function guardWebviewAttach(contents) {
+  if (!contents) return;
+  contents.on("will-attach-webview", (_event, webPreferences) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+  });
 }
 
 /**
@@ -235,17 +247,21 @@ function isLocalUrl(url) {
  * any website in Kelik Browser gets no media permission.
  */
 function guardPermissions() {
-  const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const url = (details && details.requestingUrl) || webContents.getURL();
-    const mediaOnly =
-      !details || !Array.isArray(details.mediaTypes) ||
-      details.mediaTypes.every((t) => t === "audio" || t === "video");
-    callback(permission === "media" && mediaOnly && isLocalUrl(url));
-  });
-  ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
-    return permission === "media" && isLocalUrl(requestingOrigin || "");
-  });
+  // Kelik Browser guest runs in its own partition session;
+  // guard it too, not only the default session.
+  for (const ses of [session.defaultSession,
+      session.fromPartition("persist:kelik-browser")]) {
+    ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const url = (details && details.requestingUrl) || webContents.getURL();
+      const mediaOnly =
+        !details || !Array.isArray(details.mediaTypes) ||
+        details.mediaTypes.every((t) => t === "audio" || t === "video");
+      callback(permission === "media" && mediaOnly && isLocalUrl(url));
+    });
+    ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      return permission === "media" && isLocalUrl(requestingOrigin || "");
+    });
+  }
 }
 
 function iconPath() {
@@ -410,11 +426,23 @@ function loadSettings() {
     // Secure entry: the API key is stored OS-encrypted
     // (Electron safeStorage: DPAPI on Windows, Keychain on
     // macOS) when available. Decrypt only in memory here.
-    if (parsed && parsed.model && parsed.model.apiKeyEnc && safeStorage.isEncryptionAvailable()) {
-      try {
-        parsed.model.apiKey = safeStorage.decryptString(Buffer.from(parsed.model.apiKeyEnc, "base64"));
-      } catch { /* key unreadable on this PC: treat as not saved */ }
-      delete parsed.model.apiKeyEnc;
+    // Every secret in this file gets the same treatment:
+    // model key, Azure Speech key, connector OAuth tokens.
+    const dec = (obj, plain, enc) => {
+      if (!obj || !obj[enc]) return;
+      if (safeStorage.isEncryptionAvailable()) {
+        try { obj[plain] = safeStorage.decryptString(Buffer.from(obj[enc], "base64")); }
+        catch { /* unreadable on this PC: treat as not saved */ }
+      }
+      delete obj[enc];
+    };
+    if (parsed) {
+      dec(parsed.model, "apiKey", "apiKeyEnc");
+      dec(parsed.voice, "azureKey", "azureKeyEnc");
+      for (const c of Object.values(parsed.connectors || {})) {
+        dec(c, "accessToken", "accessTokenEnc");
+        dec(c, "refreshToken", "refreshTokenEnc");
+      }
     }
     return parsed;
   } catch { return {}; }
@@ -428,11 +456,21 @@ function saveSettings(next) {
     if (!copy.lastBrowserUrl) {
       try { const prev = JSON.parse(readFileSync(settingsFile(), "utf8")); if (prev && prev.lastBrowserUrl) copy.lastBrowserUrl = prev.lastBrowserUrl; } catch {}
     }
-    if (copy.model && copy.model.apiKey && safeStorage.isEncryptionAvailable()) {
-      copy.model.apiKeyEnc = safeStorage.encryptString(String(copy.model.apiKey)).toString("base64");
-      delete copy.model.apiKey; // never plain text on disk when OS encryption exists
+    if (safeStorage.isEncryptionAvailable()) {
+      const enc = (obj, plain, encName) => {
+        if (obj && obj[plain]) {
+          obj[encName] = safeStorage.encryptString(String(obj[plain])).toString("base64");
+          delete obj[plain]; // never plain text on disk when OS encryption exists
+        }
+      };
+      enc(copy.model, "apiKey", "apiKeyEnc");
+      enc(copy.voice, "azureKey", "azureKeyEnc");
+      for (const c of Object.values(copy.connectors || {})) {
+        enc(c, "accessToken", "accessTokenEnc");
+        enc(c, "refreshToken", "refreshTokenEnc");
+      }
     }
-    writeFileSync(settingsFile(), JSON.stringify(copy, null, 2));
+    writeFileSync(settingsFile(), JSON.stringify(copy, null, 2), { mode: 0o600 });
   } catch {}
 }
 async function checkForUpdates(manual) {
@@ -527,6 +565,7 @@ async function setBrowserOwner(owner) {
 /** Voice/chat content reflows into the space left of the panel:
  * no overlap, no cut text. Padding-right = panel width shifts
  * the centred column into the remaining left space. */
+let lastPanelLayoutKey = "";
 function reflowMainContent(panelWidth) {
   if (!mainWindow) return;
   const px = panelWidth > 0 ? panelWidth + 16 : 16;
@@ -540,10 +579,17 @@ function layoutBrowserPanel() {
   // Settings/chat must stay fully usable: the panel docks in
   // the right portion only and never covers the main content.
   // On the Settings page it docks narrower still.
-  let url = "";
-  try { url = mainWindow.webContents.getURL(); } catch {}
-  const frac = /\/settings\b/.test(url) ? Math.min(browserPanelWidth, 0.42) : Math.min(browserPanelWidth, 0.58);
-  const pw = Math.max(340, Math.min(w - 420, Math.round(w * frac)));
+  // Stable size (Zain 2026-12-18): one fraction on every page
+  // (Settings used to shrink the panel, chat grew it back) and
+  // bounds/reflow applied only when they actually change, so
+  // navigation and status ticks never make the screen jump.
+  const frac = Math.min(browserPanelWidth, 0.58);
+  const pw = w >= 700
+    ? Math.max(300, Math.min(w - 360, Math.round(w * frac)))
+    : Math.round(w * 0.55);
+  const key = `${w}x${h}:${pw}`;
+  if (key === lastPanelLayoutKey) return;
+  lastPanelLayoutKey = key;
   browserPanel.setBounds({ x: w - pw, y: 0, width: pw, height: h });
   reflowMainContent(pw);
 }
@@ -552,7 +598,7 @@ function closeKelikBrowserPanel() {
     try { mainWindow.contentView.removeChildView(browserPanel); } catch {}
     try { browserPanel.webContents.close(); } catch {}
   }
-  browserPanel = null; browserGuest = null;
+  browserPanel = null; browserGuest = null; lastPanelLayoutKey = "";
   browserControl.giveControl(null);
   if (overlayPill && overlayPill.isVisible()
       && overlayPill.currentState().mode === "paused") {
@@ -599,8 +645,8 @@ function openKelikBrowser(url) {
   rememberBrowserUrl(target);
   showWindow();
   if (!mainWindow) return false;
-  const [w] = mainWindow.getSize();
-  if (w < 1320) mainWindow.setSize(1500, Math.max(780, mainWindow.getSize()[1]));
+  // Stable size: the panel docks inside the window as the user
+  // left it — opening Kelik Browser/Studio never resizes it.
   if (!browserPanel) {
     browserPanel = new WebContentsView({
       webPreferences: {
@@ -609,7 +655,7 @@ function openKelikBrowser(url) {
         webviewTag: true,
       },
     });
-    guardDevTools(browserPanel.webContents);
+    guardDevTools(browserPanel.webContents); guardWebviewAttach(browserPanel.webContents);
     browserPanel.webContents.on("did-attach-webview", (_event, guest) => {
       browserGuest = guest;
       const pending = pendingBrowserTarget;
@@ -662,15 +708,15 @@ function openKelikBrowser(url) {
 function openStudioPanel(brief) {
   showWindow();
   if (!mainWindow) return false;
-  const [w] = mainWindow.getSize();
-  if (w < 1320) mainWindow.setSize(1500, Math.max(780, mainWindow.getSize()[1]));
+  // Stable size: the panel docks inside the window as the user
+  // left it — opening Kelik Browser/Studio never resizes it.
   const url = localUrl + "studio-create?panel=1&brief=" + encodeURIComponent(String(brief || "").slice(0, 1500));
   if (!browserPanel) {
     browserPanel = new WebContentsView({
       webPreferences: { preload: path.join(__dirname, "preload.cjs"),
         contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true },
     });
-    guardDevTools(browserPanel.webContents);
+    guardDevTools(browserPanel.webContents); guardWebviewAttach(browserPanel.webContents);
     browserPanel.webContents.on("did-attach-webview", (_event, guest) => { browserGuest = guest; });
     mainWindow.contentView.addChildView(browserPanel);
   }
@@ -681,7 +727,10 @@ function openStudioPanel(brief) {
 }
 // Window border/frame follows the in-app dark/light view, and
 // the title bar always carries the version (Zain final audit).
-ipcMain.on("kelik:theme", (_event, theme) => {
+const ipcFromKelikPage = (event) => Boolean(event && event.senderFrame
+  && isLocalUrl(event.senderFrame.url || ""));
+ipcMain.on("kelik:theme", (event, theme) => {
+  if (!ipcFromKelikPage(event)) return;
   const light = theme === "light";
   try { nativeTheme.themeSource = light ? "light" : "dark"; } catch {}
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -689,8 +738,8 @@ ipcMain.on("kelik:theme", (_event, theme) => {
     try { mainWindow.setTitle(`Kelik ${kelikVersion()}`); } catch {}
   }
 });
-ipcMain.on("kelik:browser-panel", (_event, msg) => {
-  if (!msg) return;
+ipcMain.on("kelik:browser-panel", (event, msg) => {
+  if (!ipcFromKelikPage(event) || !msg) return;
   if (msg.action === "close") closeKelikBrowserPanel();
   // Sidebar Studio opens as a closable side panel over chat,
   // never replacing the chat window (Zain: band nahi hota tha).
@@ -1489,17 +1538,35 @@ const browserPage = {
  * "open Chrome" command (launch-guarded in execute.cjs).
  */
 function openInKelikBrowser(url) { return openKelikBrowser(url); }
+/**
+ * The ONLY route to the OS shell opener: https URLs only.
+ * shell.openExternal hands the string to the operating system,
+ * so file:, smb:, ms-*:, custom protocol handlers and plain
+ * http must never reach it from a page, a connector or an MCP
+ * server. Parse (not prefix-match) and open the normalised URL.
+ * Returns a promise resolving false when refused.
+ */
+function openExternalHttps(url) {
+  let parsed = null;
+  try { parsed = new URL(String(url || "")); } catch {}
+  if (!parsed || parsed.protocol !== "https:") return Promise.resolve(false);
+  return shell.openExternal(parsed.href);
+}
 /** User-clicked connector sign-in pages only: Settings choice. */
 function openUrlRouted(url) {
+  let parsed = null;
+  try { parsed = new URL(String(url || "")); } catch {}
+  if (!parsed || parsed.protocol !== "https:") return;
+  const safeUrl = parsed.href;
   let choice = "kelik";
   try { choice = String(loadSettings().browser || "kelik").toLowerCase(); } catch {}
-  if (choice === "kelik") { openKelikBrowser(url); return; }
+  if (choice === "kelik") { openKelikBrowser(safeUrl); return; }
   if (choice === "chrome" || choice === "edge") {
     const exe = choice === "chrome" ? "chrome" : "msedge";
-    execFile(exe, [url], { timeout: 8000 }, (err) => { if (err) shell.openExternal(url); });
+    execFile(exe, [safeUrl], { timeout: 8000 }, (err) => { if (err) openExternalHttps(safeUrl); });
     return;
   }
-  shell.openExternal(url);
+  openExternalHttps(safeUrl);
 }
 /** Is the user's Chrome already running? Verify-before-reopen
  * for the execute.cjs launch guard; cached, read-only. */
@@ -1581,25 +1648,26 @@ function startScreenLearning() {
 }
 
 /** Chrome-front docking (Zain: "Kelik upar rehta hai, Chrome
- * dab jata hai"): while Kelik works in user's Chrome, Kelik
- * docks small bottom-right, never covering the tab; Chrome
- * window is focused by the extension. Restore on ask/fail;
- * on playing video stay docked so the tab stays visible. */
-let dockedBounds = null;
+ * dab jata hai"): while Kelik works in user's Chrome, Chrome
+ * is focused by the extension and Kelik yields the front
+ * WITHOUT resizing or moving (stable size, no jump). Bring
+ * Kelik front again on ask/fail; on playing video stay back
+ * so the tab stays visible. */
+let chromeDocked = false;
 function dockForChrome() {
-  if (!mainWindow || dockedBounds) return;
-  try {
-    dockedBounds = mainWindow.getBounds();
-    const area = screen.getPrimaryDisplay().workArea;
-    const w = 420, h = 560;
-    mainWindow.setAlwaysOnTop(false);
-    mainWindow.setBounds({ x: area.x + area.width - w - 12, y: area.y + area.height - h - 12, width: w, height: h });
-  } catch {}
+  if (!mainWindow || chromeDocked) return;
+  chromeDocked = true;
+  // Stable size (Zain 2026-12-18: "kam karty waqt kelik khud
+  // ki screen choti bari karty rehta hai"): docking used to
+  // shrink Kelik to 420x560 and undocking grew it back, every
+  // task. Now size AND position never change during work —
+  // Kelik simply stops staying on top so Chrome comes to the
+  // front; the pill shows Working/Stop meanwhile.
+  try { mainWindow.setAlwaysOnTop(false); } catch {}
 }
 function undock(focus = true) {
-  if (!mainWindow || !dockedBounds) return;
-  try { mainWindow.setBounds(dockedBounds); } catch {}
-  dockedBounds = null;
+  if (!mainWindow || !chromeDocked) return;
+  chromeDocked = false;
   if (focus) { mainWindow.show(); mainWindow.focus(); }
 }
 // Captcha/passkey/2FA resume state: when a flow stops at a
@@ -1662,7 +1730,7 @@ async function exaMcpSearch(query) {
   const servers = loadMcpServers();
   if (!mcpClient.findApprovedExaSearch(servers)) return null;
   return mcpClient.exaSearchAnswer(servers, query, {
-    openUrl: (url) => shell.openExternal(url),
+    openUrl: (url) => openExternalHttps(url),
     onOAuthTokens: (tokens) => {
       const list = loadMcpServers();
       const cfg = list.find((c) => mcpClient.findApprovedExaSearch([c]));
@@ -1752,7 +1820,7 @@ async function runApprovedPlan(plan) {
     const googleNeed = googleRouting.detectGoogleSignInNeed(plan);
     if (googleNeed && (!(bridge && bridge.status && bridge.status().connected)
         || plan.destination === "kelik-browser")) {
-      const urdu = /\b(karo|kar do|kholo|mein|mere|meri|jao|bhar|likho)\b/i.test(String(plan.request || ""));
+      const urdu = false;
       const paired = Boolean(bridge && bridge.status && bridge.status().paired);
       const message = googleRouting.pairingCardMessage(googleNeed.service, { urdu, paired })
         + googleRouting.connectorHint(googleNeed.service, {
@@ -1787,7 +1855,7 @@ async function runApprovedPlan(plan) {
         // the same action twice — stop and say so instead.
         undock(true);
         if (task && task.cancelled()) return task.result();
-        const failed = { ok: false, message: "Chrome mein kaam ke doran rukawat aa gayi. Jo step ho gaya hai wo dobara nahi karunga — screen check karke phir bolo." };
+        const failed = { ok: false, message: "Something interrupted the work in Chrome. I will not repeat any step that already happened — check the screen and tell me again." };
         notify("Kelik could not do that", failed.message);
         return recordTaskOutcome(plan, failed, "chrome", narratedSteps, startedAt);
       }
@@ -1881,18 +1949,18 @@ function createWindow() {
   mainWindow.on("resize", layoutBrowserPanel);
   mainWindow.webContents.on("did-finish-load", () => layoutBrowserPanel());
   mainWindow.webContents.on("did-navigate-in-page", () => layoutBrowserPanel());
-  guardDevTools(mainWindow.webContents);
+  guardDevTools(mainWindow.webContents); guardWebviewAttach(mainWindow.webContents);
 
   // The window only ever shows the local Kelik page. Links that
   // point outside open in the system browser, never inside Kelik.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url) && !isLocalUrl(url)) shell.openExternal(url);
+    if (/^https:\/\//.test(url) && !isLocalUrl(url)) openExternalHttps(url);
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (!isLocalUrl(url)) {
       event.preventDefault();
-      if (/^https?:\/\//.test(url)) shell.openExternal(url);
+      if (/^https:\/\//.test(url)) openExternalHttps(url);
     }
   });
 
@@ -2133,13 +2201,14 @@ if (!gotLock) {
         } catch { return []; }
       };
       const saveChatQueue = (queue) => {
-        try { writeFileSync(chatQueueFile, JSON.stringify(queue)); } catch {}
+        try { writeFileSync(chatQueueFile, JSON.stringify(queue), { mode: 0o600 }); } catch {}
       };
       let chatFlushBusy = false;
       // Only PUT chat consent when this device's toggle
       // actually changes, so saving unrelated settings never
       // overrides consent given on another device.
       let lastShareChats = Boolean((loadNorm().learning || {}).shareChats);
+      let lastShareSignals = Boolean((loadNorm().learning || {}).shareSignals);
       const flushChatQueue = (token) => {
         if (!learningChatsMod || !token || chatFlushBusy) return;
         const s = loadNorm();
@@ -2160,13 +2229,16 @@ if (!gotLock) {
       const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
       startScreenLearning();
-      // In-app auto-update: checks GitHub on start + every 6h,
-      // downloads the installer in the background; installing
-      // waits for the user's one tap in Settings (data preserved,
-      // installer only replaces program files, then relaunches).
+      // In-app auto-update + FORCE update (Zain 2026-12-18):
+      // checks GitHub on start + every 6h, downloads in the
+      // background, notice at once, 24h grace, then installs by
+      // itself (deferred while a task runs, never mid-task).
+      // Data preserved: installer only replaces program files.
       const autoUpdater = createAutoUpdater({
         currentVersion: kelikVersion(),
         quitImpl: () => app.quit(),
+        isBusy: () => overlayTasks.status().some((t) => !t.cancelled),
+        onNotice: (u) => { try { notify("Kelik update", u.notice || ""); } catch {} },
       });
       autoUpdater.start();
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
@@ -2261,7 +2333,7 @@ if (!gotLock) {
         mcpClient: await loadAgentModule("mcp-client.js").catch(() => null),
         // MCP OAuth sign-in (user pressed Discover tools): the
         // provider login belongs in the user's own browser.
-        openExternalUrl: (url) => shell.openExternal(url),
+        openExternalUrl: (url) => openExternalHttps(url),
         browserHtml: browserPageMod ? browserPageMod.kelikBrowserHtml : undefined,
         studioCreateHtml: studioCreateMod ? studioCreateMod.studioCreateHtml : undefined,
         studioSave: async (d) => {
@@ -2288,10 +2360,12 @@ if (!gotLock) {
         },
         onSettingsSaved: (saved, token) => {
           const accountsUrl = (saved.account || {}).accountsUrl || "";
-          if (token && learningLoopMod) {
-            learningLoopMod.setLearningConsent(Boolean(saved.learning && saved.learning.shareSignals),
+          const shareSignalsNow = Boolean(saved.learning && saved.learning.shareSignals);
+          if (token && learningLoopMod && shareSignalsNow !== lastShareSignals) {
+            learningLoopMod.setLearningConsent(shareSignalsNow,
               token, process.env, accountsUrl).catch(() => {});
           }
+          lastShareSignals = shareSignalsNow;
           // Chat-sharing consent: turning it off deletes chats
           // still queued on this PC; the server copy is told via
           // PUT /learning/consent {chatEnabled} (server deletes
@@ -2388,7 +2462,7 @@ if (!gotLock) {
               return r;
             }
             return { filled: false, submitted: false, found: false,
-              message: "Chrome connected nahi hai, is liye password kahin nahi bhara. Chrome khol kar dobara bolo." };
+              message: "Chrome is not connected, so no password was filled anywhere. Open Chrome and ask again." };
           }
           const r = await browserPage.fillSecurePassword(password, binding);
           if (r) noteAuthOutcome(r);
@@ -2445,7 +2519,7 @@ if (!gotLock) {
                   ? `I looked, but I could not find any ${pointAsk.colour} spot in this image to point at.`
                   : "I looked, but I could not find that spot in this image to point at." };
             }
-            const urdu = /\b(uder|udhar|jahan|karo|hai|lal|hara|neela|peela)\b/i.test(question);
+            const urdu = false;
             return { ok: true, route: point.route, point,
               answer: urdu ? "Ye raha, cursor wahi rakh diya hai jahan kaha tha."
                            : "There — my cursor is on the spot you asked for." };

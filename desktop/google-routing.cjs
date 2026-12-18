@@ -122,7 +122,7 @@ function googleLoginWall(snap) {
 
 function pairingCardMessage(service, opts = {}) {
   const name = (service && service.name) || "Google";
-  const urdu = Boolean(opts.urdu);
+  const urdu = false;
   const paired = Boolean(opts.paired);
   if (urdu) {
     return paired

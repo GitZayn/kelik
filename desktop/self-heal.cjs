@@ -30,7 +30,7 @@ const path = require("node:path");
 const SAFE_FIXES = new Set([
   "clear-stale-checkpoint", "forget-failed-learned",
   "reconnect-extension", "restart-whisper",
-  "clear-temp-cache", "retry-varied",
+  "clear-temp-cache", "retry-varied", "reroute-known-op",
 ]);
 const NEVER_AUTO = /\b(delete|format|registry|install|uninstall|payment|pay|password|otp|publish|send|shutdown|restart pc|bitlocker|firewall)\b/i;
 const MAX_HEALS_PER_ISSUE = 3;
@@ -58,6 +58,16 @@ function memoryStore() {
 function diagnose(signal = {}) {
   const msg = String(signal.message || signal.error || "").toLowerCase();
   const kind = signal.kind || "";
+  // Task failures Zain actually hit (2026-12-18): the request
+  // was fine, the ROUTE was wrong — duplicate/unused asks fell
+  // into delete/unknown and gave up, ad-skip could not find the
+  // button. Diagnose from the request itself so healing can
+  // reroute to the known safe op / retry the exact step.
+  const req = String(signal.request || "").toLowerCase();
+  if (/duplicate/.test(req)) return { issue: "duplicate-files-failed", fix: "reroute-known-op" };
+  if (/unused apps|apps.*(use nahi|not used|6 mahine|six months)/.test(req))
+    return { issue: "unused-apps-failed", fix: "reroute-known-op" };
+  if (/skip.*\bad\b|\bad\b.*skip/.test(req)) return { issue: "ad-skip-failed", fix: "retry-varied" };
   const table = [
     [/extension|chrome.*(disconnect|not connected|no connection)|bridge/, "extension-disconnected", "reconnect-extension"],
     [/whisper|transcri|speech.*(slow|fail)|hearing/, "whisper-unhealthy", "restart-whisper"],
@@ -72,7 +82,7 @@ function diagnose(signal = {}) {
   return { issue: "unknown", fix: "retry-varied" };
 }
 function signature(issue, signal = {}) {
-  const base = `${issue}:${String(signal.kind || "")}`;
+  const base = `${issue}:${String(signal.kind || "")}:${String(signal.tab || "")}`;
   return crypto.createHash("sha256").update(base).digest("hex").slice(0, 16);
 }
 function sanitiseQuery(text) {
@@ -122,7 +132,7 @@ async function heal(opts = {}) {
   const finish = (outcome, extra = {}) => {
     rec.outcomes = [...(rec.outcomes || []), outcome].slice(-10);
     data.issues[sig] = rec; store.save(data);
-    return { issue, signature: sig, outcome, report: plainReport(outcome, opts.urdu), ...extra };
+    return { issue, signature: sig, outcome, tab: (opts.signal || {}).tab || null, report: plainReport(outcome, opts.urdu), ...extra };
   };
   if (NEVER_AUTO.test(String((opts.signal || {}).message || "")) && issue === "unknown")
     return finish("needsUser");
@@ -136,7 +146,10 @@ async function heal(opts = {}) {
       const q = sanitiseQuery(`how to fix ${issue.replace(/-/g, " ")} ${(opts.signal || {}).kind || ""}`);
       const found = await opts.search(q);
       searched = true;
-      fix = fixFromSearch(found && (found.text || found.answer || found), diagnosedFix);
+      // A diagnosed reroute to a known safe op is never
+      // downgraded by search text.
+      fix = diagnosedFix === "reroute-known-op" ? diagnosedFix
+        : fixFromSearch(found && (found.text || found.answer || found), diagnosedFix);
     } catch { /* search optional; diagnosed fix still applies */ }
   }
   if (!SAFE_FIXES.has(fix)) return finish("needsUser", { fix });
@@ -146,12 +159,18 @@ async function heal(opts = {}) {
   const before = typeof opts.probe === "function" ? await opts.probe().catch(() => ({ ok: false, score: 0 })) : { ok: false, score: 0 };
   const snap = typeof opts.snapshot === "function" ? await opts.snapshot().catch(() => null) : null;
   rec.attempts += 1; rec.lastAt = now;
-  let undo = null;
+  let undo = null, fixResult = null;
   try {
     const applied = await apply();
     undo = applied && applied.undo;
+    fixResult = applied && applied.result;
   } catch { return finish("failed", { fix, searched }); }
-  const after = typeof opts.probe === "function" ? await opts.probe().catch(() => ({ ok: false, score: 0 })) : { ok: true, score: 1 };
+  // Verify: a caller probe wins; otherwise the fix's own task
+  // result is the probe — ok and not partial, or it did not heal.
+  const after = typeof opts.probe === "function" ? await opts.probe().catch(() => ({ ok: false, score: 0 }))
+    : fixResult ? { ok: Boolean(fixResult.ok) && !fixResult.partial, score: fixResult.ok && !fixResult.partial ? 1 : 0 }
+    : { ok: true, score: 1 };
+  if (fixResult && (!fixResult.ok || fixResult.partial)) after.ok = false;
   const worse = (after.score ?? (after.ok ? 1 : 0)) < (before.score ?? (before.ok ? 1 : 0));
   if (!after.ok || worse) {
     // Rollback: undo callback first, snapshot restore second.
@@ -160,22 +179,25 @@ async function heal(opts = {}) {
     if (!rolledBack && snap !== null && typeof opts.restore === "function") {
       try { await opts.restore(snap); rolledBack = true; } catch { /* honest below */ }
     }
-    return finish(rolledBack ? "rolledBack" : "failed", { fix, searched, verified: false });
+    return finish(rolledBack ? "rolledBack" : "failed", { fix, searched, verified: false, result: fixResult });
   }
   // Verified heal -> learn it (verified only, redacted by library).
   let learned = false;
   if (opts.library && typeof opts.library.saveVerified === "function") {
     try {
       const r = opts.library.saveVerified({
-        request: `self-heal ${issue}`, method: fix,
-        steps: [fix], elements: [], proof: "health probe passed after fix",
-        context: { kind: "self-heal", cause: issue }, verified: true,
+        request: String((opts.signal || {}).request || `self-heal ${issue}`),
+        method: `${fix}:${issue}`,
+        steps: [fix], elements: [], proof: "task verified after self-heal fix",
+        context: { kind: fix === "reroute-known-op" ? "pc-terminal"
+          : ((opts.signal || {}).kind && (opts.signal || {}).kind !== "unknown"
+            ? (opts.signal || {}).kind : "self-heal"), cause: issue }, verified: true,
       });
       learned = !!(r && r.saved);
     } catch { learned = false; }
   }
   rec.attempts = 0; // healed: reset circuit breaker
-  return finish("healed", { fix, searched, verified: true, learned });
+  return finish("healed", { fix, searched, verified: true, learned, result: fixResult });
 }
 
 module.exports = { heal, diagnose, signature, sanitiseQuery, fixFromSearch,

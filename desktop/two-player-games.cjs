@@ -11,7 +11,7 @@
  * null when the text is not a game command/move. No deps, so
  * the same file is embedded in the web agent page.
  */
-const urdu = (t) => /\b(khelo|khel|karo|mera|meri|batao|phir|dobara|jeet|haar|chaal|goti|paasa|number socho|andaza)\b/i.test(t || "");
+const urdu = () => false;
 
 /* ---------------- tic-tac-toe ---------------- */
 const TTT_LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
@@ -450,7 +450,8 @@ function handleCommand(text, state) {
   const t = String(text || "").trim();
   if (!t) return null;
   state = ensureScores(state && state.score ? state : freshState());
-  const ur = urdu(t), low = t.toLowerCase();
+  const ur = false;
+  const low = t.toLowerCase();
   const g = state.game;
 
   const startMatch = /^[a-z0-9]+:/.test(low) && !low.startsWith("start:") ? null :

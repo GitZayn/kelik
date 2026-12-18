@@ -444,7 +444,7 @@ async function playJigsawStepByStep(adapter, opts = {}) {
   const state = await adapter.readState();
   if (!state || !state.reference || !Array.isArray(state.pieces) || !state.pieces.length) {
     return { ok: false, placed: state?.placed || 0, total: state?.total || 0, steps,
-      message: "Puzzle dikha lekin pieces saaf parh nahi saka (canvas ke andar hain). Andaza nahi lagaunga — zoom karke ya chhota puzzle khol kar phir bolo." };
+      message: "I can see the puzzle but cannot read the pieces clearly (they are inside a canvas). I will not guess — zoom in or open a smaller puzzle and ask again." };
   }
   const session = new JigsawSession(state.reference, state.pieces, opts);
   const pieceById = new Map(state.pieces.map((p) => [p.id, p]));

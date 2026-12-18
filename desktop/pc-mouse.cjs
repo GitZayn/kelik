@@ -120,24 +120,31 @@ function justBeforeClickRecheck(before = {}, after = {}, { tolerancePx = 4 } = {
  *  lafz/flag ho (del, Remove-Item, Set-*, ipconfig /release,
  *  netsh ... set, key=clear, -OutFile, Get-Credential), ya
  *  command pehchani na jaye — to ijazat pehle, hamesha. */
-const SHELL_META_RE = /[;&|<>`^{}\r\n]|\$\(|\$\{|%[a-z_][a-z0-9_]*%/i;
+const SHELL_META_RE = /[;&|<>`^{}\r\n()$"'@]|\$\(|\$\{|%[a-z_][a-z0-9_]*%/i;
 const MUTATING_COMMAND_RE = /(?:^|\s)(del|erase|rm|rmdir|rd|remove-item|move|mv|move-item|ren|rename|rename-item|format|diskpart|shutdown|restart-computer|stop-computer|install|msiexec|winget|choco|curl|wget|invoke-webrequest|invoke-expression|iex|send-mailmessage|set-[a-z]+|new-item|copy|cp|copy-item|out-file|tee-object|add-content|set-content|clear-content|start-process|stop-process|taskkill|get-credential|reg\s+(add|delete)|sc\s+(config|create|delete|start|stop)|net\s+(user|start|stop)|netsh\s+.*\b(set|add|delete|reset)\b|ipconfig\s+\/(release|renew|flushdns|registerdns|setclassid)|powercfg\s+\/(change|setactive|hibernate)|--output|-outfile|-credential|key\s*=\s*clear)\b/i;
 const READONLY_COMMAND_RES = [
   /^ipconfig(\s+\/(all|displaydns))?$/i,
   /^netsh\s+wlan\s+show\s+(interfaces|networks|drivers|capabilities)(\s+[\w=.:-]+)*$/i,
   /^netsh\s+interface\s+show\s+interface$/i,
-  /^dxdiag\s+\/t\s+\S+$/i,
-  /^(dir|ls)(\s+\S+)*$/i,
+  // dxdiag /t writes a report: bare .txt name only, no path.
+  /^dxdiag\s+\/t\s+[\w][\w.-]*\.txt$/i,
+  // No switches/recursion/wildcards: one plain path at most.
+  /^(dir|ls)(\s+(-[la]{1,2}\s+)?[\w.:\\/-]+)?$/i,
   /^(pwd|whoami|hostname|systeminfo|ver)$/i,
-  /^tasklist(\s+\/\w+)*$/i,
+  /^tasklist(\s+\/nh)?$/i,
   /^vol(\s+[a-z]:)?$/i,
-  /^get-[a-z]+(\s+\S+)*$/i,
+  // Named read-only cmdlets only. Any-Get-* allowed
+  // Get-Content/Get-Clipboard/Get-ChildItem -Recurse etc.
+  /^get-(date|psdrive|volume|netadapter|computerinfo|physicaldisk|dnsclientserveraddress|netipconfiguration|tpm)$/i,
+  /^get-ciminstance\s+(-classname\s+)?win32_(videocontroller|operatingsystem|processor|bios|computersystem|physicalmemory|diskdrive|baseboard)$/i,
   /^fsutil\s+volume\s+diskfree(\s+[a-z]:\\)?$/i,
-  /^wmic\s+(path\s+)?[\w]+\s+get\s+[\w,]+$/i,
-  /^(ping|nslookup)(\s+[\w.-]+)+$/i,
-  /^git\s+(status|log|diff)(\s+\S+)*$/i,
-  /^(type|cat)\s+\S+$/i,
-  /^echo(\s+\S+)*$/i,
+  /^ping(\s+-[nc]\s+\d{1,2})?\s+[\w.-]+$/i,
+  /^nslookup\s+[\w.-]+(\s+[\w.-]+)?$/i,
+  /^git\s+status(\s+(-s|-b|--short|--porcelain|--branch))*$/i,
+  /^git\s+log(\s+(--oneline|--stat|-n\s+\d{1,3}|-\d{1,3}))*$/i,
+  /^git\s+diff(\s+(--stat|--name-only|--cached|--staged))*$/i,
+  // No type/cat (arbitrary file read), no wmic (command lines).
+  /^echo(\s+[\w.,:!?\\/-]+)*$/i,
 ];
 function isReadOnlyCommand(command = "") {
   const cmd = String(command).trim().replace(/\s+/g, " ");
@@ -541,8 +548,60 @@ async function focusWindow(deps, win) {
       : `titlebar clicked; foreground title read as "${title || "unknown"}"` } };
 }
 
+/** Foreground title really is the target app — and never
+ *  Kelik itself (Zain PC 3.20.76: poem typed into Kelik's
+ *  composer because Kelik was the foreground window). */
+function foregroundMatchesApp(title, names) {
+  const t = String(title || "").trim().toLowerCase();
+  if (!t) return false;
+  const wants = (names || []).map((n) => String(n).toLowerCase()).filter(Boolean);
+  if (/\bkelik\b/.test(t) && !wants.includes("kelik")) return false;
+  return wants.some((want) => t.includes(want));
+}
+async function readForegroundTitle(deps) {
+  const fg = await runPs(deps, foregroundScript());
+  if (fg.stopped) return null;
+  return parseForeground(fg.stdout);
+}
 /**
- * Open an app/file the Skydive way:
+ * Focus-verify before typing: read the foreground window; if
+ * it is not the target app (Kelik included), find the app
+ * window, titlebar-click it to the front, and re-read the
+ * foreground. Verified ONLY when the foreground title really
+ * is the app — otherwise ok:false and the caller types
+ * nothing, so text can never land in Kelik's composer and
+ * submit line by line as tasks.
+ */
+async function ensureAppForeground(deps, names) {
+  const wants = (names || []).filter(Boolean);
+  let title = await readForegroundTitle(deps);
+  if (title === null) return stoppedResult();
+  if (foregroundMatchesApp(title, wants))
+    return { ok: true, foregroundTitle: title,
+      verification: { verified: true,
+        evidence: `foreground window "${title}" is the target app before typing` } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const listed = await runPs(deps, listWindowsScript());
+    if (listed.stopped) return stoppedResult();
+    const win = findOpenWindow(parseWindows(listed.stdout), wants);
+    if (!win) break;
+    const focused = await focusWindow(deps, win);
+    if (focused.takeover || focused.stopped) return focused;
+    await wait(300, deps);
+    title = await readForegroundTitle(deps);
+    if (title === null) return stoppedResult();
+    if (foregroundMatchesApp(title, wants))
+      return { ok: true, foregroundTitle: title,
+        verification: { verified: true,
+          evidence: `focused "${win.title}" with the mouse; foreground window "${title}" verified before typing` } };
+  }
+  return { ok: false, foregroundTitle: title,
+    message: `The focused window is "${title || "unknown"}", not the app to type in. Nothing was typed.`,
+    verification: { verified: false,
+      evidence: `foreground window "${title || "unknown"}" is not ${wants.join("/") || "the target app"} after focus attempts; typing refused` } };
+}
+
+/**\n * Open an app/file the Skydive way:
  * 1. read open windows — already open? reuse, focus, no duplicate.
  * 2. taskbar/desktop icon visible? mouse glides and clicks it.
  * 3. else backend launch (hidden, no Windows search bar), then
@@ -551,8 +610,8 @@ async function focusWindow(deps, win) {
  */
 async function openAppWithMouse(deps, { name, aliases = [], launch, waitMs = 1200 } = {}) {
   const names = [name, ...aliases].filter(Boolean);
-  const urdu = deps && deps.urdu;
-  const say = (en, ur) => (urdu ? ur : en);
+  const urdu = false;
+  const say = (en, ur) => en;
 
   const listed = await runPs(deps, listWindowsScript());
   if (listed.stopped) return stoppedResult();
@@ -612,27 +671,57 @@ async function openAppWithMouse(deps, { name, aliases = [], launch, waitMs = 120
       || { verified: false, evidence: "launched; window title not read back" } };
 }
 
-/** Type with the real keyboard, char by char, visible. */
-function typeScript(text) {
+/** Type with the real keyboard, char by char, visible.
+ *  With expectNames, the foreground window is checked before
+ *  the first key and before every character: if focus is not
+ *  the target app (Kelik's own window included), typing stops
+ *  at once — poem lines can never land in Kelik's composer
+ *  and submit as tasks (Zain PC 3.20.76). Newlines press
+ *  Enter in the app, tabs press Tab. */
+function typeScript(text, expectNames) {
   const esc = String(text).replace(/([+^%~(){}[\]])/g, "{$1}").replace(/'/g, "''");
-  return mouseScript([
+  const wants = (expectNames || []).map((n) => String(n).toLowerCase())
+    .filter((n) => /^[a-z0-9 ]+$/.test(n));
+  const lines = [
     "Add-Type -AssemblyName System.Windows.Forms",
     "$start = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$start) | Out-Null",
     `$text = '${esc}'`,
-    "foreach ($ch in $text.ToCharArray()) { $c = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$c) | Out-Null; if ([Math]::Abs($c.X - $start.X) -gt 14 -or [Math]::Abs($c.Y - $start.Y) -gt 14) { Release-KelikButtons; Write-Output 'KELIK_USER_TAKEOVER'; exit 3 }; [System.Windows.Forms.SendKeys]::SendWait([string]$ch); Start-Sleep -Milliseconds 40 }",
-    "Write-Output 'KELIK_TYPED'",
-  ]);
+    "$typed = 0",
+  ];
+  if (wants.length) {
+    lines.push(`$expect = @(${wants.map(psQuote).join(",")})`);
+    lines.push("function Test-KelikFocus { $h = [KelikMouse]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [KelikMouse]::GetWindowText($h, $sb, 512) | Out-Null; $t = $sb.ToString().ToLower(); if ($t -match '\\bkelik\\b') { return $sb.ToString() }; foreach ($w in $expect) { if ($t.Contains($w)) { return $null } }; return $sb.ToString() }");
+  }
+  lines.push("foreach ($ch in $text.ToCharArray()) { $c = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$c) | Out-Null; if ([Math]::Abs($c.X - $start.X) -gt 14 -or [Math]::Abs($c.Y - $start.Y) -gt 14) { Release-KelikButtons; Write-Output 'KELIK_USER_TAKEOVER'; exit 3 }; "
+    + (wants.length ? "$wrong = Test-KelikFocus; if ($null -ne $wrong) { Write-Output ('KELIK_WRONG_FOCUS|' + $wrong + '|' + $typed); exit 4 }; " : "")
+    + "if ($ch -eq \"`n\") { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } elseif ($ch -eq \"`r\") { } elseif ($ch -eq \"`t\") { [System.Windows.Forms.SendKeys]::SendWait('{TAB}') } else { [System.Windows.Forms.SendKeys]::SendWait([string]$ch) }; $typed++; Start-Sleep -Milliseconds 40 }");
+  lines.push("Write-Output 'KELIK_TYPED'");
+  return mouseScript(lines);
 }
-async function typeText(deps, text) {
+async function typeText(deps, text, opts = {}) {
   if (SECRET_RE.test(String(text || "")))
     return { ok: false,
-      message: "Kelik passwords ya codes type nahi karta — wo secure card se tum khud likho ge. Kuch type nahi hua.",
+      message: "Kelik never types passwords or codes — those stay yours, on the secure card. Nothing was typed.",
       verification: { verified: false, evidence: "secret text refused before typing" } };
-  const r = await runMouse(deps, typeScript(text), 60000);
+  const expect = opts.expectForeground || (deps && deps.expectForeground) || null;
+  const r = await runMouse(deps, typeScript(text, expect), 60000);
   if (r.result) return r.result;
+  const wrong = /KELIK_WRONG_FOCUS\|([^|]*)\|(\d+)/.exec(r.stdout || "");
+  if (wrong) {
+    const typedCount = Number(wrong[2]) || 0;
+    return { ok: false, wrongFocus: true, foregroundTitle: wrong[1] || "",
+      message: typedCount === 0
+        ? `Typing did not start: the focused window is "${wrong[1] || "unknown"}", not the app to type in. Nothing was typed, so it cannot land in Kelik.`
+        : `Typing stopped: focus moved to "${wrong[1] || "unknown"}". The rest was not typed, so it cannot land in Kelik.`,
+      verification: { verified: false,
+        evidence: `foreground guard stopped typing at ${typedCount} chars; foreground "${wrong[1] || "unknown"}" is not the target app` } };
+  }
   return r.ok && /KELIK_TYPED/.test(r.stdout)
-    ? { ok: true, verification: { verified: true, evidence: "typed char by char on the real keyboard" } }
-    : { ok: false, message: "Typing nahi hui, kuch nahi likha gaya.",
+    ? { ok: true, verification: { verified: true,
+        evidence: expect && expect.length
+          ? "typed char by char on the real keyboard with foreground app verified before every character"
+          : "typed char by char on the real keyboard" } }
+    : { ok: false, message: "Typing did not happen, nothing was written.",
         verification: { verified: false, evidence: (r.stderr || r.error || "type script failed").slice(0, 160) } };
 }
 
@@ -776,7 +865,9 @@ module.exports = {
   testMouseScript, findWindowScript, listWindowsScript,
   foregroundScript, findIconScript, parseWindows, parseIcon,
   parseForeground, unsavedFromTitle, findOpenWindow,
-  glideAndClick, focusWindow, openAppWithMouse, typeScript,
+  glideAndClick, focusWindow, ensureAppForeground,
+  readForegroundTitle, foregroundMatchesApp,
+  openAppWithMouse, typeScript,
   typeText, isPcClickRequest, clickNamedOnPc, unsavedState,
   takeoverResult, stoppedResult, classifyInputEvent, resumeContext,
   RECOGNIZED_CONTROL_TYPES, elementGate, isReadOnlyCommand,

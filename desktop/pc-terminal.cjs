@@ -10,6 +10,7 @@
  * UI "show log" view. Plain-language summary for chat/voice.
  */
 const fs = require("fs");
+const crypto = require("crypto");
 const os = require("os");
 const path = require("path");
 const { execFile, spawn } = require("child_process");
@@ -400,7 +401,7 @@ function wantsArchiveAdvice(request) {
 }
 function archiveAdviceFor(file, urdu) {
   const ext = path.extname(file.name).toLowerCase();
-  const say = (en, ur) => (urdu ? ur : en);
+  const say = (en, ur) => en;
   if ([".exe", ".msi", ".dmg", ".pkg", ".appimage"].includes(ext))
     return say("review: old installer — keep only if you still need this exact version; otherwise archive it once, verify the copy, then it is a delete candidate",
       "review: purana installer hai — sirf tab rakho jab yehi version chahiye; warna ek archive copy bana kar verify karo, phir ye delete candidate hai");
@@ -454,7 +455,7 @@ function oldestFiles(request, home) {
     files: found.slice(0, limit) };
 }
 function oldestMessage(result, urdu) {
-  const say = (en, ur) => (urdu ? ur : en);
+  const say = (en, ur) => en;
   if (!result.files.length)
     return say("No files found in Downloads, Documents, Desktop or Pictures.",
       "Downloads, Documents, Desktop ya Pictures mein koi file nahi mili.");
@@ -466,11 +467,338 @@ function oldestMessage(result, urdu) {
     `Sab se purani ${result.files.length} files, kul ${result.total} mein se (sab se purani pehle; kuch move ya delete nahi kiya):\n${lines.join("\n")}`);
 }
 
+
+/** Duplicate-files intent (Zain PC 3.20.76 screenshot,
+ * out-of-box prompt never given before: "Mere PC mein
+ * duplicate files dhoondo, internet par dekho konsi delete
+ * karna safe hai" — Kelik answered "I couldn't find ...",
+ * and a failed "Delete a file" terminal panel sat above it:
+ * delete+files classified as the dangerous delete op even
+ * though "konsi delete karna safe hai" is an ADVICE ask).
+ * This is a READ-ONLY hash scan + keep/delete-candidate
+ * advice + hidden backend search. Nothing is ever deleted
+ * on an advice ask; an explicit delete order first shows
+ * the exact extra copies and needs permission, and only an
+ * approved rerun moves extras (never the kept copy) to the
+ * Recycle Bin/trash, re-hashing each file first. */
+function isDuplicateFilesRequest(text) {
+  const t = String(text || "").toLowerCase();
+  return /\b(duplicate|duplicates|do do copies|do copies|ek jaisi files|same files|identical files|copy files)\b/.test(t)
+    && /\b(file|files|document|documents|tasveer|tasveeren|photo|photos|downloads|desktop|pictures|pc|computer)\b/.test(t);
+}
+/** Explicit delete ORDER, not advice: "duplicate files delete
+ *  karo" yes; "konsi delete karna safe hai / which duplicates
+ *  are safe to delete / delete kese karun" no. */
+function duplicateDeleteOrder(text) {
+  const t = String(text || "").toLowerCase();
+  if (!/\b(delete|hatao|remove|erase|trash)\b/.test(t)) return false;
+  if (/\b(konsi|kaun si|which|safe hai|safe hain|safe to|kese|kaise|how|batao|advice|karna chahiye|karun ya|should i)\b/.test(t)) return false;
+  return /\b(delete|hatao|remove|erase)\b[^.]*\b(karo|kar do|kardo|kar dein|please)\b/.test(t)
+    || /^(delete|remove|erase)\b/.test(t.trim());
+}
+function hashFileSync(full) {
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(full, "r");
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0)
+      hash.update(buf.subarray(0, n));
+  } finally { fs.closeSync(fd); }
+  return hash.digest("hex");
+}
+/** Which copy to keep: a real home folder beats Downloads,
+ *  an original name beats " (1)"/"copy", then the oldest. */
+function duplicateKeepRank(f) {
+  const folderRank = { Documents: 0, Desktop: 1, Pictures: 2, Downloads: 3 }[f.dir] ?? 4;
+  const copyName = /\(\d+\)|\bcopy\b| - copy/i.test(f.name) ? 1 : 0;
+  return [copyName, folderRank, f.mtime];
+}
+/** Bounded read-only scan of the four user folders. Only
+ *  same-size files are hashed (size alone never proves a
+ *  duplicate); hashing is capped and any cap hit is said
+ *  plainly instead of claiming a complete scan. */
+function duplicateFiles(home) {
+  const roots = ["Downloads", "Documents", "Desktop", "Pictures"];
+  const found = [];
+  let scannedFolders = 0;
+  const skip = new Set(["node_modules", ".git", "__pycache__"]);
+  const walk = (dir, root, depth) => {
+    if (depth > 5 || found.length >= 20000) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    scannedFolders++;
+    for (const e of entries) {
+      if (e.name.startsWith(".") || skip.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full, root, depth + 1); continue; }
+      if (!e.isFile()) continue;
+      try {
+        const st = fs.statSync(full);
+        if (st.size > 0) found.push({ name: e.name, dir: root, full,
+          rel: path.relative(path.join(home, root), full),
+          size: st.size, mtime: st.mtimeMs });
+      } catch { /* unreadable file: skip, never invent */ }
+    }
+  };
+  for (const root of roots) {
+    const dir = path.join(home, root);
+    if (fs.existsSync(dir)) walk(dir, root, 0);
+  }
+  const bySize = new Map();
+  for (const f of found) {
+    if (!bySize.has(f.size)) bySize.set(f.size, []);
+    bySize.get(f.size).push(f);
+  }
+  const MAX_HASH_FILES = 2000, MAX_HASH_BYTES = 4 * 1024 * 1024 * 1024;
+  let hashed = 0, hashedBytes = 0, truncated = false;
+  const byHash = new Map();
+  // Largest same-size sets first, so a cap hit still covers
+  // the copies wasting the most space.
+  const candidates = [...bySize.values()].filter((g) => g.length > 1)
+    .sort((a, b) => b[0].size - a[0].size).flat();
+  for (const f of candidates) {
+    if (hashed >= MAX_HASH_FILES || hashedBytes + f.size > MAX_HASH_BYTES) {
+      truncated = true; continue;
+    }
+    try { f.hash = hashFileSync(f.full); } catch { continue; }
+    hashed++; hashedBytes += f.size;
+    if (!byHash.has(f.hash)) byHash.set(f.hash, []);
+    byHash.get(f.hash).push(f);
+  }
+  const groups = [...byHash.entries()]
+    .filter(([, g]) => g.length > 1)
+    .map(([hash, g]) => {
+      const files = g.slice().sort((a, b) => {
+        const ra = duplicateKeepRank(a), rb = duplicateKeepRank(b);
+        return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
+      });
+      return { hash, size: files[0].size, files,
+        keep: files[0], extras: files.slice(1),
+        wasted: files[0].size * (files.length - 1) };
+    })
+    .sort((a, b) => b.wasted - a.wasted);
+  return { total: found.length, scannedFolders, hashed, truncated,
+    groups, wasted: groups.reduce((s, g) => s + g.wasted, 0),
+    extraCount: groups.reduce((s, g) => s + g.extras.length, 0) };
+}
+function duplicateMessage(result, urdu) {
+  const say = (en, ur) => en;
+  if (!result.groups.length)
+    return say(`No duplicate files found — ${result.total} files checked in Downloads, Documents, Desktop and Pictures, ${result.hashed} same-size files hash-checked (SHA-256). Nothing was deleted.${result.truncated ? " The hash cap was hit, so very large same-size sets were not all checked." : ""}`,
+      `Koi duplicate file nahi mili — Downloads, Documents, Desktop aur Pictures mein ${result.total} files check ki, ${result.hashed} same-size files hash (SHA-256) se verify ki. Kuch delete nahi kiya.${result.truncated ? " Hash ki hadd aa gayi thi, is liye bohat bari same-size files sab check nahi hui." : ""}`);
+  const shown = result.groups.slice(0, 10);
+  const lines = shown.map((g, i) => {
+    const copies = g.files.map((f) =>
+      `${f === g.keep ? say("keep", "rakho") : say("delete candidate", "delete candidate")}: ${f.name} (${f.dir}${f.rel !== f.name ? `/${path.dirname(f.rel)}` : ""}, ${new Date(f.mtime).toISOString().slice(0, 10)})`).join("; ");
+    return `${i + 1}. ${humanBytes(g.size)} x ${g.files.length} — ${copies}`;
+  });
+  const more = result.groups.length > shown.length
+    ? say(`\n…and ${result.groups.length - shown.length} more duplicate group(s).`,
+        `\n…aur ${result.groups.length - shown.length} duplicate group(s) bhi hain.`) : "";
+  return say(`Found ${result.groups.length} duplicate group(s), ${result.extraCount} extra cop${result.extraCount === 1 ? "y" : "ies"} wasting ${humanBytes(result.wasted)} — hash-verified identical (SHA-256), ${result.total} files checked, nothing deleted:\n${lines.join("\n")}${more}\nSafe way: keep the marked copy, the extras are delete candidates only after you confirm — I will never delete them without your permission, and then only to the Recycle Bin so they can be restored.${result.truncated ? " The hash cap was hit, so very large same-size sets were not all checked." : ""}`,
+    `${result.groups.length} duplicate group(s) mile, ${result.extraCount} extra copies ${humanBytes(result.wasted)} jagah le rahi hain — hash (SHA-256) se pakka ek jaisi hain, ${result.total} files check ki, kuch delete nahi kiya:\n${lines.join("\n")}${more}\nSafe tareeqa: jo copy "rakho" likhi hai wo rakho, baqi delete candidates hain sirf tumhari ijazat ke baad — baghair ijazat kabhi delete nahi karunga, aur ijazat mile to bhi Recycle Bin mein jayengi taake wapas aa saken.${result.truncated ? " Hash ki hadd aa gayi thi, is liye bohat bari same-size files sab check nahi hui." : ""}`);
+}
+/** Move ONE extra copy to Recycle Bin/trash (approved rerun
+ *  only). Fixed argv commands; the path is data, escaped for
+ *  the one script form Windows needs. */
+async function trashDuplicateExtra(file, platform, deps) {
+  if (typeof deps.trashFile === "function") {
+    try { await deps.trashFile(file.full); return !fs.existsSync(file.full); }
+    catch { return false; }
+  }
+  let r;
+  if (platform === "win32") {
+    const esc = file.full.replace(/'/g, "''");
+    r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${esc}', 'OnlyErrorDialogs', 'SendToRecycleBin')`], 30000);
+  } else if (platform === "darwin") {
+    r = await run("osascript", ["-e",
+      `tell application "Finder" to delete POSIX file "${file.full.replace(/"/g, '\\"')}"`], 30000);
+  } else {
+    r = await run("gio", ["trash", file.full], 30000);
+  }
+  return r.ok && !fs.existsSync(file.full);
+}
+
+
+/** Unused-apps intent (Zain PC 3.20.76 screenshot, out-of-box
+ * prompt never given before: "Mere PC ki wo apps batao jo 6
+ * mahine se use nahi hui, internet par dekho unko band karne
+ * se PC tez hoga ya nahi" — Kelik gave up: "Ye nahi ho saka
+ * yar"). This is a READ-ONLY check + advice: installed apps
+ * with last-used evidence, then backend search on whether
+ * disabling/uninstalling unused apps speeds a PC up. The
+ * hypothetical "band karne se tez hoga ya nahi" is a question,
+ * never a close/uninstall order; an explicit uninstall order
+ * with no advice ask stays on the dangerous path. */
+function isUnusedAppsRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (!/\b(apps?|programs?|software)\b/.test(t)) return false;
+  return /\b(unused|not used|never used|use nahi|use nhi|istemaal nahi|chalai nahi|chalaya nahi|kholi nahi|khola nahi|last used|aakhri baar|akhri bar)\b/.test(t)
+    || (/\b(mahine|mahina|months?|saal|years?)\b/.test(t)
+      && /\b(use|istemaal|chalai|chalaya|kholi|khola|open)\b/.test(t)
+      && /\b(nahi|nhi|not|never)\b/.test(t));
+}
+function unusedMonthsFrom(request) {
+  const t = String(request || "").toLowerCase();
+  const m = t.match(/\b(\d{1,2})\s*(mahine|mahina|months?)\b/);
+  if (m) return Math.max(1, Math.min(60, Number(m[1])));
+  const y = t.match(/\b(\d{1,2})\s*(saal|years?)\b/);
+  if (y) return Math.max(1, Math.min(60, Number(y[1]) * 12));
+  if (/\b(ek saal|one year|1 saal)\b/.test(t)) return 12;
+  return 6;
+}
+/** Fixed read-only scripts only — user/search text never
+ *  enters them. Apps: uninstall entries (name, install date,
+ *  size KB, icon exe). Usage evidence: Prefetch file times
+ *  (exe last-run, may need admin — empty is said plainly) and
+ *  Recent shortcut times. Startup: names only, so advice can
+ *  tell boot-speed apps from disk-space-only apps. */
+const UNUSED_APPS_SCRIPTS = {
+  apps: "Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } | ForEach-Object { $icon=($_.DisplayIcon -replace ',.*$','').Trim('\"'); \"APP|$($_.DisplayName)|$($_.InstallDate)|$($_.EstimatedSize)|$icon\" } | Select-Object -First 300",
+  usage: "Get-ChildItem 'C:\\Windows\\Prefetch' -Filter *.pf -ErrorAction SilentlyContinue | ForEach-Object { \"PREFETCH|$($_.Name)|$($_.LastWriteTime.ToString('yyyy-MM-dd'))\" } | Select-Object -First 300; Get-ChildItem \"$env:APPDATA\\Microsoft\\Windows\\Recent\" -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { \"RECENT|$($_.BaseName)|$($_.LastWriteTime.ToString('yyyy-MM-dd'))\" } | Select-Object -First 200",
+  startup: "Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | ForEach-Object { \"STARTUP|$($_.Name)\" } | Select-Object -First 60",
+};
+function parseUnusedAppsLines(stdout) {
+  const apps = [], prefetch = [], recent = [], startup = [];
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const parts = line.split("|");
+    const kind = (parts[0] || "").trim();
+    if (kind === "APP" && parts[1]) {
+      const rawDate = (parts[2] || "").trim();
+      const iso = /^\d{8}$/.test(rawDate)
+        ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : "";
+      const iconExe = ((parts[4] || "").split(/[\\/]/).pop() || "").trim().toLowerCase();
+      apps.push({ name: parts[1].trim(), installDate: iso || null,
+        sizeKb: Number(parts[3]) || 0, exe: iconExe.endsWith(".exe") ? iconExe : "" });
+    } else if (kind === "PREFETCH" && parts[1]) {
+      // CHROME.EXE-1234ABCD.pf -> chrome.exe, last run date.
+      const exe = parts[1].replace(/-[0-9A-F]+\.pf$/i, "").trim().toLowerCase();
+      if (exe) prefetch.push({ exe, date: (parts[2] || "").trim() || null });
+    } else if (kind === "RECENT" && parts[1]) {
+      recent.push({ name: parts[1].trim(), date: (parts[2] || "").trim() || null });
+    } else if (kind === "STARTUP" && parts[1]) {
+      startup.push(parts[1].trim());
+    }
+  }
+  return { apps, prefetch, recent, startup };
+}
+const appTokens = (name) => String(name || "").toLowerCase()
+  .replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+  .filter((w) => w.length >= 4 && !/^(microsoft|windows|update|setup|install|version|edition|software|application)$/.test(w));
+/** Classify installed apps against the unused window using
+ *  only evidence actually read — never invent a last-used
+ *  date. Buckets: unused (last-used evidence older than the
+ *  window), likelyUnused (installed before the window, no
+ *  usage evidence found), recentlyUsed/recentlyInstalled
+ *  (excluded), unknown (no date, no evidence — counted, not
+ *  claimed unused). */
+function classifyUnusedApps(parsed, months, nowMs) {
+  const cutoff = (nowMs || Date.now()) - months * 30.44 * 86400000;
+  const seen = new Set();
+  const out = { months, cutoff, unused: [], likelyUnused: [],
+    recentlyUsed: 0, recentlyInstalled: 0, unknown: 0, total: 0,
+    startupNames: parsed.startup || [] };
+  const startupTokens = new Set(out.startupNames.flatMap(appTokens));
+  for (const app of parsed.apps || []) {
+    const key = app.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key); out.total++;
+    let lastUsed = null, evidence = "";
+    if (app.exe) {
+      for (const pf of parsed.prefetch || [])
+        if (pf.exe === app.exe && pf.date && (!lastUsed || pf.date > lastUsed)) {
+          lastUsed = pf.date; evidence = "prefetch";
+        }
+    }
+    if (!lastUsed) {
+      const tokens = appTokens(app.name);
+      for (const rc of parsed.recent || []) {
+        const rcTokens = new Set(appTokens(rc.name));
+        if (tokens.some((w) => rcTokens.has(w)) && rc.date
+            && (!lastUsed || rc.date > lastUsed)) {
+          lastUsed = rc.date; evidence = "recent shortcut";
+        }
+      }
+    }
+    const inStartup = appTokens(app.name).some((w) => startupTokens.has(w));
+    const row = { ...app, lastUsed, evidence, inStartup };
+    const lastMs = lastUsed ? Date.parse(lastUsed) : NaN;
+    const installMs = app.installDate ? Date.parse(app.installDate) : NaN;
+    if (Number.isFinite(lastMs)) {
+      if (lastMs < cutoff) out.unused.push(row); else out.recentlyUsed++;
+    } else if (Number.isFinite(installMs)) {
+      if (installMs < cutoff) out.likelyUnused.push(row);
+      else out.recentlyInstalled++;
+    } else out.unknown++;
+  }
+  const byOldest = (a, b) => String(a.lastUsed || a.installDate || "")
+    .localeCompare(String(b.lastUsed || b.installDate || ""));
+  out.unused.sort(byOldest); out.likelyUnused.sort(byOldest);
+  return out;
+}
+function unusedAppsMessage(result, urdu) {
+  const say = (en, ur) => en;
+  const advice = (a) => a.inStartup
+    ? say("it starts with Windows, so disabling it at startup can make boot faster",
+        "ye Windows ke sath start hoti hai, startup se band karne se PC jaldi on ho sakta hai")
+    : say("it does not run at startup, so removing it frees disk space but will not really speed the PC up",
+        "ye startup mein nahi chalti, hatane se sirf disk jagah khali hogi, PC khaas tez nahi hoga");
+  const size = (a) => a.sizeKb ? `, ${humanBytes(a.sizeKb * 1024)}` : "";
+  const lines = [];
+  const shownUnused = result.unused.slice(0, 15);
+  const shownLikely = result.likelyUnused.slice(0, Math.max(0, 15 - shownUnused.length));
+  if (shownUnused.length) {
+    lines.push(say(`Apps not used in ${result.months} months (last-used evidence read from this PC):`,
+      `${result.months} mahine se use na hone wali apps (aakhri use ka saboot is PC se parha):`));
+    shownUnused.forEach((a, i) => lines.push(
+      `${i + 1}. ${a.name} — ${say("last used", "aakhri use")} ${a.lastUsed}${size(a)}; ${advice(a)}`));
+  }
+  if (shownLikely.length) {
+    lines.push(say(`Likely unused (installed before ${result.months} months ago, no usage evidence found — Windows does not record every launch, so check before removing):`,
+      `Shayad use nahi hui (${result.months} mahine se pehle installed, use ka koi saboot nahi mila — Windows har launch record nahi karta, hatane se pehle check kar lo):`));
+    shownLikely.forEach((a, i) => lines.push(
+      `${i + 1}. ${a.name} — installed ${a.installDate}${size(a)}; ${advice(a)}`));
+  }
+  if (!shownUnused.length && !shownLikely.length)
+    lines.push(say(`No app looks unused for ${result.months} months out of ${result.total} installed apps checked.`,
+      `${result.total} installed apps check ki, koi bhi ${result.months} mahine se unused nahi lagi.`));
+  const anyStartup = [...result.unused, ...result.likelyUnused].some((a) => a.inStartup);
+  lines.push(say(
+    `Checked ${result.total} installed apps; ${result.recentlyUsed} used recently, ${result.recentlyInstalled} installed recently, ${result.unknown} with no date or usage record (not claimed unused). Nothing was disabled or uninstalled. ${anyStartup ? "Only the startup ones above can affect speed; the rest only free disk space." : "None of these run at startup, so removing them frees disk space but should not be expected to speed the PC up."}`,
+    `Kul ${result.total} installed apps check ki; ${result.recentlyUsed} haal mein use hui, ${result.recentlyInstalled} haal mein installed, ${result.unknown} ki date/use record nahi mila (unko unused nahi kaha). Kuch band ya uninstall nahi kiya. ${anyStartup ? "Sirf startup wali apps speed par asar dal sakti hain; baqi sirf disk jagah khali karengi." : "In mein se koi startup mein nahi chalti, is liye hatane se sirf disk jagah khali hogi, PC tez hone ki umeed na rakho."}`));
+  return lines.join("\n");
+}
+async function unusedAppsInfo(platform, months, nowMs) {
+  if (platform !== "win32")
+    return { result: null, via: "installed-app usage evidence is Windows-only in Kelik right now" };
+  const [appsR, usageR, startupR] = await Promise.all([
+    psLines(UNUSED_APPS_SCRIPTS.apps, 30000),
+    psLines(UNUSED_APPS_SCRIPTS.usage, 30000),
+    psLines(UNUSED_APPS_SCRIPTS.startup, 30000)]);
+  const parsed = parseUnusedAppsLines(
+    [appsR.stdout, usageR.stdout, startupR.stdout].join("\n"));
+  if (!parsed.apps.length)
+    return { result: null, via: `uninstall entries unreadable (apps ${appsR.ok ? "ok" : "failed"}, usage ${usageR.ok ? "ok" : "failed"}, startup ${startupR.ok ? "ok" : "failed"})` };
+  const result = classifyUnusedApps(parsed, months, nowMs);
+  const via = `read-only uninstall entries (${result.total} apps), prefetch ${parsed.prefetch.length} + recent ${parsed.recent.length} usage records, startup ${parsed.startup.length} names`;
+  return { result, via };
+}
+
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
   if (SECRET.test(t)) return { op: "refuse", reason: "Kelik never reads or types passwords/codes in the terminal." };
   if (FORBIDDEN.test(t)) return { op: "refuse", reason: "Registry/admin/disk-format work is not done by Kelik — too risky." };
+  // Duplicate files + safe-delete advice is a read-only hash
+  // scan, never the dangerous delete op: "konsi delete karna
+  // safe hai" asks WHICH are safe, it does not order a delete
+  // (Zain PC 3.20.76). An explicit delete order also lands
+  // here — the op shows the exact extras, asks permission,
+  // and only an approved rerun trashes extras.
+  if (isDuplicateFilesRequest(t))
+    return { op: "duplicate-files", label: "Find duplicate files and safe-delete advice" };
   // Oldest-files + archive/keep advice is read-only advice,
   // never the generic newest-first list and never a delete:
   // "sab se purani 5 files dhoondo, internet par dekho archive
@@ -482,6 +810,15 @@ function classifyPcTask(request) {
       && !(/\b(delete|hatao|remove|erase|archive karo|archive kar do|move karo|move kar do)\b/.test(t)
         && !/\b(batao|konsi|kaun si|which|advice|rakhun|rakhu|keep|kese|kaise|how)\b/.test(t)))
     return { op: "oldest-files", label: "Find oldest files and archive advice" };
+  // Unused apps + speed advice is read-only, never a close/
+  // uninstall: "unko band karne se PC tez hoga ya nahi" is a
+  // hypothetical question (Zain PC 3.20.76 gave up entirely).
+  // An explicit uninstall/delete order with no advice ask
+  // stays on the dangerous paths below.
+  if (isUnusedAppsRequest(t)
+      && !(/\b(uninstall|delete|hatao|remove|erase)\b/.test(t)
+        && !/\b(batao|konsi|kaun si|which|advice|hoga ya nahi|tez|speed|kese|kaise|how|internet|online)\b/.test(t)))
+    return { op: "unused-apps", label: "Find unused apps and speed advice" };
   if (/\b(delete|hatao|remove|erase)\b/.test(t) && /\b(files?|folders?|photos?|tasveer|documents?)\b/.test(t))
     return { op: "delete-file", dangerous: true, label: "Delete a file (Recycle Bin/trash, restorable)" };
   if (/\b(install|uninstall)\b/.test(t)) return { op: "install", dangerous: true, label: "Install/uninstall a program" };
@@ -929,7 +1266,17 @@ function wantsOnlinePart(request) {
     // too (Zain PC 3.20.73: local list ok, internet half
     // missing, skill saved on the partial task).
     || (/\b(largest|biggest|sab se bari|sabse bari|bari files|badi files)\b/.test(t)
-        && /\b(sambhal|manage|safe|archive|backup|rakhun|rakhu|keep|delete karun|space|jagah khali|free up)\b/.test(t));
+        && /\b(sambhal|manage|safe|archive|backup|rakhun|rakhu|keep|delete karun|space|jagah khali|free up)\b/.test(t))
+    // Unused apps + "band karne se PC tez hoga ya nahi" is
+    // combined too: local app evidence + hidden backend
+    // search on disabling/uninstalling vs speed.
+    || (isUnusedAppsRequest(t)
+        && /\b(tez|speed|slow|band karne|uninstall|disable|startup|faster)\b/.test(t))
+    // Duplicate files + which are safe to delete is combined
+    // too: local hash scan + hidden backend search, generic
+    // query only (file names never leave the PC).
+    || (isDuplicateFilesRequest(t)
+        && /\b(safe|delete|internet|online|rakhun|rakhu|keep|konsi|kaun si|which)\b/.test(t));
 }
 /** Query from non-private facts only — by construction the
  *  SSID/BSSID/IP can never be in it. */
@@ -944,6 +1291,12 @@ function onlineQueriesFor(op, facts) {
   if (op === "largest-files" || op === "disk-and-largest-files")
     return ["how to safely manage large files on Windows free up disk space backup verify before deleting",
       "large files cleanup best practices archive verify copy before deleting installers"];
+  if (op === "duplicate-files")
+    return ["how to safely delete duplicate files keep one copy verify hash before deleting recycle bin",
+      "duplicate file cleanup best practices keep original verify identical checksum before deleting copies"];
+  if (op === "unused-apps")
+    return ["does uninstalling unused programs speed up Windows PC or only free disk space startup programs impact",
+      "disabling startup programs vs uninstalling unused apps Windows performance difference"];
   if (op === "gpu-info" && facts && facts.name) {
     const name = String(facts.name).replace(/[^a-z0-9 .()-]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 80);
     if (name) return [`${name} latest driver version release date official`,
@@ -1091,8 +1444,8 @@ async function runPcTaskInner(request, deps = {}) {
         "ip-info": "Check this PC's IP address",
         "battery-health": "Check battery health",
         "hardware-info": "Check PC hardware readiness" }[learnedOp] || "PC task" };
-  const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|kitna|konsa|purana|mera|mere|meri|hai)\b/i.test(request);
-  const say = (en, ur) => (urdu ? ur : en);
+  const urdu = false;
+  const say = (en, ur) => en;
   if (task.op === "refuse") return { ok: false, message: task.reason, verification: { verified: true, evidence: "refused before any command ran" } };
   if (task.dangerous && !deps.approved) {
     log({ request, op: task.op, result: "permission-asked" });
@@ -1104,6 +1457,63 @@ async function runPcTaskInner(request, deps = {}) {
   let result;
   try {
     switch (task.op) {
+      case "duplicate-files": {
+        const found = duplicateFiles(home);
+        const hashOk = found.groups.every((g) =>
+          g.files.every((f) => f.hash === g.hash && f.size === g.size));
+        let message = duplicateMessage(found, urdu);
+        let ok = hashOk;
+        let evidence = `read-only scan of ${found.scannedFolders} folders in Downloads/Documents/Desktop/Pictures, ${found.total} files, ${found.hashed} same-size files SHA-256 hashed, ${found.groups.length} duplicate group(s), ${found.extraCount} extra copies, ${humanBytes(found.wasted)} wasted${found.truncated ? ", hash cap hit (said plainly)" : ""}; hash equality verified`;
+        const deleteOrder = duplicateDeleteOrder(request);
+        if (deleteOrder && found.extraCount > 0 && !deps.approved) {
+          // Explicit order: show exact extras, delete NOTHING
+          // until permission. Approved rerun does the trash.
+          result = { ok: false, needsPermission: true, dangerous: true,
+            label: "Delete duplicate extra copies (Recycle Bin, restorable)",
+            message: `${message}\n${say("Delete these extra copies? Allow it on the card and I will move only the marked extras to the Recycle Bin — the kept copies stay.",
+              "Ye extra copies delete karun? Card par Allow karo, sirf nishan lagi extra copies Recycle Bin mein jayengi — rakhi hui copies wahin rahengi.")}`,
+            groups: found.groups,
+            verification: { verified: true, evidence: `${evidence}; explicit delete order held for permission, nothing deleted` } };
+          break;
+        }
+        if (deleteOrder && found.extraCount > 0 && deps.approved) {
+          // Approved: re-hash each extra first (file may have
+          // changed since the scan), trash only still-identical
+          // extras, never the kept copy, verify each is gone.
+          let trashed = 0, skipped = 0;
+          for (const g of found.groups) {
+            for (const extra of g.extras.slice(0, 100)) {
+              let stillSame = false;
+              try { stillSame = fs.existsSync(extra.full)
+                && fs.statSync(extra.full).size === g.size
+                && hashFileSync(extra.full) === g.hash
+                && fs.existsSync(g.keep.full); } catch { stillSame = false; }
+              if (!stillSame) { skipped++; continue; }
+              if (await trashDuplicateExtra(extra, platform, deps)) trashed++;
+              else skipped++;
+            }
+          }
+          ok = trashed > 0 && skipped === 0;
+          message = `${message}\n${say(`Moved ${trashed} extra cop${trashed === 1 ? "y" : "ies"} to the Recycle Bin (restorable); kept copies untouched.${skipped ? ` ${skipped} could not be moved or had changed, so they were left alone.` : ""}`,
+            `${trashed} extra copies Recycle Bin mein bhej di (wapas aa sakti hain); rakhi hui copies ko hath nahi lagaya.${skipped ? ` ${skipped} nahi ja sakin ya badal chuki thin, is liye chor di.` : ""}`)}`;
+          evidence = `${evidence}; approved delete: ${trashed} extras re-hashed identical then trashed and verified gone, ${skipped} skipped`;
+          result = { ok, partial: skipped > 0, message, groups: found.groups,
+            verification: { verified: ok, evidence } };
+          break;
+        }
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("duplicate-files", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = ok && online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message, groups: found.groups,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message, groups: found.groups,
+            verification: { verified: ok, evidence } };
+        }
+        break;
+      }
       case "oldest-files": {
         const found = oldestFiles(request, home);
         const sorted = found.files.every((f, i) => i === 0 || found.files[i - 1].mtime <= f.mtime);
@@ -1171,6 +1581,38 @@ async function runPcTaskInner(request, deps = {}) {
             verification: { verified: ok, evidence } };
         } else {
           result = { ok, message: parts.join(" "), files: found.files,
+            verification: { verified: ok, evidence } };
+        }
+        break;
+      }
+      case "unused-apps": {
+        const months = unusedMonthsFrom(request);
+        const found = await unusedAppsInfo(platform, months, deps.now);
+        if (!found.result) {
+          result = { ok: false, noRetry: platform !== "win32",
+            message: platform !== "win32"
+              ? say("That check is Windows-only in Kelik right now.", "Ye check abhi sirf Windows par hai.")
+              : say("I could not read the installed apps on this PC, so I won't guess which are unused.",
+                  "Is PC ki installed apps nahi parh saka, is liye konsi unused hain andazay se nahi bataunga."),
+            verification: { verified: false, evidence: found.via } };
+          break;
+        }
+        const r = found.result;
+        let message = unusedAppsMessage(r, urdu);
+        let ok = true;
+        let evidence = `${found.via}; window ${months} months; unused ${r.unused.length}, likely ${r.likelyUnused.length}, recent-used ${r.recentlyUsed}, recent-installed ${r.recentlyInstalled}, unknown ${r.unknown}; nothing disabled or uninstalled`;
+        // Combined half: speed question checked online with a
+        // generic query only — app names never leave the PC.
+        // Search failure = partial, never done.
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("unused-apps", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message, apps: r,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message, apps: r,
             verification: { verified: ok, evidence } };
         }
         break;
@@ -1534,4 +1976,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage };

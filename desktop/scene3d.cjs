@@ -140,7 +140,7 @@ function verifyScene(cfg, html) {
   return { ok: missing.length === 0, missing };
 }
 const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const urdu = (t) => /\b(bana|banao|karo|chahiye|meri|mera|chhoti|choti|ghar|dukan|bazaar|raat|bagh|kamra|ki|ka|ke|ek)\b/i.test(t || "");
+const urdu = () => false;
 
 function parseScene(prompt) {
   const t = String(prompt || "").toLowerCase();

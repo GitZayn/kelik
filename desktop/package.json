@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.76",
+  "version": "3.20.77",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -36,6 +36,8 @@
       "error-recovery.cjs",
       "recovery-checkpoint.cjs",
       "self-heal.cjs",
+      "work-tabs.cjs",
+      "reels-watch.cjs",
       "auto-update.cjs",
       "learned-solutions.cjs",
       "overlay.cjs",

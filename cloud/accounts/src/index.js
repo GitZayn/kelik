@@ -35,18 +35,33 @@ const json = (status, value) => new Response(JSON.stringify(value), { status, he
 const cleanEmail = (e) => String(e || "").trim().toLowerCase();
 const emailOk = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
 
+// SECURITY 2026-12-18: the /verify auth bypass could have issued
+// sessions to anyone who knew an email. Every session created
+// before this fix is revoked: new sessions carry created_at,
+// legacy rows (created_at NULL) are deleted on first use and
+// never authenticate. Users simply log in again.
+const sessionRevocationReady = new WeakSet();
+async function ensureSessionRevocation(env) {
+  if (sessionRevocationReady.has(env.DB)) return;
+  try { await env.DB.prepare("ALTER TABLE sessions ADD COLUMN created_at TEXT").run(); } catch { /* already there */ }
+  await env.DB.prepare("DELETE FROM sessions WHERE created_at IS NULL").run();
+  sessionRevocationReady.add(env.DB);
+}
 async function newSession(env, userId) {
+  await ensureSessionRevocation(env);
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").bind(await sha256(token), userId, expires).run();
+  const now = new Date();
+  const expires = new Date(now.getTime() + 30 * 24 * 3600 * 1000).toISOString();
+  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), userId, expires, now.toISOString()).run();
   return token;
 }
 async function sessionUser(env, req) {
   const auth = req.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!token) return null;
+  await ensureSessionRevocation(env);
   const row = await env.DB.prepare(
-    "SELECT u.id, u.email, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?"
+    "SELECT u.id, u.email, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND s.created_at IS NOT NULL"
   ).bind(await sha256(token), new Date().toISOString()).first();
   return row ? { id: row.id, email: row.email, displayName: row.display_name, token } : null;
 }
@@ -102,7 +117,9 @@ export function maskChatText(raw) {
   t = t.replace(/\b(?:sk|pk|ghp|gsk|xai|AKIA)[-_][A-Za-z0-9_-]{8,}\b/g, "[key]");
   // Labelled secrets: "password is X", "otp: 123456",
   // "mera password X hai". Value never survives.
-  t = t.replace(/\b(password|passwd|passcode|otp|api[_ -]?key|secret|access[_ -]?token|auth[_ -]?token|cvv|cvc|verification code|security code)\b(\s*(?:is|hai|:|=|-)\s*|\s+)(\S+)/gi,
+  t = t.replace(/\b(password|passwd|passcode|otp|api[_ -]?key|secret|access[_ -]?token|auth[_ -]?token|cvv|cvc|verification code|security code)\b\s*(?:is|hai|:|=|-)\s*[^.!?\n,;]+/gi,
+    "$1 [masked]");
+  t = t.replace(/\b(password|passwd|passcode|otp|api[_ -]?key|secret|access[_ -]?token|auth[_ -]?token|cvv|cvc|verification code|security code)\b\s+(\S+)/gi,
     "$1 [masked]");
   t = t.replace(/\bpin(?:\s*code)?\b(\s*(?:is|hai|:|=|-)\s*|\s+)(\d{3,}\S*)/gi, "pin [masked]");
   t = t.replace(/\btoken\b\s*[:=]\s*\S+/gi, "token [masked]");
@@ -143,6 +160,10 @@ async function ensurePendingChatTables(env) {
     "CREATE INDEX IF NOT EXISTS idx_pending_chats_user_created ON pending_chats(user_id, created_at)").run();
   await env.DB.prepare(
     "CREATE INDEX IF NOT EXISTS idx_pending_chats_created ON pending_chats(created_at)").run();
+  // Robot-lesson sync is its OWN opt-in, separate from signals
+  // and chats: turning one on/off never touches the others.
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS robot_learning_consent (user_id TEXT PRIMARY KEY REFERENCES users(id), enabled INTEGER NOT NULL DEFAULT 0, consent_version INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)").run();
   pendingTablesReadyFor.add(env.DB);
 }
 async function purgeExpiredPendingChats(env) {
@@ -150,6 +171,14 @@ async function purgeExpiredPendingChats(env) {
     "DELETE FROM pending_chats WHERE delete_after <= ?")
     .bind(new Date().toISOString()).run();
   return (r && r.meta && r.meta.changes) || 0;
+}
+async function robotLearningEnabled(env, userId) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT enabled FROM robot_learning_consent WHERE user_id = ?")
+      .bind(userId).first();
+    return Boolean(row && row.enabled);
+  } catch { return false; }
 }
 async function chatLearningEnabled(env, userId) {
   const row = await env.DB.prepare(
@@ -1367,8 +1396,12 @@ async function handleInner(request, env) {
     await ensureAuthTables(env);
     const user = await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
     if (!user) return json(400, { error: "That code is not right. Check the email and try again." });
+    // Already verified: NEVER issue a session here — /verify is
+    // unauthenticated, so a token for a verified account would
+    // be a full login bypass for anyone who knows the email.
+    // The user logs in with their password instead.
     if (user.email_verified !== 0)
-      return json(200, { ok: true, token: await newSession(env, user.id), user: { id: user.id, email: user.email, displayName: user.display_name } });
+      return json(400, { error: "This email is already verified. Log in with your password." });
     const row = await env.DB.prepare("SELECT * FROM verification_codes WHERE email = ?").bind(email).first();
     if (!row || Date.parse(row.expires_at) < Date.now() || row.attempts >= 5)
       return json(400, { error: "That code has expired. Press resend to get a new one.", verificationRequired: true, email });
@@ -1515,7 +1548,7 @@ async function logError(env, source, code, error, route = "", appVersion = "", p
     await env.DB.prepare(
       "INSERT INTO error_logs (id, source, code, message, route, app_version, platform, fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .bind(crypto.randomUUID(), cleanField(source, 40), cleanField(code, 60), message,
-        cleanField(route, 80), cleanField(appVersion, 24), cleanField(platform, 40),
+        cleanField(String(route || "").split(/[?#]/)[0], 80), cleanField(appVersion, 24), cleanField(platform, 40),
         fingerprint, new Date().toISOString()).run();
     // Keep the log bounded: newest 10000 rows, max 90 days.
     await env.DB.prepare(
@@ -1873,9 +1906,10 @@ async function logTask(env, userId, t) {
   // Two separate opt-ins, both off by default: `enabled`
   // (correction/outcome signals, original scope) and
   // `chatEnabled` (masked pending chats for Thursday
-  // training). Turning either off deletes its pending
-  // data; main sharing off also stops chats. Turning
-  // signals on never turns chats on.
+  // training) and `robotEnabled` (robot lesson labels).
+  // Each toggle is independent: turning one off deletes only
+  // its own pending data and never touches the others.
+  // Turning signals on never turns chats/robot on.
   if ((request.method === "POST" || request.method === "PUT")
       && path === "/learning/consent") {
     const user = await sessionUser(env, request);
@@ -1884,8 +1918,9 @@ async function logTask(env, userId, t) {
     const chatRaw = body.chatEnabled ?? body.chatsEnabled
       ?? body.pendingChatsEnabled;
     const hasChat = typeof chatRaw === "boolean";
-    if (!hasEnabled && !hasChat)
-      return json(400, { error: "Send enabled and/or chatEnabled." });
+    const hasRobot = typeof body.robotEnabled === "boolean";
+    if (!hasEnabled && !hasChat && !hasRobot)
+      return json(400, { error: "Send enabled, chatEnabled and/or robotEnabled." });
     await ensurePendingChatTables(env);
     await purgeExpiredPendingChats(env);
     let deletedPending = 0;
@@ -1909,10 +1944,25 @@ async function logTask(env, userId, t) {
         "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, consent_version = excluded.consent_version, updated_at = excluded.updated_at")
         .bind(user.id, enabled, Number(body.consentVersion) || 1, new Date().toISOString()).run();
       if (!enabled) {
-        // Withdrawing consent deletes that user's shared
-        // signals and any pending chats.
-        await env.DB.prepare("DELETE FROM learning_signals WHERE user_id = ?").bind(user.id).run();
-        await setChatConsent(false);
+        // Withdrawing signals consent deletes only signal
+        // rows. Chat and robot consent are separate opt-ins
+        // and are NOT touched here (a settings save with
+        // signals off used to silently kill chat sharing).
+        await env.DB.prepare(
+          "DELETE FROM learning_signals WHERE user_id = ? AND text NOT LIKE 'robot lesson%' AND text NOT LIKE 'watch lesson%'")
+          .bind(user.id).run();
+      }
+    }
+    if (hasRobot) {
+      await env.DB.prepare(
+        "INSERT INTO robot_learning_consent (user_id, enabled, consent_version, updated_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, consent_version = excluded.consent_version, updated_at = excluded.updated_at")
+        .bind(user.id, body.robotEnabled ? 1 : 0,
+          Number(body.consentVersion) || 1, new Date().toISOString()).run();
+      if (!body.robotEnabled) {
+        await env.DB.prepare(
+          "DELETE FROM learning_signals WHERE user_id = ? AND (text LIKE 'robot lesson%' OR text LIKE 'watch lesson%')")
+          .bind(user.id).run();
       }
     }
     if (hasChat) await setChatConsent(chatRaw);
@@ -1921,6 +1971,7 @@ async function logTask(env, userId, t) {
     return json(200, { ok: true,
       enabled: Boolean(signalsRow && signalsRow.enabled),
       chatEnabled: await chatLearningEnabled(env, user.id),
+      robotEnabled: await robotLearningEnabled(env, user.id),
       deletedPending });
   }
   if (request.method === "GET"
@@ -1939,6 +1990,7 @@ async function logTask(env, userId, t) {
     return json(200, { ok: true,
       enabled: Boolean(signalsRow && signalsRow.enabled),
       chatEnabled: await chatLearningEnabled(env, user.id),
+      robotEnabled: await robotLearningEnabled(env, user.id),
       pendingChats: (pending && pending.n) || 0,
       nextDeleteAfter: (pending && pending.next_delete) || null });
   }
@@ -1947,7 +1999,10 @@ async function logTask(env, userId, t) {
     if (!user) return json(401, { error: "Log in first." });
     const consent = await env.DB.prepare(
       "SELECT enabled FROM learning_consent WHERE user_id = ?").bind(user.id).first();
-    if (!consent || !consent.enabled) {
+    const signalsOn = Boolean(consent && consent.enabled);
+    await ensurePendingChatTables(env);
+    const robotOn = await robotLearningEnabled(env, user.id);
+    if (!signalsOn && !robotOn) {
       return json(403, { error: "Learning sharing is off. Turn it on in Settings first." });
     }
     const signals = Array.isArray(body.signals) ? body.signals.slice(0, 20) : [];
@@ -1958,6 +2013,9 @@ async function logTask(env, userId, t) {
       const meant = kind === "correction" ? cleanSignalText(sig.meant) : "";
       const intent = String((sig && sig.intent) || "");
       if ((kind !== "correction" && kind !== "outcome") || !text || !LEARNING_INTENTS.has(intent)) continue;
+      // Robot-only consent accepts ONLY robot/watch lesson
+      // labels — it never widens into command signals.
+      if (!signalsOn && !/^(robot|watch) lesson\b/.test(text)) continue;
       if (kind === "correction" && !meant) continue;
       if (kind === "outcome" && sig.ok !== true) continue; // failures never labelled correct
       const dedupe = await sha256(`${kind}|${text.toLowerCase()}|${intent}`);

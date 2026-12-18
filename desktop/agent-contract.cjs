@@ -74,7 +74,7 @@ async function runAgent(req, executor) {
   const irreversible = IRREVERSIBLE.test(`${req.kind} ${req.label || ""} ${req.target || ""}`);
   if (irreversible && seen.has(fp))
     return normalizeResult(v.agent, { ok: false, duplicate: true,
-      message: "Ye kaam pehle ho chuka hai ya chal raha hai — dobara karne se pehle halat check karo.",
+      message: "This was already done or is already running — check the current state before doing it again.",
       verification: { verified: false, evidence: `duplicate fingerprint ${fp} refused` } });
   if (irreversible) seen.set(fp, "in-flight");
   try {

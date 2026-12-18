@@ -4,7 +4,7 @@ Publishing is a manual step (Zain's). Nothing in this repo publishes
 automatically.
 
 Current status (2026-12-18): npm `latest` is **3.20.75**;
-this repo is **3.20.76** (local release prep, pending Zain's publish approval). Update this line —
+this repo is **3.20.77** (local release prep, pending Zain's publish approval). Update this line —
 and the matching status lines in README.md / llms.txt — at each
 publish, or they rot.
 
