@@ -27,6 +27,7 @@ const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createKelikDesktopServer, listenLocal } = require("./server.cjs");
+const { createAutoUpdater } = require("./auto-update.cjs");
 const { executePlan } = require("./execute.cjs");
 const { cleanUserAgent } = require("./browser-ua.cjs");
 const { createAgentHost } = require("./agent-host.cjs");
@@ -1681,6 +1682,7 @@ async function backendWebSearch(query) {
   if (!webAnswerMod || !webAnswerMod.answerFromWeb) return null;
   return webAnswerMod.answerFromWeb(query, {
     fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined,
+    compareSearch: true,
     mcpSearch: (q) => exaMcpSearch(q),
   });
 }
@@ -2158,7 +2160,17 @@ if (!gotLock) {
       const hearingDir = path.join(app.getPath("userData"), "hearing-engine");
       const brainMod = await loadAgentModule("brain.js");
       startScreenLearning();
+      // In-app auto-update: checks GitHub on start + every 6h,
+      // downloads the installer in the background; installing
+      // waits for the user's one tap in Settings (data preserved,
+      // installer only replaces program files, then relaunches).
+      const autoUpdater = createAutoUpdater({
+        currentVersion: kelikVersion(),
+        quitImpl: () => app.quit(),
+      });
+      autoUpdater.start();
       server = createKelikDesktopServer(voice, kelikVersion(), runApprovedPlan, {
+        autoUpdater,
         // Local log always; central copy only with sharing
         // consent + login (server re-checks both).
         onError: (code, e, route, token) => {
@@ -2348,7 +2360,7 @@ if (!gotLock) {
         // never be blocked by the knowledge-question gate: a
         // failed task searches the internet in the backend and
         // completes with the information found (Zain rule).
-        webAnswer: webAnswerMod ? async (text) => (webAnswerMod.isKnowledgeQuestion(text) || /^(how to|what is|who is)\b/i.test(String(text || "").trim())) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined, mcpSearch: (q) => exaMcpSearch(q) }) : null : undefined,
+        webAnswer: webAnswerMod ? async (text) => (webAnswerMod.isKnowledgeQuestion(text) || /^(how to|what is|who is)\b/i.test(String(text || "").trim())) ? webAnswerMod.answerFromWeb(text, { fetchImpl: net && net.fetch ? (url, init) => net.fetch(url, init) : undefined, compareSearch: true, mcpSearch: (q) => exaMcpSearch(q) }) : null : undefined,
         // Leads research: desktop search + live-check wiring
         // (leads-search.ts). Memory (given/rejected/replied/
         // do-not-contact) lives only in this PC's userData.

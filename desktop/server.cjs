@@ -27,6 +27,8 @@ const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
 const selfHeal = require("./self-heal.cjs");
+const videoEditing = require("./video-editing.cjs");
+const autoUpdate = require("./auto-update.cjs");
 const guardrails = require("./guardrails.cjs");
 // Secret-word workflow functions (set/change/evaluate) live
 // in workflow.cjs; require defensively so an older workflow
@@ -682,6 +684,46 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         return;
       }
       json(res, 404, { error: "unknown notifications route" }); return;
+    }
+    if (req.method === "POST" && req.url === "/api/video-editing/plan") {
+      readBody(req, (body) => {
+        try {
+          const d = JSON.parse(body || "{}");
+          const plan = videoEditing.buildEditPlan({ goal: d.goal || "", frames: d.frames || [],
+            audioSamples: d.audioSamples || [], duration: d.duration ?? null });
+          json(res, 200, { ok: true, plan, explanation: videoEditing.explainPlan(plan),
+            nextStep: videoEditing.nextEditorStep({ editor: plan.intent.editor,
+              stageIndex: d.stageIndex || 0, buttons: d.buttons || [], approved: d.approved === true }),
+            preview: d.preview ? videoEditing.verifyPreview(plan, d.preview) : null });
+        } catch (e) { json(res, 400, { error: String(e && e.message || e) }); }
+      }, 1048576);
+      return;
+    }
+    if (req.url.startsWith("/api/update")) {
+      // In-app auto-update: check GitHub, background download,
+      // one-tap install (explicit approved:true only — Kelik
+      // never installs by itself, data is never touched).
+      const updater = options.autoUpdater ||
+        (options.autoUpdater = autoUpdate.createAutoUpdater({ currentVersion: version || "0.0.0" }));
+      if (req.method === "GET" && req.url === "/api/update/status") {
+        json(res, 200, { ok: true, update: updater.status() }); return;
+      }
+      if (req.method === "POST") {
+        readBody(req, async (body) => {
+          let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+          try {
+            if (req.url === "/api/update/check") { json(res, 200, { ok: true, update: await updater.check() }); return; }
+            if (req.url === "/api/update/download") { json(res, 200, { ok: true, update: await updater.download() }); return; }
+            if (req.url === "/api/update/install") {
+              const r = await updater.install(d.approved === true);
+              json(res, 200, { ...r, update: updater.status() }); return;
+            }
+            json(res, 404, { error: "unknown update route" });
+          } catch (e) { json(res, 400, { ok: false, error: cleanUserError(e) }); }
+        });
+        return;
+      }
+      json(res, 404, { error: "unknown update route" }); return;
     }
     if (req.method === "GET" && req.url === "/api/self-heal/status") {
       try { json(res, 200, { ok: true, issues: selfHeal.fileStore().load().issues }); }

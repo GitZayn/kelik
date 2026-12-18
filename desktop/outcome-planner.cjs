@@ -45,6 +45,12 @@ function analyzeGoal(goal) {
   if (/\b(edit|timeline)\b/.test(t) || (/\bproject\b/.test(t) && !/\b(find|dhundo|search|vercel|github)\b/.test(t))) criteria.push({ id: "project", check: "project/editor open on screen (timeline or project name visible)" });
   if (/\b(videos? folder|media|import)\b/.test(t)) criteria.push({ id: "media", check: "videos/media added or media panel verified" });
   if (/\b(export|save kar|save karo)\b/.test(t)) criteria.push({ id: "exported", check: "export/save finished, file verified" });
+  // Video editing (taught 2026-12-18): effects matched to scene
+  // and a preview checked before export counts as done.
+  if (/\b(edit|effects?|transition|captions?)\b/.test(t) && /\b(video|capcut|reel|short|clip)\b/.test(t)) {
+    criteria.push({ id: "effects", check: "effects matched to scenes with reasons, applied on timeline" });
+    criteria.push({ id: "preview", check: "preview played and verified (duration/aspect/audio/captions/effects)" });
+  }
   if (!criteria.length) criteria.push({ id: "outcome", check: "result verified against the goal, evidence named" });
   return {
     goal: String(goal || ""), clauses, criteria,
@@ -69,6 +75,8 @@ function criterionMet(criterion, obs) {
     case "project": return obs.verified && /project|timeline|editor|draft/.test(ev);
     case "media": return obs.verified && /video|media|import|timeline/.test(ev);
     case "exported": return obs.verified && /export|saved|file exists/.test(ev);
+    case "effects": return obs.verified && /effects? applied|effect.*scene|timeline.*effect/.test(ev);
+    case "preview": return obs.verified && /preview (matches|verified|checked|pass)/.test(ev);
     case "answered": return obs.verified && Boolean(obs.answer || obs.message) && !/homepage|more:|anything else/.test(ev);
     case "downloaded": return obs.verified && /download|file exists|mb|kb/.test(ev);
     case "sent": return obs.verified && /sent|posted|confirmation|bhej diya/.test(ev);
@@ -129,7 +137,10 @@ function chooseNextStep({ goal, observation = {}, history = [] } = {}) {
         + (/project/.test(t) && /project|recent|draft/.test(norm(label)) ? 2 : 0)
         + (/video|folder|media|import/.test(t) && /video|media|import|folder|file/.test(norm(label)) ? 2 : 0)
         + (/edit/.test(t) && /edit|timeline|create/.test(norm(label)) ? 1 : 0)
-        + (/export|save/.test(t) && /export|save|share/.test(norm(label)) ? 2 : 0);
+        + (/export|save/.test(t) && /export|save|share/.test(norm(label)) ? 2 : 0)
+        + (/effect|transition/.test(t) && /effects|transitions|filters/.test(norm(label)) ? 2 : 0)
+        + (/caption|text/.test(t) && /text|captions|subtitles/.test(norm(label)) ? 2 : 0)
+        + (/preview|check/.test(t) && /preview|play/.test(norm(label)) ? 2 : 0);
       if (score > bestScore) { best = label; bestScore = score; }
     }
     if (best && bestScore >= 2) {
