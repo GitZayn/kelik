@@ -45,7 +45,7 @@ describe("YouTube ad skip — trusted click (Zain PC: still not skipping)", () =
     expect(cf).toContain("keyboard-enter");
     expect(cf).toContain("but the ad is still showing");
     const manifest = JSON.parse(read("../extension/manifest.json"));
-    expect(manifest.version).toBe("1.6.13");
+    expect(manifest.version).toBe("1.6.14");
     expect(manifest.permissions).toContain("debugger");
   });
 

@@ -95,7 +95,7 @@ describe("Chrome: one Kelik tab group, reused every task", () => {
 
   it("extension version bumped for reload", () => {
     const manifest = JSON.parse(read("../extension/manifest.json"));
-    expect(manifest.version).toBe("1.6.13");
-    expect(read("../desktop/extension-bridge.cjs")).toContain('"1.6.13"');
+    expect(manifest.version).toBe("1.6.14");
+    expect(read("../desktop/extension-bridge.cjs")).toContain('"1.6.14"');
   });
 });

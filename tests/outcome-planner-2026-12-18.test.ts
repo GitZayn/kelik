@@ -102,6 +102,40 @@ describe("outcome planner: next step from goal + observed state", () => {
     expect(r.outcomeSteps.length).toBeGreaterThanOrEqual(2);
     void first;
   });
+  it("loop: a throwing step is an honest partial, never a dead end or raw error", async () => {
+    let n = 0;
+    const r = await runOutcomeLoop({ goal: "Open Spotify and play Jhol",
+      initialPlan: { kind: "open-website", target: "spotify" },
+      execute: async () => { n++;
+        if (n === 1) return { ok: true, message: "Opened spotify", url: "https://open.spotify.com",
+          verification: { verified: true, evidence: "opened" } };
+        throw new Error("boom C:\\Users\\zain\\secret.txt password=hunter2"); } });
+    expect(r.ok).toBe(false); expect(r.partial).toBe(true);
+    expect(r.outcomeComplete).toBe(false);
+    expect(r.verification.verified).toBe(false);
+    expect(r.outcomeSteps.length).toBe(2);
+    expect(r.outcomeSteps[1].threw).toBe(true);
+    // Finished step is named so recovery never repeats it.
+    expect(r.completedSteps).toEqual(["open-website:spotify"]);
+    // Raw error (path/secret) never reaches the user message.
+    expect(r.message).not.toMatch(/hunter2|secret\.txt|boom/);
+    expect(r.message).toMatch(/Partly done/);
+    // Throw on the first step: nothing done, still structured.
+    const first = await runOutcomeLoop({ goal: "Open Spotify and play Jhol",
+      initialPlan: { kind: "open-website", target: "spotify" },
+      execute: async () => { throw new Error("boom"); } });
+    expect(first.ok).toBe(false); expect(first.partial).toBe(false);
+    expect(first.completedSteps).toEqual([]);
+    // Observe throwing after a good step keeps that step's record.
+    const obs = await runOutcomeLoop({ goal: "Open Spotify and play Jhol",
+      initialPlan: { kind: "open-website", target: "spotify" },
+      execute: async () => ({ ok: true, message: "Opened spotify",
+        verification: { verified: true, evidence: "opened" } }),
+      observe: async () => { throw new Error("snapshot boom"); } });
+    expect(obs.ok).toBe(false); expect(obs.partial).toBe(true);
+    expect(obs.completedSteps).toEqual(["open-website:spotify"]);
+    expect(obs.message).not.toMatch(/boom/);
+  });
   it("analyzeGoal criteria from intent, Roman Urdu clauses", () => {
     const a = analyzeGoal("YouTube kholo phir Pasoori chalao aur title batao");
     expect(a.multiStep).toBe(true);

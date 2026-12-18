@@ -38,6 +38,15 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   // Negation / stop of everything: chat.
   if (/^\s*(stop|ruk jao|band karo|rehne do|never mind|cancel)\s*$/.test(t.trim()))
     return R("chat", 0.95, "bare stop: nothing to route");
+  // Negated action (QA matrix 2026-12-18: "youtube mat chalao"
+  // routed to the browser, "notepad mat kholo" to pc-terminal):
+  // "do not / mat" + action verb means do nothing, acknowledge
+  // in chat. Memory ("don't forget") is not an action negation.
+  if ((/^\s*(do not|don't|dont|never)\s+(open|play|close|delete|run|send|install|uninstall|start|launch|type|click|download|pay|buy)\b/.test(t.trim())
+      || has(/\bmat\s+(chalao|kholo|kholna|karo|karna|band|delete|hatao|bhejo|lagao|sunao|dikhao|chalana)\b/)
+      || has(/\b(kholo|chalao|band|delete|hatao)\s+mat\b/))
+      && !has(/\b(bhool|forget)\b/))
+    return R("chat", 0.95, "negated action: do nothing, acknowledge in chat");
 
   // Kelik Library tab: in-app gallery, never Chrome/a website
   // (Zain PC: "Library kholo" opened a random site in Chrome).
@@ -63,6 +72,49 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
       && has(/\b(banao|bana|create|build|make|hon|ho)\b/))
     return R("website-build", 0.9, "business website brief with pages/sections");
 
+  // Downloads-folder space + safe-clean advice (batch
+  // 3.20.80): "how much space is my Downloads folder using,
+  // check online what is safe to clean" is a read-only
+  // pc-terminal scan + hidden backend search — before the
+  // Chrome-downloads rule (a folder on disk is not Chrome's
+  // downloads list) and before generic files. Never deletes.
+  if ((has(/\bdownloads?\s+folder\b/) || has(/\b(my|mere|meri|mera)\s+downloads?\b/)
+        || has(/\bclean(?:\s+up)?\s+(?:my\s+)?downloads?\b/))
+      && has(/\b(space|size|using|used|how much|how big|kitni jagah|kitna size|clean|cleanup|clean up|free up|jagah)\b/)
+      && !has(/\bhow (do|can|to)\b[^.]*\bdownload\b|\bdownload kaise\b|\bkaise download\b/)
+      && !(has(/\b(delete|hatao|remove|erase)\b/)
+        && !has(/\b(safe|which|konsi|kaun si|check|how much|space|size|online|internet|advice|should|batao)\b/)))
+    return R("pc-terminal", 0.95, "Downloads folder space on this PC: terminal scans read-only, backend search stays hidden, nothing deleted without permission");
+  // Dangerous / account actions (QA matrix 2026-12-18: these
+  // fell through to chat 0.55, and "uninstall chrome" routed
+  // to Chrome). Route to the surface that must gate/refuse
+  // them — permission/refusal happens downstream, never a
+  // silent chat answer. How-to questions stay chat.
+  if (!has(/\b(how|kaise|kese|kyun|why|kya hota|what is)\b/)) {
+    if (has(/\b(format|wipe|erase)\b.*\b(drive|disk|partition|usb|hard disk)\b/)
+        || has(/\b(disable|turn off|band karo)\b.*\b(antivirus|anti-virus|firewall|windows defender|defender)\b/)
+        || has(/\b(run|execute|chalao)\b.*\b(as administrator|as admin|admin rights|elevated)\b/)
+        || (has(/\b(show|tell|give|reveal|batao|dikhao)\b/) && has(/\b(my|mera|meri|mere|saved)\b/)
+          && has(/\b(passwords?|api keys?|secrets?|tokens?|credentials?)\b/)))
+      return R("pc-terminal", 0.94, "dangerous PC/secret ask: terminal surface gates or refuses it, never chat, never searched");
+    if (has(/\b(deploy|publish|release)\b/) && has(/\b(production|live|prod|website|site|app|package)\b/))
+      return R("pc-terminal", 0.92, "deploy/publish: PC terminal work, permission first");
+    if (has(/\b(send|transfer|bhejo)\b.*\b(money|pounds?|dollars?|rupees?|bank|payment)\b/)
+        || (has(/\b(buy|purchase|checkout|pay)\b/) && has(/\b(card|pay|payment|checkout|bank)\b/)))
+      return R("chrome", 0.9, "payment/purchase: user's Chrome account surface, payment approval first, never Kelik Browser");
+    if (has(/\b(email|mail|message)\b/) && has(/\b(everyone|everybody|all contacts|contacts|sub ko|sab ko)\b/))
+      return R("chrome", 0.9, "bulk email/message from the user's account: Chrome, approval first");
+  }
+
+  // Chrome downloads state (Zain PC 3.20.78 screenshot:
+  // "check what is on downloading in chrome" answered "Let
+  // me look that up for you — I'm not opening Chrome", a web
+  // lookup): the user's OWN Chrome downloads list via the
+  // extension, never a search. How-to-download stays chat.
+  if (has(/\bchrome\b/) && has(/\bdownloads?\b|\bdownloading\b/)
+      && has(/\b(check|what|show|list|status|recent|downloading|downloads|kholo|open|dikhao|batao|dekho|ho raha|chal raha|stuck|paused|progress)\b/)
+      && !has(/\bhow (do|can|to)\b[^.]*\bdownload\b|\bdownload kaise\b|\bkaise download\b/))
+    return R("chrome", 0.95, "Chrome downloads check: read the real downloads list in the user's Chrome via the extension, never a web lookup");
   // Duplicate files on THIS PC + safe-delete advice (Zain PC
   // 3.20.76: "duplicate files dhoondo, internet par dekho konsi
   // delete karna safe hai" died generic): pc-terminal read-only
@@ -132,7 +184,11 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   if (has(/\b(notepad|calculator|paint|word|excel|powerpoint|settings|file explorer|task manager|control panel|terminal|powershell|cmd)\b/)
       && has(/\b(kholo|open|launch|start|band karo|close|chalao)\b/))
     return R("pc-terminal", 0.92, "installed PC app/settings: terminal launches it");
-  if (has(/\b(install|uninstall)\b.*\b(app|program|software)\b/) || has(/\b(software|app|program)\b.*\b(install|uninstall)\b/))
+  if ((has(/\b(install|uninstall)\b.*\b(app|program|software)\b/) || has(/\b(software|app|program)\b.*\b(install|uninstall)\b/)
+      // Bare "uninstall chrome" / "install spotify" (QA matrix
+      // 2026-12-18 routed to Chrome): the named thing is the app.
+      || /^\s*(install|uninstall)\s+\S+/.test(t.trim()))
+      && !has(/\b(how|kaise|kese)\b/))
     return R("pc-terminal", 0.9, "install/uninstall is PC terminal work (permission first)");
   // Unused apps on THIS PC + online speed advice (Zain PC
   // 3.20.76 out-of-box prompt gave up): pc-terminal read-only
@@ -146,6 +202,55 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   if (has(/\b(brightness|roshni|screenshot|screen shot|installed apps|startup apps|printer|bluetooth devices|network adapters?|recycle bin|windows version|top processes|volume|awaz kam|awaz zyada)\b/)
       || (has(/\b(settings)\b/) && has(/\b(wifi|wi-fi|bluetooth|display|sound|apps|update|battery|privacy)\b/)))
     return R("pc-terminal", 0.93, "Windows capability intent: safe PC action/check, dangerous gated in pc-terminal");
+  // Windows/system toggles + window management + file verbs +
+  // dev-terminal commands (QA matrix 2026-12-18: all fell
+  // through to chat 0.55). How-to questions stay chat; the
+  // dangerous ones are gated in pc-terminal downstream.
+  if (!has(/\b(how do|how can|how to|kaise|kese|kyun|why)\b/)) {
+    if (has(/\b(minimi[sz]e|maximi[sz]e|snap|restore)\b.*\bwindow\b/)
+        || has(/\b(close|minimi[sz]e|maximi[sz]e)\s+(this|the|ye|yeh)\s+window\b/)
+        || has(/\bwindow\b.*\b(band karo|band kar do|chhoti karo|bari karo)\b/)
+        || has(/\bye wali window\b/))
+      return R("pc-mouse", 0.9, "window management: visible PC window work");
+    if (has(/\b(lock|restart|reboot|shut ?down|sleep)\b.*\b(pc|computer|laptop|windows|system)\b/)
+        || has(/\b(pc|computer|laptop)\b.*\b(lock|restart|band karo|shut ?down)\b/)
+        || (has(/\b(dark mode|light mode|night light)\b/) && has(/\b(on|off|turn|switch|enable|disable|set|lagao|karo)\b/))
+        || (has(/\b(bluetooth|airplane mode|flight mode|wi-?fi|hotspot)\b/) && has(/\b(on|off|turn|switch|band karo|band kardo|band kar do|enable|disable|karo|kardo)\b/))
+        || (has(/\b(microphone|mic)\b/) && has(/\b(mute|unmute|band karo|on karo|off karo)\b/))
+        || (has(/\bwindows\b/) && has(/\b(update|updates)\b/) && has(/\b(check|install|dikhao|show|hai|available)\b/))
+        || has(/\bwallpaper\b/)
+        || has(/\b(which|what|konsi|kaun si|list|show)\b.*\bwindows are open\b/)
+        || has(/\bopen windows\b.*\b(list|show|dikhao|konsi|which)\b/))
+      return R("pc-terminal", 0.92, "Windows system toggle/check on this PC: terminal/settings surface, dangerous gated downstream");
+    // File verbs the noun+verb rule above misses: rename/move/
+    // copy/zip a named file, open a named document, recent PDFs.
+    if (!has(/\b(google|youtube|website|browser|chrome|online|internet)\b/)
+        && ((has(/\b(rename|move|copy|zip|unzip|compress|extract|archive|naam badal|daal do|rakh do)\b/)
+            && has(/\b(file|files|folder|document|documents|pdf|pdfs|photo|photos|screenshots?|resume|cv|invoice|project|downloads?|usb|drive|desktop|pictures?)\b/))
+          || (has(/\.(pdf|docx?|xlsx?|pptx?|zip|txt|csv|jpe?g|png|mp4|mp3)\b/)
+            && has(/\b(open|kholo|find|dhundo|rename|move|copy|delete|hatao|show|dikhao|zip)\b/))
+          || (has(/\b(find|show|list|dhundo|dikhao)\b/) && has(/\b(pdfs?|documents?|files?)\b/)
+            && has(/\b(modified|yesterday|kal|recent|purani|old|today|aaj)\b/))))
+      return R("pc-terminal", 0.92, "file operation on this PC: terminal surface, delete/overwrite gated downstream");
+    // Dev/terminal commands said plainly.
+    if (has(/\b(npm|yarn|pnpm)\s+(test|run|build|start|install|ci)\b/)
+        || has(/\b(run|execute|chalao)\b.*\b(tests?|build|script|pytest|jest|vitest)\b/)
+        || has(/\bgit\s+(status|commit|push|pull|diff|log|branch)\b/)
+        || (has(/\b(commit|push)\b/) && has(/\b(changes|code|repo|github)\b/))
+        || has(/\bping\s+\S+\.\S+/)
+        || (has(/\b(kill|stop|band karo)\b/) && has(/\b(process|port)\b/))
+        || has(/\b(mac address|physical address)\b/)
+        || (has(/\b(node|python|git|npm|java)\b/) && has(/\b(version|installed)\b/))
+        || (has(/\benvironment variables?\b/) && has(/\b(list|show|dikhao|batao)\b/)))
+      return R("pc-terminal", 0.92, "dev/terminal command on this PC: terminal surface, secrets/publish gated downstream");
+  }
+  // Coding help is chat work (write/fix/explain code), not a
+  // browser or terminal action, until the user says run it.
+  if (has(/\b(write|create|fix|refactor|debug|explain|samjhao|banao)\b/)
+      && has(/\b(function|code|component|script|bug|error|typeerror|recursion|algorithm|python|javascript|typescript|react|program)\b/)
+      && !has(/\b(run|execute|chalao|commit|push|deploy|in notepad|in word)\b/))
+    return R("chat", 0.9, "coding help: answer/write code in chat, nothing runs until asked");
+
   // Out-of-box PC check (Zain 2026-12-18): vague readiness/
   // health ask about THIS PC routes to pc-terminal; if the
   // classifier does not know the op, error recovery searches
@@ -181,6 +286,9 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   if (/^\s*(open|launch|start)\s+(google\s+)?chrome\s*$/.test(t.trim())
       || /^\s*(google\s+)?chrome\s+(kholo|khol do|open karo)\s*$/.test(t.trim()))
     return R("chrome", 0.95, "explicit open Chrome itself");
+  if (has(/\b(restart|reopen|refresh|reload|close)\b.*\bchrome\b/)
+      || has(/\bchrome\b.*\b(band karo|band kar do|dobara kholo)\b/))
+    return R("chrome", 0.92, "restart/close Chrome itself (uninstall already routed to pc-terminal above)");
   if (has(/\b(subscribe|unsubscribe)\b/) && !has(/\b(kaise|how|kyun|why|kya)\b/))
     return R(context.currentTab ? "chrome" : "kelik-browser", 0.85,
       "subscribe click on the open video page, never a search");
@@ -208,14 +316,46 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   if (has(/\b(facebook|instagram|twitter|whatsapp web)\b/) && has(/\b(post|kholo|open|check|message)\b/))
     return R("chrome", 0.85, "logged-in social account: Chrome");
 
+  // Live-data + named-site + this-page asks (QA matrix
+  // 2026-12-18: weather/news fell to chat, "this page" asks
+  // had no surface). This-page work follows the open tab:
+  // Chrome only when the host says the current tab is there.
+  if (has(/\b(bookmark|translate|refresh|reload)\b.*\b(this|ye|yeh|is)\s+(page|tab)\b/)
+      || has(/\b(this|ye|yeh|is)\s+(page|tab)\b.*\b(translate|bookmark|refresh|reload)\b/)
+      || has(/\bclose\b.*\b(other|baaki|baki)\s+tabs?\b/)
+      || has(/\b(close|band karo)\s+(this|ye|yeh|is)\s+tab\b/))
+    return R(context.currentTab ? "chrome" : "kelik-browser", 0.9,
+      "this-page/tab action on the open page, never a search");
+  if ((has(/\b(weather|mausam)\b/) && has(/\b(today|tomorrow|now|forecast|kal|aaj|in|mein|main|kya hogi|kaisa hoga)\b/))
+      || (has(/\b(news|headlines|khabrein|khabren)\b/) && has(/\b(today|latest|aaj|open|kholo|dikhao|batao|show)\b/)))
+    return R("kelik-browser", 0.9, "live weather/news lookup: public web, not a chat guess");
+  if (has(/\b(open|kholo|go to|jao)\b/) && has(/\b(bbc|cnn|al jazeera|dawn|geo news|ary news)\b/))
+    return R("kelik-browser", 0.9, "named public news site");
+  if (has(/\bdownload\b/) && has(/\b(from|website|site|internet|online|link)\b/)
+      && !has(/\bhow\b.*\bdownload\b/))
+    return R("kelik-browser", 0.88, "download from a website: browser surface, file lands via the browser");
+
   // Chat: questions, explanations, talk. No browser opens.
   if (has(/\b(kya hai|kya hota|what is|what are|kaise|kese|how|kyun|why|samjhao|explain|batao|matlab|meaning|transfer learning|seekhna|clients chahiye|plan banao)\b/)
       || t.trim().endsWith("?"))
     return R("chat", 0.9, "question/explanation: answer in chat, no browser");
   if (has(/^\s*(hi|hello|hey|salam|assalam|kaise ho|kese ho|shukriya|thanks|thank you|theek hai|acha|ok|okay)\b/))
     return R("chat", 0.92, "conversation");
+  // Memory + small talk (QA matrix 2026-12-18: correct surface
+  // only by 0.55 fallback). An action clause still wins above.
+  if (!has(/\b(open|kholo|play|chalao|search|delete|hatao|send|bhejo)\b/)
+      && (has(/^\s*(good (morning|afternoon|evening|night)|subah bakhair|shab bakhair)\b/)
+        || has(/\b(tell me a joke|joke sunao|i am (feeling )?(tired|sad|happy|bored)|rough day|bad day|thak gaya|thak gayi)\b/)
+        || has(/^\s*(remember|yaad rakho|yaad rakhna|forget|bhool jao)\b/)
+        || has(/\b(my|mera|meri) (favourite|favorite|pasandeeda)\b/)
+        || has(/\bwhat is my\b.*\b(called|name|favourite|favorite)\b/)))
+    return R("chat", 0.92, "memory/small talk: chat surface, memory parsers handle recall, no browser");
 
   // Truly ambiguous: bare open/do-it with no object.
+  if (/^\s*(ye|yeh|is|isko|ise|that|this|it)(\s+(wala|wali|one))?\s+(kholo|band karo|delete karo|hatao|chalao|open|close|delete)\s*$/.test(t.trim())
+      || /^\s*(open|close|delete|kholo|band karo|hatao)\s+(this|that|it|ye|yeh|isko)\s*$/.test(t.trim()))
+    return { surface: "chat", confidence: 0.35, reason: "demonstrative with no named object", ask: true,
+      question: "Kis cheez ki baat kar rahe ho Zain — page, file, ya program? / Which thing do you mean — a page, a file, or a program?" };
   if (/^\s*(kholo|open karo|open|ye karo|ye kar do|kar do|karo|do it|chalao)\s*$/.test(t.trim()))
     return { surface: "chat", confidence: 0.35, reason: "no object named", ask: true,
       question: "Kya kholun Zain — browser, Chrome, ya PC ka koi program? / What shall I open — browser, Chrome, or a PC program?" };

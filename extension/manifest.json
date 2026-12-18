@@ -46,7 +46,8 @@
     "alarms",
     "activeTab",
     "tabGroups",
-    "debugger"
+    "debugger",
+    "downloads"
   ],
-  "version": "1.6.13"
+  "version": "1.6.14"
 }

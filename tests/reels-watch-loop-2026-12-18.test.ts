@@ -7,7 +7,7 @@
  * Fix: reels-watch intent first, watch loop that advances only
  * when a video ends (ended / end reached / loop wrap), verifies
  * a different video, runs until per-task Stop — Kelik Browser
- * and Chrome (extension reels-* commands, 1.6.13).
+ * and Chrome (extension reels-* commands, 1.6.14).
  */
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -231,13 +231,13 @@ describe("page-side state script (fake DOM)", () => {
 });
 
 describe("packaged + extension pins", () => {
-  it("reels-watch packaged, extension 1.6.13 carries reels commands", () => {
+  it("reels-watch packaged, extension 1.6.14 carries reels commands", () => {
     const pkg = JSON.parse(readFileSync(
       new URL("../desktop/package.json", import.meta.url), "utf8"));
     expect(pkg.build.files).toContain("reels-watch.cjs");
     const manifest = JSON.parse(readFileSync(
       new URL("../extension/manifest.json", import.meta.url), "utf8"));
-    expect(manifest.version).toBe("1.6.13");
+    expect(manifest.version).toBe("1.6.14");
     const content = readFileSync(
       new URL("../extension/content.js", import.meta.url), "utf8");
     for (const c of ["reels-state", "reels-open", "reels-next", "reels-play"])

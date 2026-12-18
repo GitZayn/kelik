@@ -123,6 +123,7 @@ export type VoiceIntentKind =
   | "gmail-compose"
   | "facebook-post"
   | "read-page"
+  | "chrome-downloads"
   | "register-account"
   | "paint"
   | "canva-design"
@@ -177,7 +178,7 @@ export function chromeDestination(text: string): boolean {
 
 const BROWSER_DESTINATION_KINDS: ReadonlySet<VoiceIntentKind> = new Set([
   "fill-form", "play-song", "play-game", "search-web", "open-website", "mouse", "open-browser",
-  "gmail-compose", "register-account", "facebook-post", "read-page",
+  "gmail-compose", "register-account", "facebook-post", "read-page", "chrome-downloads",
 ]);
 
 /** Stamp destination="chrome" on a browser plan whose request
@@ -732,6 +733,39 @@ export function composeInAppText(genre: string, topic: string): string {
   // note (only composed when a topic was given)
   return ["Note", "", t ? `Remember: ${title}.` : "Remember to come back to this."].join("\n");
 }
+/**
+ * "type about Kelik" is a TOPIC ask, not exact text (Zain PC
+ * 3.20.78 screenshot: "open notepad and type about kelik"
+ * typed the literal words "about Kelik" into Notepad).
+ * Compose a short piece about the topic instead. Exact text
+ * stays exact when the user marks it: "type: about Kelik"
+ * (colon) or quoted text is typed literally.
+ */
+export function composeAboutText(topic: string): string {
+  const t = String(topic ?? "").trim().replace(/\s+please$/i, "")
+    .replace(/[.!?]+$/, "").trim().slice(0, 60);
+  if (/^(kelik|yourself|you)$/i.test(t)) {
+    return [
+      "About Kelik",
+      "",
+      "Kelik is an AI assistant by Zee Developers that works on your own PC. It can open apps, type and click with a visible mouse, browse the web, build websites, and check things on your computer — asking for permission before anything risky. It verifies each step before saying a task is done, and your chats and files stay on your PC.",
+    ].join("\n");
+  }
+  return composeInAppText("paragraph", t);
+}
+
+/** Topic of an "about X" typing ask, or null for exact text. */
+export function aboutTopicOf(words: string): { topic: string; genre?: string } | null {
+  const w = String(words ?? "").trim().replace(/[.!?]+$/, "").trim();
+  if (!w || /^["'\u201c]/.test(w)) return null; // quoted = exact
+  let m = /^(?:something|anything|a few lines|some lines|a few words|some words)\s+about\s+(.+)$/i.exec(w)
+    || /^about\s+(.+)$/i.exec(w);
+  if (m) return { topic: m[1].trim() };
+  m = /^(?:a|an|the|one)?\s*(poem|story|letter|song|essay|paragraph|note)\s+(?:about|on|for)\s+(.+)$/i.exec(w);
+  if (m) return { topic: m[2].trim(), genre: m[1].toLowerCase() };
+  return null;
+}
+
 export function parseWriteInApp(text: string): { app: string; text: string; genre?: string } | null {
   const t = String(text ?? "").trim().replace(/[.!?]+$/, "").trim();
   if (!t) return null;
@@ -747,6 +781,23 @@ export function parseWriteInApp(text: string): { app: string; text: string; genr
     const topic = cleanTopic(appFirst ? m[3] : (m[2] || m[4]));
     if (kind === "note" && !topic) return null; // ask what the note says
     return { app, genre: kind, text: composeInAppText(kind, topic).slice(0, 500) };
+  }
+  // Topic ask, no genre word: "write about kelik in notepad",
+  // "open notepad and type about kelik", "open notepad and
+  // write something about rain" — compose about the topic,
+  // never type the literal "about <topic>".
+  m = new RegExp(`^(?:please\\s+)?(?:open|launch|start)\\s+(?:the\\s+)?${WRITE_IN_APP}\\s+and\\s+(?:write|type|compose)\\s+(.+)$`, "i").exec(t)
+    || new RegExp(`^(?:please\\s+)?(?:write|type|compose)\\s+(.+?)\\s+(?:in|inside|into)\\s+(?:the\\s+|my\\s+)?${WRITE_IN_APP}$`, "i").exec(t);
+  if (m) {
+    const openFirst = /^(?:please\s+)?(?:open|launch|start)\b/i.test(t);
+    const app = (openFirst ? m[1] : m[2])?.toLowerCase() ?? "notepad";
+    const ask = aboutTopicOf(openFirst ? m[2] : m[1]);
+    if (ask) {
+      const composed = ask.genre
+        ? composeInAppText(ask.genre, cleanTopic(ask.topic))
+        : composeAboutText(ask.topic);
+      return { app, genre: ask.genre ?? "about", text: composed.slice(0, 500) };
+    }
   }
   // Exact text: "write hello in notepad" / "type hello in notepad"
   // types hello there — never "hello in Notepad" into Kelik.
@@ -796,8 +847,20 @@ export function parseOpenAndType(text: string): { app: string; text: string } | 
     if (!m) continue;
     const app = cleanApp(m[ai] ?? "");
     const words = cleanText(m[ti] ?? "");
-    if (app && app.length <= 40 && words && !/\b(type|likho)\b/i.test(app))
+    if (app && app.length <= 40 && words && !/\b(type|likho)\b/i.test(app)) {
+      // "type about kelik" composes about the topic; a colon
+      // ("type: about Kelik") or quotes mark exact text.
+      const ask = /\b(?:type|likho|likh\s+do)\s*:/i.test(t)
+        || /^["'\u201c]/.test(String(m[ti] ?? "").trim())
+        ? null : aboutTopicOf(words);
+      if (ask) {
+        const composed = ask.genre
+          ? composeInAppText(ask.genre, ask.topic)
+          : composeAboutText(ask.topic);
+        return { app, text: composed.slice(0, 500) };
+      }
       return { app, text: words.slice(0, 500) };
+    }
   }
   return null;
 }
@@ -830,7 +893,14 @@ function targetOf(kind: VoiceIntentKind, text: string): string | undefined {
     const exact = extractTypedText(text);
     if (exact) return exact.slice(0, 500);
     const m = /\btype\s+(.+)$/i.exec(text) || /\b(.+?)\s+likho\b/i.exec(text);
-    if (m) return (m[1] as string).trim().slice(0, 200);
+    if (m) {
+      const words = (m[1] as string).trim();
+      const ask = aboutTopicOf(words);
+      if (ask) return (ask.genre
+        ? composeInAppText(ask.genre, ask.topic)
+        : composeAboutText(ask.topic)).slice(0, 500);
+      return words.slice(0, 200);
+    }
   }
   if (kind === "mouse") return text;
   if (kind === "play-song") {
@@ -1331,6 +1401,39 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
   const request = clean(raw);
   const text = request.toLowerCase();
   if (!request) return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+  // Downloads-folder space + safe-clean advice FIRST (batch
+  // 3.20.80): "how much space is my Downloads folder using,
+  // check online what is safe to clean" failed as multiple
+  // terminal tasks. It is ONE read-only pc-terminal scan +
+  // hidden backend search, before Chrome-downloads (a folder
+  // on disk is not Chrome's downloads list) and generic
+  // files; nothing is deleted.
+  if ((/\bdownloads?\s+folder\b/i.test(text)
+        || /\b(my|mere|meri|mera)\s+downloads?\b/i.test(text)
+        || /\bclean(?:\s+up)?\s+(?:my\s+)?downloads?\b/i.test(text))
+      && /\b(space|size|using|used|how much|how big|kitni jagah|kitna size|clean|cleanup|clean up|free up|jagah)\b/i.test(text)
+      && !/\bhow (do|can|to)\b[^.]*\bdownload\b|\bdownload kaise\b|\bkaise download\b/i.test(text)
+      && !(/\b(delete|hatao|remove|erase)\b/i.test(text)
+        && !/\b(safe|which|konsi|kaun si|check|how much|space|size|online|internet|advice|should|batao)\b/i.test(text))) {
+    return { kind: "pc-terminal", request, target: request,
+      scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
+      summary: "Checking your Downloads folder space for you.",
+      reason: "Downloads-folder space check: terminal scans the folder read-only, backend search stays hidden, nothing deleted without permission." };
+  }
+  // Chrome downloads check FIRST (Zain PC 3.20.78 screenshot:
+  // "check what is on downloading in chrome" -> "Let me look
+  // that up for you — I'm not opening Chrome"). It is the
+  // user's own Chrome downloads list, read through the
+  // extension — never a web lookup, never chat. How-to-
+  // download questions stay questions.
+  if (/\bchrome\b/i.test(text) && /\bdownloads?\b|\bdownloading\b/i.test(text)
+      && /\b(check|what|show|list|status|recent|downloading|downloads|kholo|open|dikhao|batao|dekho|ho raha|chal raha|stuck|paused|progress)\b/i.test(text)
+      && !/\bhow (do|can|to)\b[^.]*\bdownload\b|\bdownload kaise\b|\bkaise download\b/i.test(text)) {
+    return { kind: "chrome-downloads", request, target: "chrome-downloads",
+      destination: "chrome", scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+      summary: "Checking your Chrome downloads for you.",
+      reason: "Chrome downloads check: read the real downloads list in the user's Chrome via the extension, never a web lookup." };
+  }
   // Startup-apps check FIRST (Zain PC 3.20.77): "which apps
   // start automatically, check online which are safe to turn
   // off" parsed as open-app ("start") and listed running

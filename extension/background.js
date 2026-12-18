@@ -819,6 +819,23 @@ async function runInTab(command) {
     try { await chrome.tabs.sendMessage(tab.id, { kelikCommand: true, command: { type: "show-cursor", label: "reloaded" } }); } catch {}
     return { ok: true, reloaded: true };
   }
+  if (command.type === "downloads-state") {
+    // Real Chrome downloads list (Zain PC 3.20.78: "check
+    // what is on downloading in chrome" got a web lookup).
+    // Read-only: name/state/size only, no URL, no control.
+    if (!chrome.downloads || !chrome.downloads.search)
+      return { ok: false, error: "This extension cannot read Chrome downloads yet — reload Kelik at chrome://extensions (1.6.14), then ask again." };
+    const items = await chrome.downloads.search(
+      { orderBy: ["-startTime"], limit: 20 }).catch(() => null);
+    if (!items) return { ok: false, error: "Chrome did not return its downloads list. Ask again in a moment." };
+    return { ok: true, downloads: items.map((d) => ({
+      name: String(d.filename || "").split(/[\\/]/).pop() || "download",
+      state: d.state || "", paused: Boolean(d.paused),
+      bytesReceived: Number(d.bytesReceived) || 0,
+      totalBytes: Number(d.totalBytes) || 0,
+      error: d.error || "", startTime: d.startTime || "",
+    })) };
+  }
   if (command.type === "open-url") {
     // http/https ONLY: a command must never navigate a tab to
     // file:, javascript:, data:, chrome:, extension or any other
