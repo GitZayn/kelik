@@ -33,6 +33,7 @@ const { createAgentHost } = require("./agent-host.cjs");
 const { createBrowserControl, PAUSED_MESSAGE } = require("./browser-control.cjs");
 const { createOverlay } = require("./overlay.cjs");
 const { createTaskManager } = require("./task-manager.cjs");
+const { createPcSession } = require("./pc-session.cjs");
 const { createExtensionBridge } = require("./extension-bridge.cjs");
 const googleRouting = require("./google-routing.cjs");
 const { createErrorLog, cleanUserError } = require("./error-log.cjs");
@@ -268,6 +269,22 @@ function notify(title, body) { try { if (Notification.isSupported()) new Notific
  * local server also uses), never another parallel task.
  * Clicking the pill body opens/focuses the Kelik window. */
 const overlayTasks = createTaskManager();
+// Persistent PC session (Zain 2026-12-18: "ek kam kar k access
+// chor deta hai pc ka"): finishing a task returns to Ready with
+// the pill up and Type usable — access is held across tasks,
+// pill commands queue in order, a dropped Chrome connection
+// reconnects with the queue held. See pc-session.cjs.
+const pcSession = createPcSession({
+  check: async () => {
+    const b = getExtensionBridge();
+    if (!b || !b.status) return true;
+    const st = b.status();
+    return !st.paired || st.connected;
+  },
+  onStatus: (_status, pill) => {
+    if (pill.mode !== "idle") overlayShow(pill);
+  },
+});
 let overlayPill = null;
 function stopOverlayTask({ taskId, clientTaskId } = {}) {
   let stopped = null;
@@ -280,6 +297,7 @@ function stopOverlayTask({ taskId, clientTaskId } = {}) {
         ? overlayTasks.cancel(taskId, "stop")
         : overlayTasks.cancelCurrent("stop");
   } catch {}
+  try { pcSession.stopTask({ taskId, clientTaskId }); } catch {}
   if (stopped && extensionBridge && typeof extensionBridge.cancelTask === "function") {
     try { extensionBridge.cancelTask(stopped.id); } catch {}
   }
@@ -306,28 +324,41 @@ async function sendPillCommand(text) {
   const command = String(text || "").trim();
   if (!command || !localUrl) return;
   const clientTaskId = "pill-" + Date.now().toString(36);
-  overlayShow({ mode: "working", step: "Working on it", clientTaskId });
+  // Chrome dropped? Reconnect in the background; the command
+  // queues in the session and runs when access is back.
   try {
-    const res = await fetch(localUrl + "api/voice", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: command, clientTaskId }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (data && data.needsPermission) {
-      overlayShow({ mode: "paused", step: "Needs approval in Kelik", clientTaskId });
-      return;
+    const b = getExtensionBridge();
+    const st = b && b.status ? b.status() : null;
+    if (st && st.paired && !st.connected) pcSession.connectionLost("Chrome disconnected");
+  } catch {}
+  // Queued in the persistent session: one PC task at a time,
+  // in order; after it finishes the pill shows Ready, not gone.
+  return pcSession.enqueue("Working on it", async () => {
+    overlayShow({ mode: "working", step: "Working on it", clientTaskId });
+    try {
+      const res = await fetch(localUrl + "api/voice", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: command, clientTaskId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data && data.needsPermission) {
+        overlayShow({ mode: "paused", step: "Needs approval in Kelik", clientTaskId });
+        return data;
+      }
+      overlayShow({ mode: "working", step: "Done", clientTaskId });
+      setTimeout(() => overlayRefreshAfterTask(null), 2500);
+      return data;
+    } catch {
+      overlayShow({ mode: "paused", step: "Could not send", clientTaskId });
+      return { ok: false };
     }
-    overlayShow({ mode: "working", step: "Done", clientTaskId });
-    setTimeout(() => overlayRefreshAfterTask(null), 2500);
-  } catch {
-    overlayShow({ mode: "paused", step: "Could not send", clientTaskId });
-  }
+  }, { clientTaskId });
 }
 function overlayShow(state) { try { getOverlayPill().show(state); } catch {} }
 function overlayUpdate(state) { try { getOverlayPill().update(state); } catch {} }
-/** After a task ends/stops: keep the pill for the latest other
- * running task, else hide it (idle = no pill). */
+/** After a task ends/stops: pill moves to the latest other
+ * running task, else Ready while the PC session is held. */
 function overlayRefreshAfterTask(finishedTaskId) {
   try {
     const active = overlayTasks.status()
@@ -337,6 +368,10 @@ function overlayRefreshAfterTask(finishedTaskId) {
       overlayShow({ mode: browserControl.userHasControl() ? "paused" : "working",
         step: browserControl.userHasControl() ? "You have control" : "",
         taskId: latest.id, clientTaskId: latest.clientId });
+    } else if (pcSession.state() !== "off") {
+      // Access held between tasks: Ready pill stays (Type bar
+      // usable for the next command), never dropped after one.
+      overlayShow(pcSession.pillState());
     } else if (overlayPill) overlayPill.hide();
   } catch {}
 }
@@ -481,6 +516,7 @@ async function setBrowserOwner(owner) {
       taskId: cur.taskId, clientTaskId: cur.clientTaskId });
   }
   try { const b = getExtensionBridge(); if (b && b.setUserControl) b.setUserControl(owner === "user"); } catch {}
+  try { if (owner === "user") pcSession.takeover(); else pcSession.giveBack(); } catch {}
   notify("Kelik Browser", owner === "user"
     ? "You have control. Kelik is paused in the browser."
     : "Kelik has control again — continuing from the same page.");
@@ -1654,8 +1690,13 @@ async function runApprovedPlan(plan) {
   if (task && task.cancelled()) return task.result();
   // A plain web search may answer in chat (Exa) without using
   // the PC; its pill appears below only if it reaches a browser.
-  if (plan.kind !== "search-web") overlayShow({ mode: "working", step: planStepLabel(plan),
-    taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null });
+  if (plan.kind !== "search-web") {
+    // First PC task opens the persistent session; later tasks
+    // reuse it instead of starting cold after every task.
+    pcSession.ensure();
+    overlayShow({ mode: "working", step: planStepLabel(plan),
+      taskId: task ? task.id : null, clientTaskId: task ? task.clientId : null });
+  }
   // Only runs after the permission card was allowed. Real
   // execution on this computer; honest failure messages.
   // Every outcome + step is task-logged (redacted).

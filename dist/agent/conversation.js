@@ -102,6 +102,8 @@ export function conversationReply(text) {
         return ur ? "Zabardast! Kamal kar diya yar. Batao, ab agla step kya hai?" : "Yes! Brilliant. What's our next move?";
     if (/\b(joke|funny|hasao|mazay ki baat|mazaq|latifa)\b/i.test(low))
         return ur ? pick(JOKES_UR) : pick(JOKES_EN);
+    if (/^(anytime|glad (that|it) helped|anything else|want anything else|you'?re welcome|no problem|my pleasure|happy to help|koi baat nahi|khushi hui madad|aur kuch)[\s.!?]*$/i.test(low))
+        return ur ? "Bolo yar, aur kya karun?" : "Tell me, what next?";
     if (/\b(shukriya|thanks|thank you|meherbani|jazakallah)\b/i.test(low))
         return ur ? "Koi baat nahi yar, khushi hui madad karke. Aur kuch karun?" : "Anytime! Glad that helped. Anything else?";
     if (/\b(bye|chalta hun|chalti hun|allah hafiz|khuda hafiz|see you|good night|shab bakhair)\b/i.test(low))
@@ -145,7 +147,7 @@ export function isConversationTalk(text) {
     // as destination ("mere chrome pe form fill karo"), not talk.
     if (/\bchrome\b/i.test(low) && /\b(play|search|click|fill|bhar|chalao|subscribe|type|form)\b/i.test(low))
         return false;
-    return /^(hi|hello|hey|salam|assalam|aoa)\b/i.test(low) || /\b(kahan se aye|kahan sy aye|kahan se ho|tumhari umar|how old are you|kahan rehte ho|insan ho|kis ne banaya|who made you|kese ho|kaise ho|kaisay ho|kya haal|tum kon ho|who are you|shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|love you|i love you|pyar hai|mohabbat hai|miss you|yaad aa rahi|i am happy|i'm happy|good news)\b/i.test(low)
+    return /^(hi|hello|hey|salam|assalam|aoa)\b/i.test(low) || /\b(kahan se aye|kahan sy aye|kahan se ho|tumhari umar|how old are you|kahan rehte ho|insan ho|kis ne banaya|who made you|kese ho|kaise ho|kaisay ho|kya haal|tum kon ho|who are you|shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|love you|i love you|pyar hai|mohabbat hai|miss you|yaad aa rahi|anytime|glad that helped|glad it helped|anything else|you're welcome|no problem|my pleasure|happy to help|koi baat nahi|khushi hui madad|i am happy|i'm happy|good news)\b/i.test(low)
         || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
 }
 //# sourceMappingURL=conversation.js.map

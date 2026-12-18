@@ -35,7 +35,7 @@ const PILL_HEIGHT = 56;
 const PILL_TOP_GAP = 12;
 const PILL_MIN_WIDTH = 250;
 const PILL_MAX_WIDTH = 620;
-const MODES = new Set(["listening", "working", "paused", "idle"]);
+const MODES = new Set(["listening", "working", "paused", "ready", "idle"]);
 
 function escapeHtml(value) {
   return String(value == null ? "" : value)
@@ -66,6 +66,9 @@ function pillLabel(state) {
   if (s.mode === "listening") return "Listening";
   if (s.mode === "paused") return s.step ? `Paused · ${s.step}` : "Paused · You have control";
   if (s.mode === "idle") return "";
+  // Ready = PC access held between tasks (Zain 2026-12-18: ek
+  // kam kar k access chor deta hai) — pill stays, Type works.
+  if (s.mode === "ready") return s.step ? `Ready · ${s.step}` : "Ready";
   return s.step ? `Working · ${s.step}` : "Working";
 }
 
@@ -160,7 +163,7 @@ function buildOverlayHtml(state, options = {}) {
     + `overflow:hidden;text-overflow:ellipsis;min-width:0}`
     + `.dot{width:9px;height:9px;border-radius:50%;flex:none;background:#35d07f}`
     + `.dot-working{animation:pulse 1.4s ease-in-out infinite}`
-    + `.dot-paused{background:#ffb020}`
+    + `.dot-paused{background:#ffb020}.dot-ready{background:#35d07f}`
     + `@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}`
     + `.bars{display:flex;align-items:flex-end;gap:2.5px;height:16px;flex:none}`
     + `.bars i{width:3px;border-radius:2px;background:#35d07f;animation:bar 1s ease-in-out infinite}`

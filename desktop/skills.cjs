@@ -21,7 +21,7 @@ const crypto = require("node:crypto");
 const learned = require("./learned-solutions.cjs");
 
 const GUARDED_RE = /\b(delete|remove|pay|payment|send|bhejo|post|submit|upload|install|overwrite|move|rename|settings)\b/i;
-const SKIP_KINDS = new Set(["greeting", "question", "unknown", "stop", "game", "scene3d", "research", "skills", "library", "robot"]);
+const SKIP_KINDS = new Set(["greeting", "conversation", "question", "unknown", "stop", "game", "scene3d", "research", "skills", "library", "robot"]);
 
 function defaultFile() {
   const home = process.env.KELIK_HOME || path.join(os.homedir(), ".kelik");
@@ -95,7 +95,15 @@ function createSkills(opts = {}) {
     const plan = input.plan || {};
     const execution = input.execution || {};
     if (execution.ok !== true) return { saved: false, reason: "not-verified" };
+    // Partial task (one half missing, e.g. online search
+    // failed) is never a skill, even if ok was set wrongly.
+    if (execution.partial || execution.verified === false)
+      return { saved: false, reason: "partial" };
     if (SKIP_KINDS.has(plan.kind)) return { saved: false, reason: "not-a-task" };
+    // Smalltalk / Kelik's own spoken phrases are never a skill,
+    // even if some executor marked them ok (call echo bug).
+    if (/^\s*(anytime|glad (that|it) helped|anything else|want anything else|you'?re welcome|no problem|my pleasure|happy to help|thank(s| you)|shukriya|koi baat nahi|khushi hui madad|aur kuch)[\s.!?]*$/i.test(String(input.request || plan.request || "")))
+      return { saved: false, reason: "smalltalk" };
     const proofRaw = input.proof || execution.proof || execution.message || "";
     const proof = learned.cleanField(proofRaw, 300);
     if (!proof.ok) return { saved: false, reason: "no-proof", reasons: proof.reasons };

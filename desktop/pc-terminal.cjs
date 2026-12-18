@@ -138,6 +138,18 @@ function learnedHintOp(hint) {
     return "ip-info";
   if (/powercfg[^.]{0,40}batteryreport|batteryreport|battery[^.]{0,60}\b(health|report|design capacity|full charge capacity)\b|\b(design capacity|full charge capacity)\b[^.]{0,60}battery/i.test(h))
     return "battery-health";
+  // Out-of-box unknown tasks (Zain 2026-12-18): a vague ask
+  // ("mera PC Windows 11 ke liye tayyar hai?") is unknown to
+  // the classifier; backend search names TPM/Secure Boot and
+  // this allow-listed read-only hardware check executes.
+  if (/\btpm\b|secure boot|win32_tpm|get-tpm|confirm-securebootuefi/i.test(h))
+    return "hardware-info";
+  if (/win32_bios|bios version|motherboard|baseboard|win32_baseboard/i.test(h))
+    return "hardware-info";
+  if (/get-physicaldisk|disk health|smart status|win32_diskdrive/i.test(h))
+    return "hardware-info";
+  if (/get-dnsclientserveraddress|dns server/i.test(h))
+    return "hardware-info";
   return null;
 }
 
@@ -283,12 +295,102 @@ function settingsPageFrom(text){
 }
 async function psLines(script){const r=await run("powershell.exe",["-NoProfile","-NonInteractive","-Command",script],30000);return r;}
 
+
+/** Oldest-files intent (Roman Urdu + English), not newest. */
+function isOldestFilesRequest(text) {
+  const t = String(text || "").toLowerCase();
+  return /\b(oldest|purani|purane|puraani|sab se purani|sabse purani|earliest)\b/.test(t)
+    && /\b(file|files|document|documents|tasveer|tasveeren|photo|photos|downloads|documents|desktop|pictures)\b/.test(t);
+}
+function wantsArchiveAdvice(request) {
+  return /\b(archive|rakhun|rakhu|keep|konsi|kaun si|which.*(keep|delete)|delete karun|safe tareeqe|safe way|backup)\b/i
+    .test(String(request || ""));
+}
+function archiveAdviceFor(file, urdu) {
+  const ext = path.extname(file.name).toLowerCase();
+  const say = (en, ur) => (urdu ? ur : en);
+  if ([".exe", ".msi", ".dmg", ".pkg", ".appimage"].includes(ext))
+    return say("review: old installer — keep only if you still need this exact version; otherwise archive it once, verify the copy, then it is a delete candidate",
+      "review: purana installer hai — sirf tab rakho jab yehi version chahiye; warna ek archive copy bana kar verify karo, phir ye delete candidate hai");
+  if ([".zip", ".rar", ".7z", ".tar", ".gz"].includes(ext))
+    return say("keep one verified archive copy; do not delete until it opens and a second backup exists",
+      "ek verified archive copy rakho; jab tak khul kar check aur dusra backup na ho, delete mat karo");
+  if ([".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".mp4", ".mov", ".mp3", ".wav"].includes(ext))
+    return say("keep + back up: personal media is hard to replace; archive a second copy before removing it from here",
+      "rakho + backup karo: personal media dobara nahi milta; yahan se hatane se pehle dusri archive copy banao");
+  if ([".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv"].includes(ext))
+    return say("keep + back up unless you know a newer final copy exists; documents are cheap to archive",
+      "rakho + backup karo, jab tak pakka na ho ke nayi final copy maujood hai; document archive karna sasta hai");
+  if ([".vsix", ".iso", ".img"].includes(ext))
+    return say("review: package/image — keep only for rollback or offline install; otherwise archive once and verify before deleting",
+      "review: package/image hai — sirf rollback ya offline install ke liye rakho; warna ek archive copy verify karke delete candidate hai");
+  return say("review before deleting: open it once, archive a verified copy if it matters, delete only after the copy checks out",
+    "delete se pehle review karo: ek dafa khol kar dekho, zaroori ho to verified archive copy banao, copy check hue baghair delete mat karo");
+}
+/** Scan the four user folders (bounded recursion, hidden and
+ *  dependency folders skipped), oldest modified first. */
+function oldestFiles(request, home) {
+  const limit = fileLimitFrom(request);
+  const roots = ["Downloads", "Documents", "Desktop", "Pictures"];
+  const found = [];
+  let scannedFolders = 0;
+  const skip = new Set(["node_modules", ".git", "__pycache__"]);
+  const walk = (dir, root, depth) => {
+    if (depth > 5 || found.length >= 20000) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    scannedFolders++;
+    for (const e of entries) {
+      if (e.name.startsWith(".") || skip.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full, root, depth + 1); continue; }
+      if (!e.isFile()) continue;
+      try {
+        const st = fs.statSync(full);
+        found.push({ name: e.name, dir: root,
+          rel: path.relative(path.join(home, root), full),
+          size: st.size, mtime: st.mtimeMs });
+      } catch { /* unreadable file: skip, never invent */ }
+    }
+  };
+  for (const root of roots) {
+    const dir = path.join(home, root);
+    if (fs.existsSync(dir)) walk(dir, root, 0);
+  }
+  found.sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
+  return { limit, total: found.length, scannedFolders,
+    files: found.slice(0, limit) };
+}
+function oldestMessage(result, urdu) {
+  const say = (en, ur) => (urdu ? ur : en);
+  if (!result.files.length)
+    return say("No files found in Downloads, Documents, Desktop or Pictures.",
+      "Downloads, Documents, Desktop ya Pictures mein koi file nahi mili.");
+  const lines = result.files.map((f, i) => {
+    const date = new Date(f.mtime).toISOString().slice(0, 10);
+    return `${i + 1}. ${f.name} (${f.dir}, ${date}, ${humanBytes(f.size)}) — ${archiveAdviceFor(f, urdu)}`;
+  });
+  return say(`Oldest ${result.files.length} of ${result.total} files (oldest first; nothing moved or deleted):\n${lines.join("\n")}`,
+    `Sab se purani ${result.files.length} files, kul ${result.total} mein se (sab se purani pehle; kuch move ya delete nahi kiya):\n${lines.join("\n")}`);
+}
+
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
   if (SECRET.test(t)) return { op: "refuse", reason: "Kelik never reads or types passwords/codes in the terminal." };
   if (FORBIDDEN.test(t)) return { op: "refuse", reason: "Registry/admin/disk-format work is not done by Kelik — too risky." };
-  if (/\b(delete|hatao|remove|erase)\b/.test(t) && /\b(file|folder|photo|tasveer|document)\b/.test(t))
+  // Oldest-files + archive/keep advice is read-only advice,
+  // never the generic newest-first list and never a delete:
+  // "sab se purani 5 files dhoondo, internet par dekho archive
+  // kese karte hain, batao konsi rakhun konsi nahi" (Zain PC
+  // 3.20.73) returned the 49 newest, no online half, no advice.
+  // An explicit delete/archive order with no advice ask stays
+  // on the dangerous path below.
+  if (isOldestFilesRequest(t)
+      && !(/\b(delete|hatao|remove|erase|archive karo|archive kar do|move karo|move kar do)\b/.test(t)
+        && !/\b(batao|konsi|kaun si|which|advice|rakhun|rakhu|keep|kese|kaise|how)\b/.test(t)))
+    return { op: "oldest-files", label: "Find oldest files and archive advice" };
+  if (/\b(delete|hatao|remove|erase)\b/.test(t) && /\b(files?|folders?|photos?|tasveer|documents?)\b/.test(t))
     return { op: "delete-file", dangerous: true, label: "Delete a file (Recycle Bin/trash, restorable)" };
   if (/\b(install|uninstall)\b/.test(t)) return { op: "install", dangerous: true, label: "Install/uninstall a program" };
   if (/\b(band karo|close|kill|stop)\b/.test(t) && /\b(program|app|chrome|notepad|calculator|paint|word|excel|spotify)\b/.test(t))
@@ -330,6 +432,7 @@ function classifyPcTask(request) {
   if (/\b(windows version|windows konsa|build number|os version)\b/.test(t)) return { op: "windows-version", label: "Check Windows version" };
   if (/\b(time kya|waqt kya|date kya|aaj ki date|uptime|kab se on|kitni der se on)\b/.test(t))
     return { op: "date-time", label: "Date, time and uptime" };
+  if (/\b(tpm|secure boot|bios version|motherboard|disk health|smart status|dns server)\b/.test(t)) return { op: "hardware-info", label: "Check PC hardware readiness" };
   if (/\b(ram|memory|cpu|processor|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
   if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
   if (/\b(dhundo|dhund|find|search)\b/.test(t) && /\b(file|files|tasveer|tasveeren|photo|photos|document|folder)\b/.test(t))
@@ -720,7 +823,13 @@ function wantsOnlinePart(request) {
   const t = String(request || "").toLowerCase();
   return /\b(search online|online search|search on (the )?internet|internet (par|pe|per)|online (dekh|dekho|check|batao)|web par|google (par|karke)|latest|newest|up[ -]?to[ -]?date|purana hai ya naya|naya (version|driver)|crowded|bheed|khali hai ya|clear hai ya)\b/.test(t)
     || (/\bchannel\b/.test(t) && /\b(crowded|clear|busy|bheed|khali|acha|best|good)\b/.test(t))
-    || (/\bdriver\b/.test(t) && /\b(latest|new|naya|update)\b/.test(t));
+    || (/\bdriver\b/.test(t) && /\b(latest|new|naya|update)\b/.test(t))
+    || (isOldestFilesRequest(t) && wantsArchiveAdvice(t))
+    // Largest files + how to handle them safely is combined
+    // too (Zain PC 3.20.73: local list ok, internet half
+    // missing, skill saved on the partial task).
+    || (/\b(largest|biggest|sab se bari|sabse bari|bari files|badi files)\b/.test(t)
+        && /\b(sambhal|manage|safe|archive|backup|rakhun|rakhu|keep|delete karun|space|jagah khali|free up)\b/.test(t));
 }
 /** Query from non-private facts only — by construction the
  *  SSID/BSSID/IP can never be in it. */
@@ -729,6 +838,12 @@ function onlineQueriesFor(op, facts) {
     return [`is Wi-Fi channel ${facts.channel} a good channel crowded or clear 2.4 GHz non-overlapping channels 1 6 11`,
       "Wi-Fi channels 1 6 11 why non overlapping",
       `Wi-Fi channel ${facts.channel} interference crowded channel`];
+  if (op === "oldest-files")
+    return ["how to safely archive old files backup verify copy before deleting 3-2-1 rule",
+      "safe file archiving best practices verify backup checksum before deleting originals"];
+  if (op === "largest-files" || op === "disk-and-largest-files")
+    return ["how to safely manage large files on Windows free up disk space backup verify before deleting",
+      "large files cleanup best practices archive verify copy before deleting installers"];
   if (op === "gpu-info" && facts && facts.name) {
     const name = String(facts.name).replace(/[^a-z0-9 .()-]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 80);
     if (name) return [`${name} latest driver version release date official`,
@@ -873,7 +988,8 @@ async function runPcTaskInner(request, deps = {}) {
       label: { "gpu-info": "Check graphics card and driver",
         "wifi-info": "Check Wi-Fi signal and channel",
         "ip-info": "Check this PC's IP address",
-        "battery-health": "Check battery health" }[learnedOp] || "PC task" };
+        "battery-health": "Check battery health",
+        "hardware-info": "Check PC hardware readiness" }[learnedOp] || "PC task" };
   const urdu = /\b(karo|kholo|dhundo|dikhao|kitni|kitna|konsa|purana|mera|mere|meri|hai)\b/i.test(request);
   const say = (en, ur) => (urdu ? ur : en);
   if (task.op === "refuse") return { ok: false, message: task.reason, verification: { verified: true, evidence: "refused before any command ran" } };
@@ -887,10 +1003,51 @@ async function runPcTaskInner(request, deps = {}) {
   let result;
   try {
     switch (task.op) {
+      case "oldest-files": {
+        const found = oldestFiles(request, home);
+        const sorted = found.files.every((f, i) => i === 0 || found.files[i - 1].mtime <= f.mtime);
+        const countOk = found.files.length === Math.min(found.limit, found.total);
+        let message = oldestMessage(found, urdu);
+        let ok = sorted && countOk;
+        let evidence = `scanned ${found.scannedFolders} folders in Downloads/Documents/Desktop/Pictures, ${found.total} files, returned ${found.files.length} oldest-first (mtime ascending verified)`;
+        // Combined half: archive/keep advice is checked online
+        // with a generic query only — file names never leave
+        // the PC. Search failure = partial, never done.
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("oldest-files", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = ok && online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message, files: found.files,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message, files: found.files,
+            verification: { verified: ok, evidence } };
+        }
+        break;
+      }
       case "largest-files": {
         const found = await largestFiles(request, platform, home);
-        result = { ok: true, message: largestMessage(found, urdu),
-          verification: { verified: true, evidence: `${found.via}; ${found.files.length} files in ${found.folder}` } };
+        const sorted = found.files.every((f, i) => i === 0 || found.files[i - 1].size >= f.size);
+        let message = largestMessage(found, urdu);
+        let ok = sorted;
+        let evidence = `${found.via}; ${found.files.length} files in ${found.folder}, size descending verified`;
+        // Combined half: "internet par dekho bari files ko safe
+        // tareeqe se kese sambhalte hain" — hidden backend
+        // search, generic query only (file names never leave
+        // the PC), sourced advice. Search failure = partial,
+        // never done, no skill (Zain PC 3.20.73).
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("largest-files", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = ok && online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message, files: found.files,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message, files: found.files,
+            verification: { verified: ok, evidence } };
+        }
         break;
       }
       case "disk-and-largest-files": {
@@ -901,8 +1058,20 @@ async function runPcTaskInner(request, deps = {}) {
         const parts = [];
         if (info) parts.push(say(info, `Disk ki halat: ${info}`));
         parts.push(largestMessage(found, urdu));
-        result = { ok: Boolean(info || found.files.length), message: parts.join(" "),
-          verification: { verified: Boolean(info), evidence: `disk read; ${found.via}; ${found.files.length} files in ${found.folder}` } };
+        const sorted = found.files.every((f, i) => i === 0 || found.files[i - 1].size >= f.size);
+        let ok = Boolean(info) && sorted;
+        let evidence = `disk read; ${found.via}; ${found.files.length} files in ${found.folder}, size descending verified`;
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("disk-and-largest-files", {}, request, deps, urdu, platform);
+          parts.push(online.suffix);
+          ok = ok && online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message: parts.join("\n"), files: found.files,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message: parts.join(" "), files: found.files,
+            verification: { verified: ok, evidence } };
+        }
         break;
       }
       case "disk-info": {
@@ -1034,6 +1203,23 @@ async function runPcTaskInner(request, deps = {}) {
               verification: { verified: true, evidence: `${found.via}; IPv4 read from the system` } }
           : { ok: false, message: say("I could not read this PC's IP address.", "Is PC ka IP address nahi parh saka."),
               verification: { verified: false, evidence: found.via } };
+        break;
+      }
+      case "hardware-info": {
+        // Read-only hardware readiness (TPM/Secure Boot/BIOS/
+        // disk health/DNS). Fixed script only — search text or
+        // user text never enters the command.
+        if (platform === "win32") {
+          const ps = "$t=Get-Tpm -ErrorAction SilentlyContinue; $sb=$null; try{$sb=Confirm-SecureBootUEFI}catch{}; $b=Get-CimInstance Win32_BIOS; $d=Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object -First 3 FriendlyName,HealthStatus; $dns=Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.ServerAddresses} | Select-Object -First 2 -ExpandProperty ServerAddresses; Write-Output ('TPM present: '+$t.TpmPresent+' ready: '+$t.TpmReady+' version: '+$t.SpecVersion); Write-Output ('Secure Boot: '+$sb); Write-Output ('BIOS: '+$b.Manufacturer+' '+$b.SMBIOSBIOSVersion); $d | ForEach-Object { Write-Output ('Disk: '+$_.FriendlyName+' health: '+$_.HealthStatus) }; Write-Output ('DNS: '+($dns -join ', '))";
+          const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps]);
+          const out = String(r.stdout || "").trim();
+          result = out
+            ? { ok: true, message: out, verification: { verified: true, evidence: "read-only hardware check output read back" } }
+            : { ok: false, message: say("I could not read the hardware readiness on this PC.", "Is PC ki hardware tayyari nahi parh saka."), verification: { verified: false, evidence: "empty hardware check output" } };
+        } else {
+          const cpus = os.cpus();
+          result = { ok: true, message: say(`This is not Windows, so TPM/Secure Boot do not apply here. System: ${os.type()} ${os.release()}, CPU: ${cpus[0] ? cpus[0].model.trim() : "?"}, RAM ${humanBytes(os.totalmem())}.`, `Ye Windows nahi hai, is liye TPM/Secure Boot yahan lagu nahi. System: ${os.type()} ${os.release()}, RAM ${humanBytes(os.totalmem())}.`), verification: { verified: true, evidence: "platform read from the system, Windows-only checks honestly skipped" } };
+        }
         break;
       }
       case "system-info": {
@@ -1235,4 +1421,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor };

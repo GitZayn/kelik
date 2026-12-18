@@ -38,6 +38,7 @@ const nodeCrypto = require("node:crypto");
 const assistant = require("./assistant-features.cjs");
 const discovery = require("./discovery-engine.cjs");
 const skillsModule = require("./skills.cjs");
+const apiKeys = require("./api-keys.cjs");
 const learnedSolutions = require("./learned-solutions.cjs");
 const twoPlayer = require("./two-player-games.cjs");
 const scene3d = require("./scene3d.cjs");
@@ -875,6 +876,51 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             save(list.filter((c) => c.id !== d.id)); json(res, 200, { ok: true });
           } else json(res, 404, { ok: false, error: "Unknown MCP route." });
         } catch (e) { json(res, 200, { ok: false, error: String((e && e.message) || e) }); }
+      });
+      return;
+    }
+    // Kelik API keys (Settings generate/revoke; plain shown once,
+    // hashed locally). Local guard above already restricts these
+    // management routes to Kelik on this computer.
+    if (req.url.startsWith("/api/keys")) {
+      if (req.method === "GET" && req.url === "/api/keys") { json(res, 200, { keys: apiKeys.list() }); return; }
+      readBody(req, (body) => {
+        try {
+          const d = JSON.parse(body || "{}");
+          if (req.method === "POST" && req.url === "/api/keys") { json(res, 201, { ok: true, ...apiKeys.create(d) }); return; }
+          if (req.method === "POST" && req.url === "/api/keys/revoke") { json(res, 200, apiKeys.revoke(d.id)); return; }
+          json(res, 404, { ok: false, error: "Unknown key route." });
+        } catch (e) { json(res, 400, { ok: false, error: String((e && e.message) || e) }); }
+      });
+      return;
+    }
+    // Public Kelik API (Bearer key). Same permission flow as chat:
+    // guarded actions return needsPermission and an API key can
+    // never approve them (no answer field is forwarded).
+    if (req.method === "POST" && (req.url === "/v1/chat" || req.url === "/v1/tasks")) {
+      const scope = req.url === "/v1/tasks" ? "tasks" : "chat";
+      const auth = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const key = apiKeys.verify(auth, scope);
+      if (!key) { json(res, 401, { ok: false, error: "Invalid or revoked Kelik API key, or missing " + scope + " access." }); return; }
+      readBody(req, (body) => {
+        let d = {}; try { d = JSON.parse(body || "{}"); } catch {}
+        const text = String(d.text || d.message || d.task || "").trim();
+        if (!text) { json(res, 400, { ok: false, error: "Send text." }); return; }
+        const addr = server.address();
+        const payload = JSON.stringify({ text, chatId: d.chatId || undefined });
+        const inner = require("node:http").request({
+          host: "127.0.0.1", port: addr && addr.port, path: "/api/voice", method: "POST",
+          headers: { "content-type": "application/json", "content-length": Buffer.byteLength(payload),
+            host: `127.0.0.1:${addr && addr.port}`, "x-kelik-token": localToken },
+        }, (r) => { let out = ""; r.on("data", (c) => out += c); r.on("end", () => {
+          let parsed = {}; try { parsed = JSON.parse(out || "{}"); } catch {}
+          json(res, r.statusCode || 200, { ok: true, scope, reply: parsed.reply || "",
+            chatId: parsed.chatId || null, needsPermission: Boolean(parsed.needsPermission),
+            permission: parsed.needsPermission ? (parsed.permissionCard || parsed.card || null) : null,
+            verified: parsed.verified ?? null });
+        }); });
+        inner.on("error", () => json(res, 502, { ok: false, error: "Kelik could not run that." }));
+        inner.end(payload);
       });
       return;
     }
@@ -2197,7 +2243,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           }
           // Skill Learning: a verified completed task becomes
           // a named skill (no personal data). Reply says so.
-          if (execution && execution.ok && executedPlan && !executedPlan.__skillId
+          if (execution && execution.ok && !execution.partial && executedPlan && !executedPlan.__skillId
             && !(/\b(deployment|latest release)\b/i.test(originalText)
               && !(execution.verification && execution.verification.verified))
             && !(execution.verification && execution.verification.verified === false)) {

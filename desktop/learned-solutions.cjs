@@ -212,7 +212,7 @@ function signatureAliases(input) {
 /* ---------------- stores ---------------- */
 
 function defaultFile() {
-  return path.join(os.homedir(), ".kelik", "learned-solutions.json");
+  return path.join(process.env.KELIK_HOME || path.join(os.homedir(), ".kelik"), "learned-solutions.json");
 }
 function fileStore(file) {
   const target = file || defaultFile();

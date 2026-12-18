@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.73",
+  "version": "3.20.74",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -37,6 +37,7 @@
       "learned-solutions.cjs",
       "overlay.cjs",
       "workflow.cjs",
+      "pc-session.cjs",
       "pc-mouse.cjs",
       "guardrails.cjs",
       "assistant-features.cjs",
@@ -113,7 +114,8 @@
       "agent-contract.cjs",
       "verify-interface.cjs",
       "planner.cjs",
-      "release-gate.cjs"
+      "release-gate.cjs",
+      "api-keys.cjs"
     ],
     "extraResources": [
       {

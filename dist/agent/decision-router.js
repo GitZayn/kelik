@@ -97,6 +97,14 @@ export function routeDecision(raw, context = {}) {
     if (has(/\b(brightness|roshni|screenshot|screen shot|installed apps|startup apps|printer|bluetooth devices|network adapters?|recycle bin|windows version|top processes|volume|awaz kam|awaz zyada)\b/)
         || (has(/\b(settings)\b/) && has(/\b(wifi|wi-fi|bluetooth|display|sound|apps|update|battery|privacy)\b/)))
         return R("pc-terminal", 0.93, "Windows capability intent: safe PC action/check, dangerous gated in pc-terminal");
+    // Out-of-box PC check (Zain 2026-12-18): vague readiness/
+    // health ask about THIS PC routes to pc-terminal; if the
+    // classifier does not know the op, error recovery searches
+    // backend, learns the safe method, executes, verifies.
+    if (has(/\b(pc|computer|laptop|windows|system)\b/)
+        && has(/\b(check karo|check kar|tayyar hai|ready hai|health check|theek hai ya nahi|support karta hai)\b/)
+        && !has(/\b(kya hai|what is|kaise|how|kyun|why)\b/))
+        return R("pc-terminal", 0.9, "unknown PC check: terminal, backend search learns safe method if needed");
     if (has(/\b(windows search|taskbar search|start menu)\b/))
         return R("pc-terminal", 0.85, "Windows search is PC work, not Google");
     // PC mouse: screen/desktop/icon clicks outside browser.

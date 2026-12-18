@@ -1570,6 +1570,9 @@ async function executePlanInner(plan, deps = {}) {
       if (r.handoff === "open-website" && r.url)
         return executePlanInner({ ...plan, kind: "open-website", target: r.url, destination: "chrome" }, deps);
       return { ok: r.ok, message: r.message, verification: r.verification,
+        // Partial (e.g. online half missing) must survive to
+        // the skill gate — partial never becomes a skill.
+        ...(r.partial ? { partial: true } : {}),
         needsPermission: Boolean(r.needsPermission),
         ...(r.learnedMethod ? { learnedMethod: r.learnedMethod } : {}),
         ...(r.usedLearned ? { usedLearned: true } : {}) };

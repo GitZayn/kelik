@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 let rpcId = 1;
 const INIT = { protocolVersion: "2025-03-26", capabilities: {},
-    clientInfo: { name: "Kelik", version: "3.20.73" } };
+    clientInfo: { name: "Kelik", version: "3.20.74" } };
 export class McpAuthError extends Error {
     resourceMetadata;
     scope;

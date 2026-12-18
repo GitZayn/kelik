@@ -2879,6 +2879,7 @@ var kelikSpeaking=false;
 // recognised and ignored instead of answered again.
 var lastSpokenKey="",lastSpokenText="",lastSpokenAt=0,speakChain=Promise.resolve(),speakGen=0;
 var lastSpokenEndedAt=0,echoGuardUntil=0,lastSpeakError="",lastSpeakErrorAt=0;
+var spokenHistory=[]; // recent TTS, for echo fragments (Anytime.)
 var lastBubbleKey="",lastBubbleAt=0;
 function dedupeSentences(t){
   var parts=String(t||"").match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g);
@@ -2907,21 +2908,35 @@ function echoWordHits(aw,bw){
   return hit;
 }
 function isOwnEcho(text){
-  if(!lastSpokenText||Date.now()-lastSpokenAt>20000)return false;
-  var a=normText(text),b=normText(lastSpokenText);
-  if(a.length<8||!b)return false;
-  if(b.indexOf(a)>=0||a.indexOf(b)>=0)return true;
-  var aw=a.split(" "),bw=b.split(" ");
-  var hit=echoWordHits(aw,bw);
-  // Partial or misheard echo of Kelik's own sentence: most of
-  // the heard words are words Kelik just said.
-  return aw.length>=3&&hit/aw.length>=0.6;
+  var a=normText(text);if(a.length<3)return false;
+  var aw=a.split(" ").filter(Boolean);
+  // A lone short command word (yes/no/stop/ok) is the user,
+  // never echo — permission answers must still work.
+  if(aw.length===1&&(aw[0].length<5||/^(yes|no|stop|okay|haan|nahi|ruko)$/.test(aw[0])))return false;
+  var now=Date.now();
+  var hist=(typeof spokenHistory!=="undefined"&&spokenHistory.length)?spokenHistory:(lastSpokenText?[{text:lastSpokenText,at:lastSpokenAt}]:[]);
+  for(var h=0;h<hist.length;h++){
+    if(now-hist[h].at>30000)continue;
+    var b=normText(hist[h].text);if(!b)continue;
+    // Exact fragment, even one distinctive word: mic caught
+    // only "Anytime." / "Glad that helped." of Kelik's reply.
+    if((" "+b+" ").indexOf(" "+a+" ")>=0||a.indexOf(b)>=0)return true;
+    // A fresh action command is the user, even if Kelik just
+    // reported doing it ("Opened YouTube" vs "Open YouTube").
+    if(/^(open|close|play|stop|kholo|band|chalao|search|type|likho)$/.test(aw[0]))continue;
+    var bw=b.split(" "),hit=echoWordHits(aw,bw);
+    if(aw.length>=2&&hit===aw.length)return true;
+    if(aw.length>=3&&hit/aw.length>=0.6)return true;
+  }
+  return false;
 }
 function stripOwnEcho(text){
   // Mixed capture (Kelik echo + real interruption in one
   // utterance): drop the words Kelik just said, keep the rest.
-  if(!lastSpokenText||Date.now()-lastSpokenAt>20000)return text;
-  var aw=normText(text).split(" ").filter(Boolean),bw=normText(lastSpokenText).split(" ");
+  var hist=(typeof spokenHistory!=="undefined"?spokenHistory:[]).filter(function(x){return Date.now()-x.at<=30000});
+  if(!hist.length&&lastSpokenText&&Date.now()-lastSpokenAt<=30000)hist=[{text:lastSpokenText,at:lastSpokenAt}];
+  if(!hist.length)return text;
+  var aw=normText(text).split(" ").filter(Boolean),bw=hist.map(function(x){return normText(x.text)}).join(" ").split(" ");
   if(aw.length<4)return text;
   var used={},rest=[],hit=0;
   aw.forEach(function(w){
@@ -2991,10 +3006,10 @@ function speak(text){
   if(!text)return Promise.resolve();
   var key=normText(text),now=Date.now();
   if(key&&key===lastSpokenKey&&now-lastSpokenAt<5000&&!lastSpeakError){step("Skipped a repeated spoken reply.");return Promise.resolve()}
-  lastSpokenKey=key;lastSpokenText=String(text);lastSpokenAt=now;
+  lastSpokenKey=key;lastSpokenText=String(text);lastSpokenAt=now;spokenHistory.push({text:String(text),at:now});if(spokenHistory.length>4)spokenHistory.shift();
   var gen=speakGen;
   speakChain=speakChain.then(function(){return gen===speakGen?speakOnce(text):undefined})
-    .then(function(){lastSpokenAt=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600},
+    .then(function(){lastSpokenAt=Date.now();if(spokenHistory.length)spokenHistory[spokenHistory.length-1].at=Date.now();lastSpokenEndedAt=Date.now();echoGuardUntil=Date.now()+600},
       function(e){lastSpokenAt=Date.now();echoGuardUntil=Date.now()+600;kelikSpeaking=false;
         showSpeakFailure("Voice reply failed: "+String((e&&e.message)||e||"unknown error"))});
   return speakChain;
@@ -3808,11 +3823,14 @@ var loopGen=0,whisperMode=false,testMode=false,micStream=null,audioCtx=null,anal
 var speaking=false,speechChunks=[],silenceMs=0,speechMs=0,noiseFloor=0.01,transcribing=false,lastHeardText="";
 var utteranceDuringSpeech=false,utterancePeakRms=0,loudMs=0,pendingDuringSpeech=false,lastLoudChunk=0,partialAt=0,transcribeQueue=[],preChunks=[],partialBusy=false,engineKnownInstalled=false;
 var livePartialText="",livePartialChunk=-1,utteranceStartAt=0,speechEndAt=0,lastHearingMs=0;
-// Realtime STT endpoint (Zain: late hearing, baat katni nahi chahiye):
-// ~1.2s silence sends; complete-sounding partial sends sooner (800ms),
-// trailing connector (aur/and/to/ka...) waits longer (1500ms) so a
-// mid-sentence pause never cuts the command. Never 4s.
-function endpointMs(){var t=(livePartialText||"").trim().toLowerCase();if(!t)return 1200;if(/[.!?]$/.test(t))return 800;if(/\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a)$/.test(t))return 1500;if(speechMs<1500)return 1000;return 1200}
+var awaitingPartial=null,partialSnapChunk=-1;
+// Realtime STT endpoint (Zain 2026-12-18: voice call understanding
+// mein time leta hai): complete command partial sends at 500ms
+// silence, punctuation 550ms, short 650ms, default 850ms, trailing
+// connector (aur/and/to/ka...) still waits 1200ms so a mid-sentence
+// pause never cuts the final words. Transcription starts at 250ms
+// silence (pre-transcribe) so Whisper runs inside the wait.
+function endpointMs(){var t=(livePartialText||"").trim().toLowerCase();if(!t)return 850;if(/\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a|bhi|wala|wali)$/.test(t))return 1200;if(/[.!?]$/.test(t))return 550;var w=t.split(/\s+/).filter(Boolean);if(w.length>=2&&provisionalIntent(t).route==="mini")return 500;if(speechMs<1500)return 650;return 850}
 function showLivePartial(text){if(!text)return;var t=String(text).trim();if(!t)return;if(livePartialText&&t.length<livePartialText.length&&livePartialText.indexOf(t)===0)return;livePartialText=t;heardEl.textContent="\u25cf Hearing: "+t;statusEl.textContent="\u25cf Hearing you\u2026"}
 var voiceMetrics=window.__kelikVoiceMetrics=window.__kelikVoiceMetrics||[];
 function voiceMark(name,detail){try{voiceMetrics.push({name:name,at:Date.now(),detail:detail||""});if(voiceMetrics.length>200)voiceMetrics.shift()}catch(e){}}
@@ -3825,11 +3843,41 @@ function provisionalIntent(text){var t=" "+String(text||"").trim().toLowerCase()
  if(/\b(open|kholo|khol do)\b/.test(t))return make("open","mini",true);
  if(/\b(play|chalao|gana|song)\b/.test(t))return make("play","mini",true);
  if(/\b(search|dhundo|find)\b/.test(t))return make("search","mini",true);
+ if(/\b(mute|volume|awaz|awaaz|brightness|roshni|screenshot|wifi|wi-fi|battery|band kardo|band karo)\b/.test(t))return make("pc","mini",true);
  if(/\b(kya|kyun|kaise|what|why|how|explain|samjhao)\b/.test(t))return make("question","brain");
  return make("unknown","brain")}
 function noteProvisionalIntent(text){provisionalIntentState=provisionalIntent(text);voiceMark("early-intent",provisionalIntentState.intent+":"+provisionalIntentState.route);
  // Preparation only: a partial NEVER executes, especially risky/ambiguous.
  if(provisionalIntentState.safePreparation)statusEl.textContent="Got it — getting it ready\u2026";return provisionalIntentState}
+function dispatchHeardText(text,during){
+  lastHearingMs=Math.max(0,Date.now()-speechEndAt);
+  voiceMark("final-transcript","partial-reused");step("Transcript (live partial reused, heard in "+lastHearingMs+"ms after speech ended): "+text);
+  if(during&&kelikSpeaking&&!isOwnEcho(text)){stopSpeakingNow();setState("Listening")}
+  if(!isOwnEcho(text)){lastHeardText=text;heardEl.textContent="You said: "+text;if(continuous)handleHeard(text)}
+  else statusEl.textContent=kelikSpeaking?"Speaking\u2026":"Listening. Tell me what to do.";
+}
+// One partial request at a time. If the endpoint fires while a
+// partial covering all loud audio is still transcribing, the final
+// WAITS for that partial instead of queueing a duplicate full
+// transcription behind it (that queue was the slow understanding).
+function requestPartial(rate){
+  if(partialBusy||transcribing)return;
+  partialAt=speechMs;partialBusy=true;
+  var snap=speechChunks.slice(0,lastLoudChunk+1);var snapChunk=lastLoudChunk;partialSnapChunk=snapChunk;
+  fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(snap,rate),partial:true})},20000)
+    .then(function(r){return r.json()})
+    .then(function(d){partialBusy=false;partialSnapChunk=-1;
+      if(awaitingPartial){var aw=awaitingPartial;awaitingPartial=null;
+        if(d&&d.text&&snapChunk>=aw.lastLoud){dispatchHeardText(d.text,aw.during);return}
+        transcribeUtterance(aw.chunks,aw.rate,aw.during);return}
+      if(d&&d.text&&speaking){livePartialChunk=snapChunk;if(!livePartialText)voiceMark("first-partial");showLivePartial(d.text);noteProvisionalIntent(d.text);
+        // Early barge-in: real words that are not Kelik's own
+        // voice stop Kelik speaking at once, no waiting for
+        // the full utterance to finish.
+        if(kelikSpeaking&&d.text.trim().split(/\s+/).length>=2&&!isOwnEcho(d.text)){stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening")};}})
+    .catch(function(){partialBusy=false;partialSnapChunk=-1;
+      if(awaitingPartial){var aw=awaitingPartial;awaitingPartial=null;transcribeUtterance(aw.chunks,aw.rate,aw.during)}});
+}
 function setEngineLine(text){if(engineLine)engineLine.textContent=text}
 function versionLabel(){var m=/Kelik Voice ([0-9.]+)/.exec(document.title);return m?("Kelik "+m[1]):"Kelik"}
 function encodeWav(chunks,sampleRate){
@@ -3927,42 +3975,40 @@ function startCapture(){
         }
         speechChunks.push(new Float32Array(input));speechMs+=frameMs;
         if(rms>=Math.max(0.012,noiseFloor*2))lastLoudChunk=speechChunks.length-1;
-        // Interim transcript for long sentences: show words
-        // while he is still speaking (display only, the final
-        // transcript still decides). Skipped if Whisper busy.
-        if(speechMs>450&&speechMs-partialAt>550&&!transcribing&&!partialBusy){
-          partialAt=speechMs;partialBusy=true;
-          var snap=speechChunks.slice(0,lastLoudChunk+1);var snapChunk=lastLoudChunk;
-          fetchTimeout("/api/transcribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wavBase64:encodeWav(snap,rate),partial:true})},20000)
-            .then(function(r){return r.json()})
-            .then(function(d){partialBusy=false;if(d&&d.text&&speaking){livePartialChunk=snapChunk;if(!livePartialText)voiceMark("first-partial");showLivePartial(d.text);noteProvisionalIntent(d.text);
-              // Early barge-in: real words that are not Kelik's own
-              // voice stop Kelik speaking at once, no waiting for
-              // the full utterance to finish.
-              if(kelikSpeaking&&d.text.trim().split(/\s+/).length>=2&&!isOwnEcho(d.text)){stopSpeakingNow();step("You interrupted — Kelik stopped speaking and is listening.");setState("Listening")};}})
-            .catch(function(){partialBusy=false});
-        }
         if(rms>utterancePeakRms)utterancePeakRms=rms;
         // No energy barge-in: Kelik's own speaker voice crosses
         // any loudness bar (Zain: "apni voice na sunny"). Only a
         // transcript that is NOT Kelik's own words interrupts.
         if(rms<Math.max(0.012,noiseFloor*2))silenceMs+=frameMs;else silenceMs=0;
+        // Interim transcript while speaking (display + early
+        // intent only, never executes). Not started once silence
+        // is building — the pre-transcribe below owns that window,
+        // so a stale partial never blocks the final.
+        if(speechMs>350&&speechMs-partialAt>450&&silenceMs<200)requestPartial(rate);
+        // Pre-transcribe: 250ms of silence and the snapshot is
+        // newer than the last partial — start Whisper NOW, inside
+        // the endpoint wait, so understanding is mostly done by
+        // the time the endpoint fires.
+        if(silenceMs>=250&&speechMs>300&&livePartialChunk<lastLoudChunk)requestPartial(rate);
         if((silenceMs>endpointMs()&&speechMs>200)||speechMs>20000){
           // Trim trailing silence chunks: Whisper gets only the
           // spoken part, so it answers sooner.
           var chunks=speechChunks.slice(0,lastLoudChunk+2);
           speechEndAt=Date.now()-(silenceMs||0);
           var reusePartial=(livePartialText&&livePartialChunk>=lastLoudChunk)?livePartialText:"";
+          var endLoud=lastLoudChunk;
           speaking=false;speechChunks=[];silenceMs=0;speechMs=0;lastLoudChunk=0;partialAt=0;livePartialText="";livePartialChunk=-1;
           pendingDuringSpeech=utteranceDuringSpeech;var during=pendingDuringSpeech;utteranceDuringSpeech=false;
           if(reusePartial&&!partialBusy){
             // Partial already transcribed exactly this audio (no
             // loud chunk after its snapshot): send it now instead
             // of transcribing the whole sentence again.
-            lastHearingMs=Math.max(0,Date.now()-speechEndAt);
-            voiceMark("final-transcript","partial-reused");step("Transcript (live partial reused, heard in "+lastHearingMs+"ms after speech ended): "+reusePartial);
-            if(during&&kelikSpeaking&&!isOwnEcho(reusePartial)){stopSpeakingNow();setState("Listening")}
-            if(!isOwnEcho(reusePartial)){lastHeardText=reusePartial;heardEl.textContent="You said: "+reusePartial;if(continuous)handleHeard(reusePartial)}
+            dispatchHeardText(reusePartial,during);
+          }else if(partialBusy&&partialSnapChunk>=endLoud){
+            // Pre-transcribe still running on exactly this audio:
+            // wait for it, never queue a duplicate final behind it.
+            awaitingPartial={chunks:chunks,rate:rate,during:during,lastLoud:endLoud};
+            statusEl.textContent="Heard you — understanding\u2026";
           }else transcribeUtterance(chunks,rate,during);
         }
       };
