@@ -146,9 +146,13 @@ function candidates(t: string, object: string): Candidate[] {
   // here only the bare outcome so it is not read as close/stop).
   if (has(t, /\b(chalao|lagao|sunao|play)\b/) && !has(t, /\b(band|rok|pause|wapis|phir|dobara)\b/))
     add("play", 0.8, "chalao/lagao/play");
-  // Check a PC fact.
+  // Check a PC fact. Bare "hai" is only a state word, never a
+  // check request by itself: "tasveer ka source ghaib hai,
+  // galti thek karo" is a Kelik IMAGE/SOURCE docs error, not a
+  // PC-files check. Require an actual check/quantity/location
+  // or complaint signal.
   if (["wifi", "battery", "files"].includes(object)
-      && has(t, /\b(check|dekho|batao|kitna|kitni|konsa|konsi|slow|kamzor|weak|strong|hai)\b/))
+      && has(t, /\b(check|dekho|batao|kitna|kitni|kitne|konsa|konsi|kahan|kidhar|slow|kamzor|weak|strong)\b/))
     add("check", 0.85, "check this PC fact");
   const byOutcome = new Map<IntentOutcome, Candidate>();
   for (const c of out) if (!byOutcome.has(c.outcome) || byOutcome.get(c.outcome)!.score < c.score) byOutcome.set(c.outcome, c);

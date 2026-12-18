@@ -34,7 +34,7 @@ import { decomposeGoal, describePlan } from "./goal-planner.js";
 export { transferGuidance, transferReply } from "./transfer-learning.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
-import { knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./knowledge-routing.js";
+import { knowledgeDocsRoute, knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./knowledge-routing.js";
 import { parseWorkCommand } from "./work-memory.js";
 import { leadsPlan, parseLeadsCommand } from "./leads-research.js";
 import { PAINTING_CLIENT_JS, parsePaintCommand } from "./painting.js";
@@ -1147,6 +1147,17 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   // action with no object asks one question, never guesses.
   // Play/open stay with the existing parser (song/app names
   // must not be lost in canonicalisation).
+  // Kelik docs / diagnostic errors first: "tasveer ka source
+  // ghaib hai, galti thek karo" is the KL3002 IMAGE SOURCE
+  // fix from the bundled corpus, never a PC-files check that
+  // the intent layer might infer from tasveer + hai.
+  const docs = knowledgeDocsRoute(raw);
+  if (docs) {
+    return { kind: docs.kind, request: clean(raw),
+      target: docs.notFound ? clean(raw) : undefined,
+      summary: docs.summary, route: routeDecision(raw),
+      reason: "Kelik docs/diagnostic question: grounded corpus answer before PC intent routing." };
+  }
   const understood = understandIntent(raw);
   if (understood?.ask && understood.question) {
     const route = routeDecision(raw);
