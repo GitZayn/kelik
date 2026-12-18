@@ -16,6 +16,45 @@ export interface WebAnswer {
   answer: string;
   sourceName?: string;
   sourceUrl?: string;
+  /** Highest agreement % across Exa/Tavily/Brave/Serper
+   * when the server compared their answers. */
+  agreement?: number;
+  providersAgreed?: string[];
+}
+
+/** Server-side compared search (Zain 2026-12-18: sab add
+ * karo, answers compare kar k decision; highest percentage
+ * agreement wins). Exa + Tavily + Brave + Serper run on
+ * Kelik's server with server-env keys only — the user
+ * connects nothing, no MCP needed. Null when the server
+ * has no provider configured/answering (caller falls back
+ * to the free routes below, honestly). */
+export async function serverCompareSearch(
+  q: string, fetchImpl?: FetchImpl,
+): Promise<WebAnswer | null> {
+  const f = fetchImpl || (globalThis.fetch as unknown as FetchImpl);
+  try {
+    const res = await Promise.race([
+      f(`https://kelik.zee-developers.co.uk/api/search?q=${encodeURIComponent(q)}`,
+        { headers: { accept: "application/json" } }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("timeout")), 15_000)),
+    ]);
+    if (!res.ok) return null;
+    const data = await res.json() as { decision?: {
+      agreement: number; providersAgreed: string[];
+      title: string; snippet: string; url: string; source: string } | null };
+    const d = data.decision;
+    if (!d || !d.snippet) return null;
+    return {
+      ok: true,
+      answer: `${d.snippet.replace(/\s+/g, " ").slice(0, 520)} `
+        + `(Source: ${d.source} — ${d.url}; ${d.agreement}% agreement: `
+        + `${d.providersAgreed.join(", ")})`,
+      sourceName: d.source, sourceUrl: d.url,
+      agreement: d.agreement, providersAgreed: d.providersAgreed,
+    };
+  } catch { return null; }
 }
 
 type FetchImpl = (url: string, init?: { headers?: Record<string, string> }) =>
@@ -223,12 +262,21 @@ export async function answerFromWeb(
     /** Approved Exa MCP search (Zain: Exa, not Google). When it
      * returns an answer it wins over every other web route;
      * null = not configured, normal routes below. */
-    mcpSearch?: (q: string) => Promise<WebAnswer | null> } = {},
+    mcpSearch?: (q: string) => Promise<WebAnswer | null>;
+    /** Compared Exa/Tavily/Brave/Serper server search first
+     * (highest agreement %); no user connection needed. */
+    compareSearch?: boolean } = {},
 ): Promise<WebAnswer> {
   const q = cleanWebQuery(query);
   if (!q) return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
   const timeAnswer = localTimeAnswer(query);
   if (timeAnswer) return { ok: true, answer: timeAnswer };
+  if (options.compareSearch) {
+    const compared = await serverCompareSearch(q, options.fetchImpl);
+    if (compared) return compared;
+    // No provider configured/answered on the server yet:
+    // fall through to MCP/free routes, never fake a decision.
+  }
   if (options.mcpSearch) {
     try {
       const exa = await options.mcpSearch(q);
