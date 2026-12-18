@@ -114,6 +114,17 @@ export function settingsHtml(version = ""): string {
   <p class="hint">Choose words that are not normal yes/no words, at least 3 characters each, and different from each other. They are saved only on this computer as a one-way hash — the words themselves are never saved, shown back, logged, put in chat history, or included in a settings backup. This page only ever shows "set" or "not set". Leave the boxes blank to keep the words already set. Secret words can only be set or changed here in Settings, never by chat or voice.</p>
 </section>
 
+<section><h2>Kelik API keys</h2>
+  <p class="hint">Create a key to use Kelik from your own app or script on this computer. The key is shown once — copy it then. Only a one-way hash is saved on this computer. Guarded actions still need your approval in Kelik; an API key can never approve them.</p>
+  <label for="kelikKeyName">Key name</label>
+  <input id="kelikKeyName" placeholder="My app">
+  <label class="check"><input id="kelikKeyChat" type="checkbox" checked> Chat access</label>
+  <label class="check"><input id="kelikKeyTasks" type="checkbox"> Task access (Kelik does work)</label>
+  <div class="row"><button type="button" id="kelikKeyCreate">Generate API key</button></div>
+  <p class="hint" id="kelikKeyOnce" role="status"></p>
+  <ul id="kelikKeyList"></ul>
+</section>
+
 <section><h2>Language</h2>
   <label for="language">Kelik language</label>
   <select id="language"><option value="en">English</option><option value="ur">Urdu</option></select>
@@ -379,6 +390,24 @@ function save(msg){if(!S){el("saved").textContent="Settings are still loading �
     if(s&&s.error){el("secretYesWord").value="";el("secretNoWord").value="";el("secretCurrentWord").value="";el("saved").textContent=s.error;return}
     fill(s);el("saved").textContent=msg||"Settings saved on this computer."})
   .catch(function(){el("saved").textContent="Could not save. Is Kelik running on this computer?"})}
+function loadKelikKeys(){fetch("/api/keys").then(function(r){return r.json()}).then(function(d){
+  var ul=el("kelikKeyList");ul.innerHTML="";
+  (d.keys||[]).forEach(function(k){var li=document.createElement("li");
+    li.textContent=k.name+" ("+k.hint+") · "+k.scopes.join(", ")+(k.revokedAt?" · revoked":"")+" ";
+    if(!k.revokedAt){var b=document.createElement("button");b.type="button";b.className="deny";b.textContent="Revoke";
+      b.addEventListener("click",function(){fetch("/api/keys/revoke",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:k.id})}).then(loadKelikKeys)});
+      li.appendChild(b)}
+    ul.appendChild(li)});
+  if(!(d.keys||[]).length){var li=document.createElement("li");li.textContent="No API keys yet.";ul.appendChild(li)}
+}).catch(function(){})}
+el("kelikKeyCreate").addEventListener("click",function(){
+  var scopes=[];if(el("kelikKeyChat").checked)scopes.push("chat");if(el("kelikKeyTasks").checked)scopes.push("tasks");
+  fetch("/api/keys",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:el("kelikKeyName").value.trim()||"My key",scopes:scopes})})
+  .then(function(r){return r.json()}).then(function(d){
+    el("kelikKeyOnce").textContent=d.key?("Copy your key now, it will not be shown again: "+d.key):(d.error||"Could not create key.");
+    loadKelikKeys();});
+});
+loadKelikKeys();
 el("saveBtn").addEventListener("click",function(){save()});
 el("testApiBtn").addEventListener("click",function(){
   if(!S){el("saved").textContent="Settings are still loading — wait a second, then test again. Nothing was changed.";return}

@@ -2,28 +2,42 @@
 export const VOICE_LATENCY = {
   frameMs: 21,
   preRollFrames: 8,
-  firstPartialMs: 450,
-  partialEveryMs: 550,
+  firstPartialMs: 350,
+  partialEveryMs: 450,
   minNewLoudMs: 250,
-  endpointCompleteMs: 800,
-  endpointShortMs: 1000,
-  endpointDefaultMs: 1200,
-  endpointConnectorMs: 1500,
+  // Silence this long starts transcribing the snapshot already, so
+  // Whisper runs INSIDE the endpoint wait instead of after it
+  // (Zain 2026-12-18: voice call understanding mein time leta hai).
+  preTranscribeSilenceMs: 250,
+  endpointCompleteMs: 550,
+  endpointCommandMs: 500,
+  endpointShortMs: 650,
+  endpointDefaultMs: 850,
+  endpointConnectorMs: 1200,
   firstTtsChunkChars: 120,
   ttsChunkChars: 220,
 } as const;
 
+const CONNECTOR_TAIL = /\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a|bhi|wala|wali)$/;
+
 export function endpointMsFor(partial: string, speechMs: number): number {
   const t = partial.trim().toLowerCase();
   if (!t) return VOICE_LATENCY.endpointDefaultMs;
+  // A trailing connector means the sentence is unfinished: wait
+  // longest, never cut the final words (checked first, safety).
+  if (CONNECTOR_TAIL.test(t)) return VOICE_LATENCY.endpointConnectorMs;
   if (/[.!?]$/.test(t)) return VOICE_LATENCY.endpointCompleteMs;
-  if (/\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a)$/.test(t))
-    return VOICE_LATENCY.endpointConnectorMs;
+  // Partial already reads as a complete everyday command
+  // (verb + target, Mini route): send sooner, no need to wait
+  // for punctuation Whisper rarely emits on partials.
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && provisionalIntent(t).route === "mini")
+    return VOICE_LATENCY.endpointCommandMs;
   return speechMs < 1500 ? VOICE_LATENCY.endpointShortMs : VOICE_LATENCY.endpointDefaultMs;
 }
 
 export type ProvisionalIntent = {
-  intent: "stop" | "open" | "play" | "search" | "website" | "question" | "risky" | "unknown";
+  intent: "stop" | "open" | "play" | "search" | "website" | "pc" | "question" | "risky" | "unknown";
   route: "mini" | "brain" | "guarded";
   provisional: true;
   execute: false;
@@ -41,6 +55,10 @@ export function provisionalIntent(text: string): ProvisionalIntent {
   if (/\b(open|kholo|khol do)\b/.test(t)) return make("open", "mini", true);
   if (/\b(play|chalao|gana|song)\b/.test(t)) return make("play", "mini", true);
   if (/\b(search|dhundo|find)\b/.test(t)) return make("search", "mini", true);
+  // Everyday PC/media outcomes are Mini work, never a Brain wait:
+  // "awaz bohat tez hai", "youtube mute kardo", "brightness kam karo".
+  if (/\b(mute|volume|awaz|awaaz|brightness|roshni|screenshot|wifi|wi-fi|battery|band kardo|band karo)\b/.test(t))
+    return make("pc", "mini", true);
   if (/\b(kya|kyun|kaise|what|why|how|explain|samjhao)\b/.test(t)) return make("question", "brain");
   return make("unknown", "brain");
 }
