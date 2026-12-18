@@ -391,7 +391,7 @@ export function transferReply(text, store) {
     const t = String(text ?? "").trim();
     if (!t || !isTransferLearningAsk(t))
         return null;
-    const roman = /\b(mein|hai|hain|kya|karun|rahe|banda|masla|nahi|karo)\b/i.test(t);
+    const roman = false; // English-only replies
     const { plan, honestNote } = transferForProblem(t, { store });
     if (!plan)
         return roman

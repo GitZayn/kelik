@@ -418,7 +418,7 @@ export function summarizeFileText(name, content) {
     const ext = (name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? "");
     const text = String(content ?? "").slice(0, 200_000);
     if (!text.trim())
-        return `"${name}" khaali hai — is mein parhne ko kuch nahi.`;
+        return `"${name}" is empty — there is nothing to read in it.`;
     if (ext === ".csv") {
         const lines = text.split(/\r?\n/).filter((l) => l.trim());
         const header = (lines[0] ?? "").split(",").map((h) => h.trim()).filter(Boolean);
@@ -524,7 +524,7 @@ export function extractPdfText(bytes) {
 export function summarizePdf(name, bytes) {
     const text = extractPdfText(bytes);
     if (!text) {
-        return `"${name}" PDF hai lekin is mein se text nahi nikla — ye scanned/tasveer wali PDF ho sakti hai. Main andaza nahi lagaunga. Text wali PDF ya .txt bhej do, summary kar dunga.`;
+        return `"${name}" is a PDF but no text came out of it — it may be a scanned/image PDF. I will not guess. Send a text PDF or .txt and I will summarise it.`;
     }
     return summarizeFileText(name.replace(/\.pdf$/i, ".txt"), text)
         .replace(/^"[^"]+"/, `"${name}" (PDF)`);

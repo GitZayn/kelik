@@ -155,6 +155,7 @@ export function settingsHtml(version = "") {
     <option value="groq">Groq (free API key available)</option>
     <option value="openrouter">OpenRouter</option>
     <option value="ollama">Ollama (local model, no key)</option>
+    <option value="loyal">Loyal 6GB (local on this PC, free, no key — 6.16 GB download)</option>
     <option value="azure">Azure</option>
     <option value="other">Other</option>
   </select>
@@ -173,6 +174,8 @@ export function settingsHtml(version = "") {
   <div class="row"><button type="button" id="testApiBtn">Test API</button></div>
   <p class="hint" id="apiTestResult" role="status">Test API saves these settings, then makes one tiny real call to the provider above and shows the plain result here — working, wrong key, no key, quota or network — with the time it took. Your key is only ever shown masked (last 4).</p>
   <p class="hint">This model is Kelik's real brain: it sees a screenshot of your screen, thinks, and uses the mouse and keyboard step by step until the job is done. Gemini and Groq offer free API keys. Your key and screenshots go only to the provider you choose here, never to Kelik. Kelik Mini alone is only shortcuts — it cannot do this.</p>
+  <p class="hint"><strong>Loyal 6GB (optional, free, runs on your own PC):</strong> a 27B model in one 6.16 GB file, by LoyalAI, built on Qwen3.8-27B by the Qwen team — both Apache License 2.0. It is not inside Kelik and not on any Kelik server: you download it once on your PC, run it there, and Kelik connects to it on this computer only. No API key, no per-message cost, your chats stay on your PC. Honest limits: it is a first checkpoint still being trained, it is text-only (it cannot see your screen or images, so screen-clicking work is weaker than a vision model), and it needs about 8 GB of free RAM or GPU memory plus room for its context — a 16 GB PC is recommended. A normal llama.cpp will not load it; it needs Loyal's patched llama.cpp.</p>
+  <p class="hint">Connect it in 4 steps: <strong>1.</strong> Download the model and its runtime files from <a href="https://huggingface.co/LoyalAI/loyal-6gb" target="_blank" rel="noreferrer">huggingface.co/LoyalAI/loyal-6gb</a> (file loyal-6gb.gguf, 6.16 GB) — full build and start commands are in the Kelik guide docs/LOYAL-6GB.md and on that page. <strong>2.</strong> Build the patched llama.cpp from that download and start llama-server with the model, alias loyal, on 127.0.0.1 port 8080. Keep that window open while you use Kelik. <strong>3.</strong> Here in Settings choose Provider: Loyal 6GB, leave Model name and Base URL blank (defaults: loyal, http://127.0.0.1:8080/v1), no API key, then Save settings. <strong>4.</strong> Press Test API above — it must say the local model is working before you rely on it. If the test cannot reach it, the llama-server window is not running yet; Kelik will say so plainly and will not pretend the model answered.</p>
 </section>
 
 <section><h2>Browser</h2>

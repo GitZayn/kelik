@@ -320,8 +320,7 @@ export async function answerFromWeb(query, options = {}) {
     // headline or raw snippet; no stated owner = honest not-found.
     const ownerEntity = ownerQuestion(query);
     if (ownerEntity) {
-        const urdu = /[\u0600-\u06FF]/.test(query)
-            || /\b(kya|kaise|hai|hain|kon|kaun|batao)\b/i.test(query);
+        const urdu = false; // English-only replies
         const direct = (owner, text, sourceName, url, display) => ({
             ok: true,
             answer: `${composeOwnerAnswer(display || ownerEntity, owner, text, urdu)} (Source: ${sourceName} — ${url})`,
@@ -504,7 +503,7 @@ export async function answerFromWeb(query, options = {}) {
     try {
         // Wikipedia search first (exact title not required), Urdu
         // Wikipedia for Urdu-script questions.
-        const lang = /[\u0600-\u06FF]/.test(q) ? "ur" : "en";
+        const lang = "en"; // English-only replies
         let title = q.replace(/\?+$/, "").replace(/^what is the capital of /i, "").replace(/^capital of /i, "").replace(/^(what|who|when|where|why|how) (is|are|was|were) (the )?/i, "").trim();
         try {
             const sres = await withTimeout(fetchImpl(`https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(title)}&limit=1&namespace=0&format=json`, { headers: { "user-agent": "Kelik (local voice assistant)" } }));

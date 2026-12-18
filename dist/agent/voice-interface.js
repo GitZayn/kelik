@@ -1298,6 +1298,19 @@ function parseVoiceIntentInner(raw) {
     const text = request.toLowerCase();
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+    // Startup-apps check FIRST (Zain PC 3.20.77): "which apps
+    // start automatically, check online which are safe to turn
+    // off" parsed as open-app ("start") and listed running
+    // programs. It is a read-only pc-terminal check + hidden
+    // backend search; nothing is opened or turned off.
+    if (/\b(apps?|programs?|software)\b/i.test(text)
+        && /\b(startup|start automatically|starts automatically|start with windows|starts with windows|at startup|on startup|auto[- ]?start|khud start)\b/i.test(text)
+        && /\b(check|which|konsi|kaun si|list|batao|safe|online|internet)\b/i.test(text)) {
+        return { kind: "pc-terminal", request, target: request,
+            scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
+            summary: "Checking your startup apps for you.",
+            reason: "Startup-apps check: terminal reads the startup list (not running programs), backend search stays hidden, nothing turned off." };
+    }
     // Reels watch loop FIRST: "until i stop you" is the loop's
     // stop condition, never a pause/stop command, and "scroll
     // after one video ends" is not a one-off scroll/click.
@@ -1653,7 +1666,7 @@ function parseVoiceIntentInner(raw) {
     if (paintCmd) {
         return { kind: "paint", request, target: paintCmd.prompt,
             summary: isRomanUrdu(request)
-                ? `Painting bana raha hun: ${paintCmd.prompt}. Brush dekho, canvas par realtime bane gi.`
+                ? `Painting ${paintCmd.prompt} — watch the brush, I will paint it live on the canvas.`
                 : `Painting ${paintCmd.prompt} — watch the brush, I'll paint it live on the canvas.` };
     }
     // Yesterday-replay is run by the desktop host from screen
@@ -2714,6 +2727,16 @@ export function voiceInterfaceHtml(version = "") {
   #kelikPill .pillState{color:#a8a8ad;font-size:14px;margin-top:2px}
   #mascot{width:84px;height:84px;border-radius:50%;background:#26262a;position:absolute;left:50%;top:-42px;transform:translateX(-50%);margin:0;padding:14px;box-sizing:border-box}
   #brainLine{color:#a8a8ad!important;margin-top:12px}
+  #modelBar{max-width:760px;margin:14px auto 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;text-align:center}
+  #loyalHeading{display:block;text-decoration:none;color:#7dd3a8;background:#1d1d20;border:1px solid #2a2a2c;border-radius:999px;padding:10px 18px;cursor:pointer}
+  #loyalHeading h2{font-size:16px;margin:0;font-weight:800;color:#7dd3a8}
+  #loyalHeading span{font-size:12px;color:#a8a8ad}
+  #loyalHeading:hover{border-color:#22c55e}
+  body.light #loyalHeading{background:#fffdf8;border-color:#f0ddc2}
+  body.light #loyalHeading h2{color:#0b6b4f}
+  #chatModelWrap{display:flex;gap:8px;align-items:center;color:#a8a8ad;font-size:14px;font-weight:700}
+  #chatModelSelect{background:#26262a;color:#fff;border:1px solid #3a3a3e;border-radius:999px;padding:10px 14px;font-size:14px;font-weight:700;cursor:pointer;max-width:100%}
+  body.light #chatModelSelect{background:#fffdf8;color:#17352b;border-color:#f0ddc2}
   #log{max-width:760px}
   .bubble{border-radius:26px;padding:16px 18px;font-size:16px;box-shadow:none}
   .bubble.agent{align-self:stretch;max-width:100%;background:#1d1d20;border:0;color:#f5f5f5;border-bottom-left-radius:26px}
@@ -2899,6 +2922,7 @@ export function voiceInterfaceHtml(version = "") {
 </head>
 <body>
 <div class="topbar"><button id="chatsBtn" type="button" aria-label="Open chat history" aria-expanded="false" aria-controls="chatSidebar" title="Chat history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div id="kelikPill">${kelikMascotSvg('id="mascot" data-state="idle"')}<div class="pillName">Kelik</div><div class="pillState" id="pillState">Ready to help</div><div class="pillVersion" id="versionBar">${version ? `Kelik version ${version}` : ""}</div></div><div class="topActions"><button id="callTopBtn" type="button" aria-label="Call Kelik" title="Call Kelik"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button></div></div>
+<div id="modelBar"><a id="loyalHeading" href="https://huggingface.co/LoyalAI/loyal-6gb/resolve/main/loyal-6gb.gguf" target="_blank" rel="noreferrer" title="Download Loyal 27B (6.16 GB) from Hugging Face"><h2>For better work, download Loyal 27B</h2><span>Free 6.16 GB model, runs on your own PC — click to download</span></a><label id="chatModelWrap">Model <select id="chatModelSelect" aria-label="Select model"><option value="">Kelik Mini (built in)</option><option value="loyal">Loyal 27B (local PC)</option><option value="ollama">Ollama (local PC)</option><option value="google">Google Gemini</option><option value="groq">Groq</option><option value="openai">OpenAI</option><option value="anthropic">Claude</option><option value="openrouter">OpenRouter</option><option value="azure">Azure</option><option value="other">Other</option></select></label></div>
 <div id="giftPanel" role="dialog" aria-label="Share Kelik"><h2>Share Kelik</h2><p>Send Kelik to a friend. Copy the link and share it anywhere.</p><p id="giftMsg" style="min-height:20px"></p><div class="row"><button id="giftCopy" type="button">Copy link</button><button id="giftClose" type="button">Close</button></div></div>
 <div id="sidebarScrim"></div>
 <aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Kelik</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><div class="sideLabel">Tabs</div>
@@ -3584,8 +3608,8 @@ function handlePaintCommand(text,speakReply){
   var prompt=kelikParsePaint(text);
   if(!prompt)return false;
   bubble("user",text);
-  var ur=/banao|bana do|ki painting|ka painting/.test(lower);
-  var msg=ur?("Painting bana raha hun: "+prompt+". Brush dekho, canvas par realtime bane gi.")
+  var ur=false;
+  var msg=ur?("Painting "+prompt+" — watch the brush, I will paint it live on the canvas.")
            :("Painting "+prompt+" — watch the brush, I will paint it live on the canvas.");
   bubble("agent",msg);statusEl.textContent=msg;setState("Painting");
   startPainting(prompt);
@@ -3604,7 +3628,7 @@ function handleHeard(raw){
   if(hkey&&hkey===lastHeardKey&&hnow-lastHeardAt<3000){step("Ignored a duplicate hearing of the same words.");return Promise.resolve()}
   lastHeardKey=hkey;lastHeardAt=hnow;
   step("Heard: "+text);
-  if(busy){step("Naya kaam alag tab mein parallel shuru — purana apni tab mein chalta rahega.")}
+  if(busy){step("New task started in parallel in its own tab — the earlier one keeps running in its tab.")}
   heardEl.textContent="You said: "+text;
   if(liveTalk){
     if(/\b(live baat band|live band|camera band|stop live|band karo)\b/i.test(text))return ask(text);
@@ -3874,8 +3898,8 @@ function handleCameraCommand(text,speakReply){
   // stays. Camera/live-talk asks get a clean honest reply.
   var t=String(text||"").toLowerCase();
   if(/\\b(live baat|live talk|camera kholo|camera on|camera lagao|camera chalao|open (the )?camera|turn on (the )?camera|start (the )?camera|video call|what do you see|can you see me|kya dikh raha)\\b/.test(t)){
-    var ur=/\\b(kholo|lagao|chalao|baat|kya|dikha|dikha raha)\\b/.test(t);
-    var msg=ur?"Video call abhi band hai, sirf voice call hai. Tasveer attach kar do, main parh dunga."
+    var ur=false;
+    var msg=ur?"Video call is off for now — voice call only. Attach an image and I'll read it."
       :"Video call is off for now — voice call only. Attach an image and I'll read it.";
     bubble("agent",msg);statusEl.textContent=msg;
     if(speakReply)speak(msg);
@@ -4236,7 +4260,23 @@ document.getElementById("testMouse").addEventListener("click",function(){
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   var m=s&&s.model;
   document.getElementById("brainLine").textContent=m&&m.provider?"Ready for everyday commands and open-ended work.":"Ready for everyday commands. Add a free key in Settings for open-ended work.";
+  var sel=document.getElementById("chatModelSelect");
+  if(sel&&m){var v=(m.provider||"").toLowerCase();if(v==="gemini")v="google";if(v==="claude")v="anthropic";if(v==="loyal-6gb"||v==="loyal 6gb")v="loyal";sel.value=v;if(sel.value!==v)sel.value="";}
 }).catch(function(){});
+(function(){var sel=document.getElementById("chatModelSelect");if(!sel)return;
+  sel.addEventListener("change",function(){
+    var v=sel.value;var label=sel.options[sel.selectedIndex]?sel.options[sel.selectedIndex].textContent:v;
+    statusEl.textContent="Switching model to "+label+"…";
+    // Partial save: server merge keeps the saved API key and every
+    // other setting. Name/base URL reset so the chosen provider's
+    // defaults apply (custom values live in Settings).
+    fetch("/api/settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({model:{provider:v,name:"",baseUrl:""}})})
+    .then(function(r){return r.json()}).then(function(s){
+      if(s&&s.error){statusEl.textContent="Model was not changed. "+s.error;return}
+      statusEl.textContent=v==="loyal"?"Model: Loyal 27B on this PC. Keep its llama-server window open, then ask me anything.":v?"Model: "+label+". Add its key in Settings if you have not yet.":"Model: Kelik Mini (built in).";
+      var bl=document.getElementById("brainLine");if(bl)bl.textContent=v?"Ready for everyday commands and open-ended work.":"Ready for everyday commands. Add a free key in Settings for open-ended work.";
+    }).catch(function(){statusEl.textContent="Model was not changed — Kelik settings could not be reached on this PC."});
+  });})();
 fetch("/api/settings").then(function(r){return r.json()}).then(function(s){
   if(s&&s.voice)voicePrefs=s.voice;
   continuous=false;setMicLabel();
