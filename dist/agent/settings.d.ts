@@ -16,6 +16,7 @@ export interface KelikSettings {
         azureRegion: string;
         azureVoice: string;
         azureKey?: string;
+        hearing: "fast" | "balanced" | "accurate";
     };
     permissions: {
         defaultDuration: GrantDuration;
