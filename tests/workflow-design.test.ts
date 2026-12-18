@@ -44,13 +44,15 @@ describe("Zain workflow design", () => {
     expect(wf.TEST_TASKS).toHaveLength(30);
     for (const t of wf.TEST_TASKS) expect(t.condition.length).toBeGreaterThan(5);
   });
-  it("recovery capped at 3 attempts", async () => {
+  it("recovery capped at 8 distinct safe strategies, then asks", async () => {
     let n = 0;
     const r = await rec.recover({ request: "open thing", plan: { kind: "open-website" },
       firstResult: { ok: false, message: "not found" },
       attempt: async () => { n++; return { ok: false, message: "fail " + n }; },
-      search: async () => ({ answer: "x".repeat(60) }) });
-    expect(n).toBeLessThanOrEqual(3);
+      search: async () => ({ answer: "x".repeat(60) }), checkpointFile: null, checkpointMemory: {} });
+    expect(n).toBeGreaterThan(3);
+    expect(n).toBeLessThanOrEqual(8);
+    expect(r.exhausted).toBe(true);
     expect(r.recovered).toBe(false);
   });
 });

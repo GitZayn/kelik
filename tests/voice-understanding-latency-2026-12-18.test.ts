@@ -13,16 +13,16 @@ const desktop = readFileSync(new URL("../desktop/voice-interface.js", import.met
 
 describe("voice understanding latency", () => {
   it("complete command partial endpoints fast, connector still waits", () => {
-    expect(endpointMsFor("YouTube kholo", 900)).toBe(500);
-    expect(endpointMsFor("Pasoori chalao", 1100)).toBe(500);
-    expect(endpointMsFor("awaz bohat tez hai", 1300)).toBe(500);
-    expect(endpointMsFor("youtube mute kardo", 1500)).toBe(500);
-    expect(endpointMsFor("Vercel kholo aur", 1400)).toBe(1200);
-    expect(endpointMsFor("open GitHub and", 2000)).toBe(1200);
-    expect(endpointMsFor("kya haal hai", 900)).toBe(650);
-    expect(endpointMsFor("", 900)).toBe(850);
-    expect(VOICE_LATENCY.preTranscribeSilenceMs).toBe(250);
-    expect(VOICE_LATENCY.firstPartialMs).toBe(350);
+    expect(endpointMsFor("YouTube kholo", 900)).toBe(400);
+    expect(endpointMsFor("Pasoori chalao", 1100)).toBe(400);
+    expect(endpointMsFor("awaz bohat tez hai", 1300)).toBe(400);
+    expect(endpointMsFor("youtube mute kardo", 1500)).toBe(400);
+    expect(endpointMsFor("Vercel kholo aur", 1400)).toBe(1100);
+    expect(endpointMsFor("open GitHub and", 2000)).toBe(1100);
+    expect(endpointMsFor("kya haal hai", 900)).toBe(550);
+    expect(endpointMsFor("", 900)).toBe(750);
+    expect(VOICE_LATENCY.preTranscribeSilenceMs).toBe(150);
+    expect(VOICE_LATENCY.firstPartialMs).toBe(250);
   });
 
   it("everyday PC/media outcomes route Mini, never Brain wait", () => {
@@ -33,14 +33,14 @@ describe("voice understanding latency", () => {
   });
 
   it("pre-transcribe starts inside endpoint wait; final never duplicates a covering partial", () => {
-    expect(voice).toContain("silenceMs>=250&&speechMs>300&&livePartialChunk<lastLoudChunk");
+    expect(voice).toContain("silenceMs>=150&&speechMs>250&&livePartialChunk<lastLoudChunk");
     expect(voice).toContain("awaitingPartial={chunks:chunks,rate:rate,during:during,lastLoud:endLoud}");
     expect(voice).toContain("snapChunk>=aw.lastLoud");
     expect(voice).toContain("dispatchHeardText(d.text,aw.during)");
     // partial failure still falls back to a real final transcription
     expect(voice).toContain("transcribeUtterance(aw.chunks,aw.rate,aw.during)");
     // no new partial once silence builds (stale partial cannot block final)
-    expect(voice).toContain("silenceMs<200");
+    expect(voice).toContain("silenceMs<150");
     expect(desktop).toBe(voice);
   });
 

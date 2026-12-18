@@ -1,16 +1,7 @@
 {
-  "generatedAt": "2026-12-18T03:41:36.066Z",
+  "generatedAt": "2026-12-18T05:23:13.377Z",
   "honesty": "Sandbox helper + modelled benchmark only; Whisper ms are assumed scenarios, real mic/Whisper/TTS latency must be measured on Zain Windows PC. No real-time claim from this file.",
   "before": {
-    "firstPartialMs": 450,
-    "partialEveryMs": 550,
-    "endpointShortMs": 1000,
-    "endpointDefaultMs": 1200,
-    "endpointConnectorMs": 1500,
-    "preTranscribeSilenceMs": null,
-    "firstTtsChars": 120
-  },
-  "after": {
     "firstPartialMs": 350,
     "partialEveryMs": 450,
     "endpointCommandMs": 500,
@@ -18,45 +9,57 @@
     "endpointDefaultMs": 850,
     "endpointConnectorMs": 1200,
     "preTranscribeSilenceMs": 250,
+    "audioCtx": 1500,
+    "firstTtsChars": 120
+  },
+  "after": {
+    "firstPartialMs": 250,
+    "partialEveryMs": 350,
+    "endpointCommandMs": 400,
+    "endpointShortMs": 550,
+    "endpointDefaultMs": 750,
+    "endpointConnectorMs": 1100,
+    "preTranscribeSilenceMs": 150,
+    "audioCtx": "sized to utterance (256 for <=3s)",
     "firstTtsChars": 120
   },
   "modelledAfterSpeechEnd": {
     "whisper400ms": {
-      "beforeAvgMs": 1529,
-      "afterAvgMs": 729,
-      "savedMs": 800
+      "beforeAvgMs": 786,
+      "afterAvgMs": 521,
+      "savedMs": 264
     },
     "whisper800ms": {
-      "beforeAvgMs": 1929,
-      "afterAvgMs": 1071,
-      "savedMs": 857
+      "beforeAvgMs": 1071,
+      "afterAvgMs": 583,
+      "savedMs": 489
     },
     "whisper1200ms": {
-      "beforeAvgMs": 2329,
-      "afterAvgMs": 1450,
-      "savedMs": 879
+      "beforeAvgMs": 1450,
+      "afterAvgMs": 717,
+      "savedMs": 733
     }
   },
   "earlyIntent": {
-    "ms": 123.29,
-    "p50": 0.0006,
-    "p95": 0.0024,
-    "cpuMs": 45.03,
-    "rssMb": 152.6
+    "ms": 19.07,
+    "p50": 0.0005,
+    "p95": 0.0026,
+    "cpuMs": 33.06,
+    "rssMb": 147.5
   },
   "miniRoutingParse": {
-    "ms": 4191.39,
-    "p50": 0.3992,
-    "p95": 1.6458,
-    "cpuMs": 1525.22,
-    "rssMb": 177
+    "ms": 1135.28,
+    "p50": 0.3143,
+    "p95": 0.647,
+    "cpuMs": 1261.74,
+    "rssMb": 171.9
   },
   "ttsSegment": {
-    "ms": 233.85,
-    "p50": 0.0028,
-    "p95": 0.0049,
-    "cpuMs": 93.41,
-    "rssMb": 177.9
+    "ms": 70.35,
+    "p50": 0.0029,
+    "p95": 0.0048,
+    "cpuMs": 93.99,
+    "rssMb": 173
   },
   "cases": [
     {

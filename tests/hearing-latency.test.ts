@@ -31,7 +31,7 @@ describe("hearing latency", () => {
   });
 
   it("interim transcript shows during long sentences", () => {
-    expect(voice).toContain("speechMs>350");
+    expect(voice).toContain("speechMs>250");
     expect(voice).toContain("partial:true");
     expect(whisper).toContain("partial skipped (busy)");
     expect(voice).toContain("Hearing: ");

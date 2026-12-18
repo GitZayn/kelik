@@ -96,6 +96,6 @@ describe("final audit 2026-12-17", () => {
     expect(s).toContain("attempt <= 3");
     expect(s).not.toContain("retries > 8");
     expect(s).toContain("Math.min(60, Math.max(1, opts.maxSteps || 18))");
-    expect(read("../desktop/server.cjs")).toContain("3 - (retryInfo");
+    expect(read("../desktop/error-recovery.cjs")).toContain("MAX_RECOVERY_STRATEGIES = 8");
   });
 });

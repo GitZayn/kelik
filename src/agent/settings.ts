@@ -16,7 +16,7 @@ import { defaultLongMemory, normalizeLongMemory, type LongMemoryState } from "./
 
 export interface KelikSettings {
   version: 1;
-  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean; continuous: boolean; voiceName: string; engine: "auto" | "windows" | "azure"; azureRegion: string; azureVoice: string; azureKey?: string };
+  voice: { language: string; rate: number; pitch: number; speakReplies: boolean; microphone: boolean; continuous: boolean; voiceName: string; engine: "auto" | "windows" | "azure"; azureRegion: string; azureVoice: string; azureKey?: string; hearing: "fast" | "balanced" | "accurate" };
   permissions: { defaultDuration: GrantDuration; askEveryTime: boolean; deniedScopes: PcScope[] };
   language: string;
   theme: "dark" | "light" | "system";
@@ -135,7 +135,7 @@ export function normalizeSecretWords(input: unknown): SecretWordsStored | undefi
 export function defaultSettings(): KelikSettings {
   return {
     version: 1,
-    voice: { language: "en-GB", rate: 0.96, pitch: 1, speakReplies: true, microphone: true, continuous: false, voiceName: "", engine: "auto", azureRegion: "", azureVoice: "" },
+    voice: { language: "en-GB", rate: 0.96, pitch: 1, speakReplies: true, microphone: true, continuous: false, voiceName: "", engine: "auto", azureRegion: "", azureVoice: "", hearing: "balanced" },
     permissions: { defaultDuration: "once", askEveryTime: true, deniedScopes: [] },
     language: "en",
     theme: "dark",
@@ -182,6 +182,7 @@ export function normalizeSettings(input: unknown): KelikSettings {
       // User's own Azure Speech key, local file only; redacted by
       // the settings API and deleted from backups, like the model key.
       azureKey: typeof v.azureKey === "string" && v.azureKey.trim().length >= 8 ? v.azureKey.trim().slice(0, 200) : undefined,
+      hearing: ["fast", "balanced", "accurate"].includes(v.hearing) ? v.hearing : "balanced",
     },
     permissions: {
       defaultDuration: durations.includes(p.defaultDuration) ? p.defaultDuration : "once",

@@ -148,7 +148,7 @@ import { answerFromWeb, isKnowledgeQuestion } from "./agent/web-answer.js";
 import { applyLearned, learnCorrection } from "./agent/learning.js";
 import { listenOnce } from "./agent/listen.js";
 import { speakOnce, listVoices } from "./agent/speak.js";
-import { engineStatus, installWhisperEngine, transcribeWav, warmWhisperServer } from "./agent/whisper.js";
+import { engineStatus, installWhisperEngine, transcribeWav, warmWhisperServer, whisperSpec } from "./agent/whisper.js";
 import { predictKelikIntent } from "./agent/kelik-mini.js";
 import { runKelikAgent, testModelApi, type AgentHost } from "./agent/brain.js";
 import { describeImage, parseAttachedImage } from "./agent/image-understanding.js";
@@ -2049,9 +2049,9 @@ async function commandVoiceApp(args: string[]): Promise<number> {
     }
     if (req.method === "GET" && req.url === "/api/engine") {
       // Voice page loading: warm persistent whisper-server early.
-      warmWhisperServer(hearingDir).catch(() => undefined);
+      warmWhisperServer(hearingDir, undefined, whisperSpec(loadSettings().voice.hearing)).catch(() => undefined);
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ...engineStatus(hearingDir), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
+      res.end(JSON.stringify({ ...engineStatus(hearingDir, undefined, whisperSpec(loadSettings().voice.hearing)), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
       return;
     }
     if (req.method === "POST" && (req.url === "/api/engine/install" || req.url === "/api/transcribe")) {
@@ -2059,20 +2059,20 @@ async function commandVoiceApp(args: string[]): Promise<number> {
       req.on("data", (c) => { body += c; if (body.length > 3145728) req.destroy(); });
       req.on("end", async () => {
         if (req.url === "/api/engine/install") {
-          if (!engineState.installing && !engineStatus(hearingDir).installed) {
+          if (!engineState.installing && !engineStatus(hearingDir, undefined, whisperSpec(loadSettings().voice.hearing)).installed) {
             engineState.installing = true; engineState.percent = 0; engineState.error = "";
-            installWhisperEngine(hearingDir, { onProgress: (p) => { engineState.percent = p.percent; } })
+            installWhisperEngine(hearingDir, { onProgress: (p) => { engineState.percent = p.percent; }, spec: whisperSpec(loadSettings().voice.hearing) })
               .then(() => { engineState.percent = 100; })
               .catch((e) => { engineState.error = String((e && e.message) || e || "download failed"); })
               .finally(() => { engineState.installing = false; });
           }
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ ...engineStatus(hearingDir), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
+          res.end(JSON.stringify({ ...engineStatus(hearingDir, undefined, whisperSpec(loadSettings().voice.hearing)), installing: engineState.installing, percent: engineState.percent, error: engineState.error }));
           return;
         }
         try {
           const data = JSON.parse(body || "{}") as { wavBase64?: string; partial?: boolean };
-          const result = await transcribeWav(hearingDir, Buffer.from(String(data.wavBase64 || ""), "base64"), { partial: !!data.partial });
+          const result = await transcribeWav(hearingDir, Buffer.from(String(data.wavBase64 || ""), "base64"), { partial: !!data.partial, spec: whisperSpec(loadSettings().voice.hearing) });
           res.writeHead(result.unavailable ? 501 : 200, { "content-type": "application/json" });
           res.end(JSON.stringify(result));
         } catch {

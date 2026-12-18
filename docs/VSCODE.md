@@ -1,6 +1,6 @@
 # Kelik in VS Code
 
-Kelik 3.20.74 (spec 3.20). Source-available, not open source:
+Kelik 3.20.75 (spec 3.20). Source-available, not open source:
 use is allowed, copying/cloning Kelik into another product is
 not. Credits: Zee Developers.
 
@@ -13,12 +13,12 @@ not. Credits: Zee Developers.
    ```
 
 2. Install the VS Code extension from the VSIX in this repo
-   (`editors/vscode/kelik-3.20.74.vsix`): in VS Code open
+   (`editors/vscode/kelik-3.20.75.vsix`): in VS Code open
    Extensions, choose "Install from VSIX…", and pick the file.
    Or from a terminal:
 
    ```sh
-   code --install-extension editors/vscode/kelik-3.20.74.vsix
+   code --install-extension editors/vscode/kelik-3.20.75.vsix
    ```
 
    Marketplace status: not verified live — install from the

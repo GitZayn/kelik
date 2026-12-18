@@ -88,6 +88,13 @@ export function settingsHtml(version = ""): string {
   <label class="check"><input id="speakReplies" type="checkbox"> Kelik answers out loud</label>
   <div class="row"><button type="button" id="testVoiceBtn" class="alt">Preview voice</button></div>
   <p class="hint" id="voiceTestResult" role="status">Preview voice makes Kelik speak one sentence with the voice, speed and pitch chosen above. If you hear nothing, check Windows sound output and volume.</p>
+  <label for="hearingSpeed">Hearing speed</label>
+  <select id="hearingSpeed">
+    <option value="fast">Fast — quickest replies, rougher words (about 41 MB download)</option>
+    <option value="balanced">Balanced — recommended (about 69 MB download)</option>
+    <option value="accurate">Accurate — best words, slowest (about 199 MB download)</option>
+  </select>
+  <p class="hint">Hearing runs offline on this PC. Fast suits slower computers; Accurate hears Roman Urdu best. Changing this downloads that model once.</p>
   <label class="check"><input id="microphone" type="checkbox"> Microphone on</label>
   <p class="hint">Listening starts only when you tap the call button. No wake word is needed — just speak.</p>
   <p class="hint">On Windows, Kelik hears with Whisper offline on this PC (first run downloads about 69 MB once). If Kelik cannot hear you, use Test my microphone on the voice page and check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
@@ -282,7 +289,7 @@ function applyTheme(){document.body.classList.toggle("light",el("theme").value==
 function ensureOption(id,value){if(!value)return;var sel=el(id);for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===value)return;var o=document.createElement("option");o.value=value;o.textContent=value;sel.appendChild(o)}
 function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption("voiceName",s.voice.voiceName);ensureOption("language",s.language);ensureOption("modelProvider",s.model.provider);
   el("voiceLanguage").value=s.voice.language;el("voiceRate").value=s.voice.rate;el("voicePitch").value=s.voice.pitch;
-  el("voiceEngine").value=s.voice.engine||"auto";el("azureRegion").value=s.voice.azureRegion||"";el("azureVoice").value=s.voice.azureVoice||"";
+  el("voiceEngine").value=s.voice.engine||"auto";el("hearingSpeed").value=s.voice.hearing||"balanced";el("azureRegion").value=s.voice.azureRegion||"";el("azureVoice").value=s.voice.azureVoice||"";
   el("azureKey").value="";el("azureKeyRemove").checked=false;
   el("azureKeyHint").textContent=s.voice.azureKeySaved?("Azure key saved on this computer ("+(s.voice.azureKeyHint||"••••")+"). Paste a new key to replace it, or tick remove. It is never sent to Kelik and never in a backup."):"Optional. Azure neural voices sound the most human. Your key is saved only on this computer, shown back only masked (••••last4), never sent to Kelik and never in a backup.";
   loadVoices(s.voice.voiceName||"");
@@ -368,7 +375,7 @@ function fill(s){S=s;ensureOption("voiceLanguage",s.voice.language);ensureOption
   applyTheme();
 }
 function collect(){return{version:1,
-  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value||(el("voiceName").dataset.loaded?"":((S&&S.voice&&S.voice.voiceName)||"")),engine:el("voiceEngine").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
+  voice:{language:el("voiceLanguage").value,rate:Number(el("voiceRate").value),pitch:Number(el("voicePitch").value),speakReplies:el("speakReplies").checked,microphone:el("microphone").checked,continuous:false,voiceName:el("voiceName").value||(el("voiceName").dataset.loaded?"":((S&&S.voice&&S.voice.voiceName)||"")),engine:el("voiceEngine").value,hearing:el("hearingSpeed").value,azureRegion:el("azureRegion").value.trim(),azureVoice:el("azureVoice").value.trim(),azureKey:el("azureKeyRemove").checked?"__REMOVE__":(el("azureKey").value.trim()||undefined)},
   permissions:{defaultDuration:el("defaultDuration").value,askEveryTime:el("askEveryTime").checked,deniedScopes:(S&&S.permissions.deniedScopes)||[]},
   secretWords:{yesWord:el("secretYesWord").value.trim()||undefined,noWord:el("secretNoWord").value.trim()||undefined,currentWord:el("secretCurrentWord").value.trim()||undefined},
   language:el("language").value,theme:el("theme").value,

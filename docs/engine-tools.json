@@ -1,6 +1,6 @@
 {
   "name": "kelik-engine",
-  "version": "3.20.74",
+  "version": "3.20.75",
   "description": "Kelik AI Website Generation Engine: turn a structured business brief into a complete, verified, QA-checked website. The compiler is deterministic; agents write briefs and drive the loop.",
   "loop": [
     "1. Write brief.json (business facts only — never invent prices or reviews)",
