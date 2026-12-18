@@ -10,7 +10,7 @@ const whisper = readFileSync(new URL("../src/agent/whisper.ts", import.meta.url)
 
 describe("realtime speech to text", () => {
   it("streaming partials start early and repeat while speaking", () => {
-    expect(voice).toContain("speechMs>450&&speechMs-partialAt>550");
+    expect(voice).toContain("speechMs>350&&speechMs-partialAt>450&&silenceMs<200");
     expect(voice).toContain("partial:true");
     expect(voice).toContain("showLivePartial(d.text)");
     expect(voice).toContain('heardEl.textContent="\\u25cf Hearing: "+t');
@@ -20,10 +20,10 @@ describe("realtime speech to text", () => {
 
   it("silence endpoint is ~1.2s tuned, complete sooner, connector waits", () => {
     expect(voice).toContain("silenceMs>endpointMs()");
-    expect(voice).toContain("if(!t)return 1200");
-    expect(voice).toContain("return 800");
-    expect(voice).toContain("return 1500");
-    expect(voice).toContain("(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a)$");
+    expect(voice).toContain("if(!t)return 850");
+    expect(voice).toContain("return 550");
+    expect(voice).toContain("return 1200");
+    expect(voice).toContain("(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a|bhi|wala|wali)$");
     expect(voice).not.toContain("silenceMs>240");
     expect(voice).not.toContain("silenceMs>4000");
   });
@@ -31,7 +31,7 @@ describe("realtime speech to text", () => {
   it("partial covering all audio is reused, no second full transcribe", () => {
     expect(voice).toContain("livePartialChunk>=lastLoudChunk");
     expect(voice).toContain("live partial reused");
-    expect(voice).toContain("handleHeard(reusePartial)");
+    expect(voice).toContain("dispatchHeardText(reusePartial,during)");
   });
 
   it("barge-in from partial, own echo never interrupts", () => {

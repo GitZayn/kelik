@@ -5,9 +5,9 @@ const voice = readFileSync(new URL("../src/agent/voice-interface.ts", import.met
 const desktop = readFileSync(new URL("../desktop/voice-interface.js", import.meta.url), "utf8");
 describe("low latency voice optimization", () => {
   it("endpoint tuned, connector waits, never 4s", () => {
-    expect(endpointMsFor("open Vercel.", 2000)).toBe(800);
-    expect(endpointMsFor("Vercel kholo aur", 2000)).toBe(1500);
-    expect(endpointMsFor("hello", 500)).toBe(1000);
+    expect(endpointMsFor("open Vercel.", 2000)).toBe(550);
+    expect(endpointMsFor("Vercel kholo aur", 2000)).toBe(1200);
+    expect(endpointMsFor("hello", 500)).toBe(650);
   });
   it("early intent provisional, never executes, risky guarded", () => {
     expect(provisionalIntent("Vercel kholo")).toMatchObject({intent:"open",route:"mini",execute:false,safePreparation:true});
@@ -17,7 +17,7 @@ describe("low latency voice optimization", () => {
     expect(voice).toContain("noteProvisionalIntent(d.text)");
   });
   it("streaming partial earlier + metrics", () => {
-    expect(voice).toContain("speechMs>450&&speechMs-partialAt>550");
+    expect(voice).toContain("speechMs>350&&speechMs-partialAt>450&&silenceMs<200");
     for (const m of ["speech-detected","first-partial","final-transcript","early-intent","first-response","first-audio"])
       expect(voice).toContain(`voiceMark("${m}"`);
     expect(desktop).toBe(voice);
