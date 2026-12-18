@@ -249,7 +249,7 @@ describe("expert workflow core (prepared smoke, applied)", () => {
     expect(pkg.build.files).toContain("workflow.cjs");
     // Learned-solutions lane landed alongside; packaged too.
     expect(pkg.build.files).toContain("learned-solutions.cjs");
-    expect(pkg.version).toBe("3.20.79");
+    expect(pkg.version).toBe("3.20.80");
   });
 });
 
