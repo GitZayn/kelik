@@ -114,6 +114,13 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
       || (has(/\b(ip address|mera ip|my ip|ip konsa|ip kya hai)\b/) && !has(/\bpublic ip\b/)
         && !has(/\b(kya hota|what is|kaise kaam|how does)\b/)))
     return R("pc-terminal", 0.92, "this PC's IP address: terminal executes ipconfig-class command");
+  // Startup apps on THIS PC + safe-to-turn-off advice (Zain
+  // PC 3.20.77: "start automatically" listed RUNNING programs
+  // instead): pc-terminal reads the startup list, backend
+  // search hidden, nothing turned off on an advice ask.
+  if (has(/\b(apps?|programs?|software)\b/)
+      && has(/\b(startup|start automatically|starts automatically|start with windows|starts with windows|at startup|on startup|auto[- ]?start|khud start)\b/))
+    return R("pc-terminal", 0.94, "startup apps on this PC: terminal reads the startup list (not running programs), backend search stays hidden, nothing turned off");
   if (has(/\b(konse|kaun se|which|running|chal rahe|chal rahay)\b.*\b(program|programs|apps?|process)\b/)
       || has(/\b(program|app)\b.*\b(band karo|close|kill|chal raha hai|running)\b/))
     return R("pc-terminal", 0.9, "programs on this PC");

@@ -8,13 +8,11 @@
  * English, Roman Urdu to Roman Urdu. Honesty is kept — an
  * unverified action still says so, just naturally.
  */
-import { isRomanUrduText, isUrduScript } from "./conversation.js";
 
 export type ReplyLang = "en" | "ur" | "ur-script";
 
-export function replyLang(userText: string): ReplyLang {
-  if (isUrduScript(userText)) return "ur-script";
-  return isRomanUrduText(userText) ? "ur" : "en";
+export function replyLang(_userText: string): ReplyLang {
+  return "en"; // English-only replies (Zain 2026-12-18)
 }
 
 /** Deterministic variety: same turn, same words; different turns vary. */

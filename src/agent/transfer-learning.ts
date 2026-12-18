@@ -628,7 +628,7 @@ export function isTransferLearningAsk(text: string): boolean {
 export function transferReply(text: string, store?: TransferStore): string | null {
   const t = String(text ?? "").trim();
   if (!t || !isTransferLearningAsk(t)) return null;
-  const roman = /\b(mein|hai|hain|kya|karun|rahe|banda|masla|nahi|karo)\b/i.test(t);
+  const roman = false; // English-only replies
   const { plan, honestNote } = transferForProblem(t, { store });
   if (!plan) return roman
     ? "Is masle ki structure abhi pehchan nahi paya, is liye zabardasti analogy nahi banaunga. Ye batao: kahan ruk raha hai, kya slow hai, kya queue mein khara hai — phir dusri field ka usool laga kar deta hun."

@@ -173,32 +173,32 @@ function canonicalFor(outcome: IntentOutcome, object: string, t: string): { cano
   switch (outcome) {
     case "silence":
       return object === "pc" || object === "volume" || !object
-        ? { canonical: "pc ka volume mute kardo", how: "PC volume mute karke level verify karunga" }
-        : { canonical: `mere chrome mein ${mediaObj} chal raha hai wo mute kardo`, how: "chal rahe tab ko mute karke muted state verify karunga" };
+        ? { canonical: "pc ka volume mute kardo", how: "mute the PC volume and verify the level" }
+        : { canonical: `mere chrome mein ${mediaObj} chal raha hai wo mute kardo`, how: "mute the playing tab and verify the muted state" };
     case "unsilence":
       return object === "pc" || object === "volume" || !object
-        ? { canonical: "pc ka volume unmute kardo", how: "PC volume unmute karke verify karunga" }
-        : { canonical: `mere chrome mein ${mediaObj} unmute kardo`, how: "tab unmute karke verify karunga" };
+        ? { canonical: "pc ka volume unmute kardo", how: "unmute the PC volume and verify" }
+        : { canonical: `mere chrome mein ${mediaObj} unmute kardo`, how: "unmute the tab and verify" };
     case "quieter":
       return mediaObj && ["youtube", "song", "tab", "chrome"].includes(object) && has(t, /\b(youtube|gana|song|video|tab)\b/)
-        ? { canonical: "pc ka volume down kardo", how: "PC volume kam karke naya level verify karunga" }
-        : { canonical: "pc ka volume down kardo", how: "PC volume kam karke naya level verify karunga" };
+        ? { canonical: "pc ka volume down kardo", how: "lower the PC volume and verify the new level" }
+        : { canonical: "pc ka volume down kardo", how: "lower the PC volume and verify the new level" };
     case "louder":
-      return { canonical: "pc ka volume up kardo", how: "PC volume barha karke naya level verify karunga" };
+      return { canonical: "pc ka volume up kardo", how: "raise the PC volume and verify the new level" };
     case "stop-playback":
-      return { canonical: `mere chrome mein ${mediaObj || "youtube"} pause kardo`, how: "chal rahi video/song pause karke paused state verify karunga" };
+      return { canonical: `mere chrome mein ${mediaObj || "youtube"} pause kardo`, how: "pause the playing video/song and verify the paused state" };
     case "resume-playback":
-      return { canonical: `mere chrome mein ${mediaObj || "youtube"} play kardo`, how: "wahi tab dobara play karke verify karunga" };
+      return { canonical: `mere chrome mein ${mediaObj || "youtube"} play kardo`, how: "play the same tab again and verify" };
     case "close":
-      return { canonical: `${object} band kardo`, how: `sirf ${object} band karke verify karunga, baqi kuch nahi chhedoonga` };
+      return { canonical: `${object} band kardo`, how: `close only ${object} and verify, touching nothing else` };
     case "open":
-      return { canonical: `${object} kholo`, how: `${object} khol karke verify karunga` };
+      return { canonical: `${object} kholo`, how: `open ${object} and verify` };
     case "check":
       return object === "wifi"
-        ? { canonical: "mera wifi signal aur channel check karke batao", how: "PC par wifi check karke asal signal/channel bataunga" }
+        ? { canonical: "mera wifi signal aur channel check karke batao", how: "check Wi-Fi on the PC and report the real signal/channel" }
         : object === "battery"
-          ? { canonical: "meri battery health capacity check karke batao", how: "PC par battery report chala karke capacity bataunga" }
-          : { canonical: t, how: "PC par dekh karke asal jawab dunga" };
+          ? { canonical: "meri battery health capacity check karke batao", how: "run the battery report on the PC and report capacity" }
+          : { canonical: t, how: "check on the PC and give the real answer" };
     default:
       return { canonical: t, how: "" };
   }

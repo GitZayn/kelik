@@ -188,7 +188,7 @@ export function understandMessage(text: string, turns?: ChatTurn[]): UnderstoodM
     act === "follow-up" ? `Terse follow-up expanded from the thread: "${resolvedText}". Answer that, in context.` : "",
     referent ? `Pronoun/ellipsis refers to: ${referent} (from this thread).` : "",
     clarify ? `Ambiguous — ask exactly this one short question and wait: "${clarify}"` : "",
-    "Reply in the user's language mix (Roman Urdu slang stays Roman Urdu, never Hindi, never formal). Short for routine, proper explanation for real questions. React to what they actually meant before answering.",
+    "Reply in English only, whatever language the user writes in. Short for routine, proper explanation for real questions. React to what they actually meant before answering.",
   ].filter(Boolean).join(" ");
 
   return { act, language, mood, normalized, referent, resolvedText, confidence, clarify, guidance };

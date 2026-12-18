@@ -374,8 +374,7 @@ export function evaluateLogicArgument(textIn: string): LogicAssessment | null {
 export function commonSenseScenario(textIn: string): string | null {
   const text = String(textIn ?? "").trim();
   const low = text.toLowerCase();
-  const urdu = /\b(kya|hoga|hogi|kyun|kaise|nahi|barf|sheesha|poda|chhatri|barish|garmi)\b/i.test(low)
-    || /[\u0600-\u06FF]/.test(text);
+  const urdu = false; // English-only replies
 
   if (/\b(umbrellas?|chhatri|chatri)\b/.test(low) && /\b(rain|barish|baarish)\b/.test(low)
       && /\b(cause|causes|because|kyun|wajah|sales|bik|log lete|people buy)\b/.test(low)) {
