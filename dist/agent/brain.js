@@ -6,17 +6,23 @@ const DEFAULT_MODELS = {
     anthropic: "claude-sonnet-4-5",
     openrouter: "google/gemini-2.5-flash",
     ollama: "llama3.2-vision",
+    loyal: "loyal",
 };
 const OPENAI_COMPATIBLE = {
     groq: "https://api.groq.com/openai/v1",
     openai: "https://api.openai.com/v1",
     openrouter: "https://openrouter.ai/api/v1",
     ollama: "http://localhost:11434/v1",
+    // Loyal 6GB: user-run llama-server on their own PC (docs/LOYAL-6GB.md).
+    loyal: "http://127.0.0.1:8080/v1",
 };
+/** Local brains that need no API key: the model runs on this PC. */
+export const LOCAL_PROVIDERS = new Set(["ollama", "loyal"]);
 /** Resolve Settings -> model config, or null when no brain is set up. */
 export function modelConfig(settings) {
     const raw = (settings.model.provider || "").trim().toLowerCase();
-    const provider = raw === "google" ? "gemini" : raw === "claude" ? "anthropic" : raw;
+    const provider = raw === "google" ? "gemini" : raw === "claude" ? "anthropic"
+        : raw === "loyal-6gb" || raw === "loyal 6gb" ? "loyal" : raw;
     if (!provider || provider === "kelik-mini" || provider === "kelik mini")
         return null;
     const apiKey = (settings.model.apiKey || "").trim()
@@ -33,7 +39,7 @@ export function modelConfig(settings) {
     }
     catch { /* invalid base URL ignored */ }
     const baseUrl = safeBase || OPENAI_COMPATIBLE[provider] || "";
-    if (provider !== "ollama" && !apiKey)
+    if (!LOCAL_PROVIDERS.has(provider) && !apiKey)
         return null;
     if (provider === "other" && !baseUrl)
         return null;
@@ -147,9 +153,11 @@ export function agentSafetyBlock(action) {
 export function buildModelRequest(cfg, turn) {
     const userText = `Goal: ${turn.goal}\n` +
         (turn.history.length ? `\nWhat has happened so far:\n${turn.history.join("\n")}\n` : "") +
-        (turn.screenshot
-            ? `\nThe attached screenshot is the current screen (${turn.screenshot.width}x${turn.screenshot.height}). Coordinates are 0-1000 relative to it.`
-            : "\nNo screenshot is available right now; act from the results above, or use look.") +
+        (turn.screenshot && cfg.provider === "loyal"
+            ? "\nNo screenshot is attached: Loyal 6GB is a text-only local model and cannot see the screen. Act from the results above and page text; do not guess click coordinates you cannot see — use read_page/click_text, or ask_user."
+            : turn.screenshot
+                ? `\nThe attached screenshot is the current screen (${turn.screenshot.width}x${turn.screenshot.height}). Coordinates are 0-1000 relative to it.`
+                : "\nNo screenshot is available right now; act from the results above, or use look.") +
         `\nReply with ONE JSON action only.`;
     const shot = turn.screenshot;
     if (cfg.provider === "gemini") {
@@ -179,7 +187,8 @@ export function buildModelRequest(cfg, turn) {
     }
     // OpenAI-compatible: Groq, OpenAI, OpenRouter, Ollama, other.
     const content = [{ type: "text", text: userText }];
-    if (shot)
+    // Loyal 6GB is text-only: never send it a screenshot it cannot see.
+    if (shot && cfg.provider !== "loyal")
         content.push({ type: "image_url", image_url: { url: `data:${shot.mimeType};base64,${shot.base64}` } });
     return {
         url: `${cfg.baseUrl}/chat/completions`,
@@ -189,6 +198,12 @@ export function buildModelRequest(cfg, turn) {
         },
         body: {
             model: cfg.name, temperature: 0.2, max_tokens: 700,
+            // Loyal 6GB vendor guidance: presence penalty 1.5 for tool
+            // conversations. Thinking off: the agent loop needs one fast
+            // JSON action per step, not a long reasoning trace each step.
+            ...(cfg.provider === "loyal"
+                ? { presence_penalty: 1.5, chat_template_kwargs: { enable_thinking: false } }
+                : {}),
             messages: [
                 { role: "system", content: AGENT_SYSTEM_PROMPT },
                 { role: "user", content },
@@ -263,6 +278,7 @@ export async function testModelApi(settings, options = {}) {
     if (!cfg) {
         return done("no-key", `No API key is saved for ${rawProvider} yet. Paste your key above, save, then press Test API again. Gemini and Groq keys are free.`);
     }
+    const isLocal = LOCAL_PROVIDERS.has(cfg.provider);
     base.provider = cfg.provider;
     base.model = cfg.name;
     const req = buildModelRequest(cfg, {
@@ -277,7 +293,7 @@ export async function testModelApi(settings, options = {}) {
         ]);
         if (res.ok) {
             const text = extractModelText(cfg.provider, await res.json()).trim();
-            return done("working", `API is working. ${cfg.provider} / ${cfg.name} answered in ${((Date.now() - started) / 1000).toFixed(1)}s. Kelik can use this model as its brain.`, text.slice(0, 120));
+            return done("working", `${isLocal ? "Local model is working" : "API is working"}. ${cfg.provider} / ${cfg.name} answered in ${((Date.now() - started) / 1000).toFixed(1)}s. Kelik can use this model as its brain.`, text.slice(0, 120));
         }
         const detail = (await res.text().catch(() => "")).slice(0, 200);
         if (res.status === 401 || res.status === 403) {
@@ -304,6 +320,14 @@ export async function testModelApi(settings, options = {}) {
     }
     catch (err) {
         const timedOut = err instanceof Error && err.message === "timeout";
+        if (isLocal) {
+            const how = cfg.provider === "loyal"
+                ? "Start Loyal 6GB on this PC first (llama-server on port 8080 — see the Loyal 6GB steps in Settings), keep that window open, then press Test API again. No internet or API key is needed."
+                : "Start Ollama on this PC first, keep it running, then press Test API again. No internet or API key is needed.";
+            return done("network", timedOut
+                ? `${cfg.provider} did not answer within ${Math.round(timeoutMs / 1000)}s. ${how}`
+                : `Could not reach ${cfg.provider} on this PC. ${how}`);
+        }
         return done("network", timedOut
             ? `${cfg.provider} did not answer within ${Math.round(timeoutMs / 1000)}s. Check your internet connection and test again.`
             : `Could not reach ${cfg.provider}. Check your internet connection and test again. (${err instanceof Error ? err.message : String(err)})`);

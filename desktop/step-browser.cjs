@@ -262,15 +262,15 @@ function searchSubmitDecision(snap, ctx, query, box) {
     return { type: "click", element: button, label: "Search button",
       ctx: { searchClicks: (ctx.searchClicks || 0) + 1 },
       reason: (ctx.searchClicks || 0) === 0
-        ? `Search bar mein "${query}" likha dikh raha hai, ab search icon par click kar raha hun.`
-        : "Search icon click ke baad page nahi badla, fresh screen parh kar icon par dobara click kar raha hun." };
+        ? `"${query}" is showing in the search bar, now clicking the search icon.`
+        : "The page did not change after the search icon click, reading the fresh screen and clicking the icon again." };
   if (!ctx.enterRetry)
     return { type: "type", element: box, label: "search box", text: "",
       opts: { submit: "enter", keepValue: true },
       ctx: { enterRetry: true, searched: true },
       reason: button
-        ? "Search icon do dafa click kiya, page phir bhi nahi badla — ab Enter dabaa kar search kar raha hun."
-        : "Search icon nahi dikha, Enter dabaa kar search kar raha hun." };
+        ? "Clicked the search icon twice and the page still did not change — now pressing Enter to search."
+        : "No search icon showing, pressing Enter to search." };
   return null;
 }
 const LOGIN_RE = /\b(sign in|log in|login|create account|forgot (your )?password|enter your password|verification code)\b/i;
@@ -652,7 +652,7 @@ function taskCancelled(adapter) {
 }
 function cancelledStepResult(run, decisions, ctx) {
   return { ok: false, cancelled: true, snap: null, decisions: decisions || [], ctx: ctx || {},
-    message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+    message: "Stopped — a new task has started, so I will not repeat the old one." };
 }
 async function runDecisionLoop(run, adapter, decide, opts = {}) {
   const maxSteps = Math.min(60, Math.max(1, opts.maxSteps || 18)); // caller cap honoured
@@ -690,7 +690,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
     if (taskCancelled(adapter)) return cancelledStepResult(run, decisions, ctx);
     if (Date.now() > deadline) return { ok:false, snap, decisions, ctx, message:"I tried different ways reading the screen each time and this is genuinely blocked — time limit reached without verification." };
     const decision = decide(snap, ctx) || { type: "fail",
-      reason: "Screen parh kar agla step samajh nahi aaya.",
+      reason: "I read the screen but could not work out the next step.",
       message: "I read the screen but couldn't decide the next step, so I stopped instead of guessing." };
     saveCheckpoint();
     const record = { step: i + 1, screen: screenSummary(snap),
@@ -725,12 +725,12 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
         ? ["wait", "reload", "wait"]
         : ["wait", "scroll", "back"];
       const strategy = strategies[(ctx.retries - 1) % strategies.length];
-      await run.narrate(`Abhi pura nahi hua, ruk nahi raha — doosra tareeqa try kar raha hun (${ctx.retries}). Screen phir parh raha hun.`);
+      await run.narrate(`Not done yet, not stopping — trying another way (${ctx.retries}). Reading the screen again.`);
       if (strategy === "scroll" && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
       if (strategy === "scroll-up" && typeof adapter.scroll === "function") await adapter.scroll("up").catch(() => null);
       if (strategy === "reload" && typeof adapter.reload === "function") { await adapter.reload().catch(() => null); await sleep(1200); }
       if (strategy === "back" && typeof adapter.back === "function") {
-        await run.narrate("Yahan atak gaya hun — Back ja kar doosre raste se wahi step resume kar raha hun, shuru se nahi.");
+        await run.narrate("Stuck here — going Back and resuming the same step another way, not from the start.");
         await adapter.back().catch(() => null); await sleep(900);
       }
       // Never reset completed steps: resume at the failed
@@ -748,7 +748,7 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       if (ctx.retries > 3 || Date.now() > deadline)
         return { ok: false, snap, decisions, ctx,
           message: `I tried "${decision.label}" and other ways ${ctx.retries} times, reading the screen each time, and it is genuinely blocked — the screen did not change.` };
-      await run.narrate(`Ye tareeqa kaam nahi kiya, ruk nahi raha — screen parh kar doosra tareeqa try kar raha hun (${ctx.retries}).`);
+      await run.narrate(`That way did not work, not stopping — reading the screen and trying another way (${ctx.retries}).`);
       ctx.waits = 0; // completed steps stay checkpointed
       if (!/skip/i.test(decision.label || "") && typeof adapter.scroll === "function") await adapter.scroll("down").catch(() => null);
       await sleep(adapter.settleMs ?? 700);
@@ -763,21 +763,21 @@ async function runDecisionLoop(run, adapter, decide, opts = {}) {
       acted = r.clicked;
       if (acted && decision.ctx) Object.assign(ctx, decision.ctx);
       if (!acted) { ctx.retries = (ctx.retries || 0) + 1; ctx.boxClicked = false;
-        await run.narrate(`Click confirm nahi hua, ruk nahi raha — screen parh kar phir try kar raha hun (${ctx.retries}).`); }
+        await run.narrate(`The click was not confirmed, not stopping — reading the screen and trying again (${ctx.retries}).`); }
     } else if (decision.type === "type") {
       const r = await run.type(decision.element, decision.label,
         decision.text, decision.reason, decision.opts || {});
       acted = r.typed && r.verified;
       if (acted && decision.ctx) Object.assign(ctx, decision.ctx);
       if (!acted) { ctx.retries = (ctx.retries || 0) + 1; ctx.typed = false;
-        await run.narrate(`Likha confirm nahi hua, ruk nahi raha — screen parh kar phir likh raha hun (${ctx.retries}).`); }
+        await run.narrate(`The typing was not confirmed, not stopping — reading the screen and typing again (${ctx.retries}).`); }
     } else if (decision.type === "typeLabel") {
       const r = await run.type(null, decision.label, decision.text,
         decision.reason, decision.opts || {});
       acted = r.typed && r.verified;
       if (acted && decision.ctx) Object.assign(ctx, decision.ctx);
       if (!acted) { ctx.retries = (ctx.retries || 0) + 1; ctx.typed = false;
-        await run.narrate(`Likha confirm nahi hua, ruk nahi raha — screen parh kar phir try kar raha hun (${ctx.retries}).`); }
+        await run.narrate(`The typing was not confirmed, not stopping — reading the screen and trying again (${ctx.retries}).`); }
     } else if (decision.type === "scroll") {
       if (decision.ctx) Object.assign(ctx, decision.ctx);
       ctx.scrolls++;
@@ -869,18 +869,18 @@ function unexpectedScreenDecision(snap, ctx) {
   if (/^chrome-error:/.test(String(snap.url || ""))
     || /\bERR_[A-Z_]+\b|no internet|site can.t be reached|page isn.t working/i.test(`${snap.title || ""} ${snap.text || ""}`))
     return { type: "fail",
-      reason: "Screen par page load error hai, website khuli hi nahi — search bar ka jhooth nahi bolunga.",
+      reason: "The screen shows a page load error, the website did not open — I will not pretend otherwise.",
       message: "The page didn't load (browser load error on screen), so I couldn't search or play anything. Check the connection and ask me again." };
   if (snap.blockers && snap.blockers.captcha) {
     // Zain: user watches Kelik work — tick a simple checkbox
     // first; puzzle/unverified stops and asks the user.
     if (!ctx.captchaTried)
       return { type: "captcha", label: "captcha checkbox",
-        reason: "Screen par captcha hai, simple checkbox hai to main tick kar raha hun, tum dekh rahe ho." };
+        reason: "There is a captcha on screen; if it is a simple checkbox I am ticking it while you watch." };
     return { type: "fail", askUser: true,
       resumeState: { type: "captcha", flow: "decision-loop",
         origin: originOf(snap && snap.url), captchaTried: true },
-      reason: "Captcha checkbox se hal nahi hua, puzzle tumhara step hai.",
+      reason: "The captcha did not clear with the checkbox, the puzzle is your step.",
       message: "I tried the captcha checkbox, but it needs a puzzle solved — please solve it yourself, then ask me again and I'll continue step by step." };
   }
   const cookie = snap.blockers && snap.blockers.cookie;
@@ -896,7 +896,7 @@ function unexpectedScreenDecision(snap, ctx) {
         /^continue without accepting$/, /^dismiss$/, /^no thanks$/],
       { clickable: true });
     if (reject) return { type: "click", element: reject, label: String(reject.name),
-      reason: "Cookie banner screen rok raha hai, reject click kar raha hun (accept kabhi chupke se nahi)." };
+      reason: "A cookie banner is blocking the screen, clicking reject (never accept quietly)." };
     if (cookie.blocking) return { type: "fail", askUser: true,
       reason: "Cookie banner hai lekin reject ka button nahi dikha.",
       message: "A cookie banner is blocking the page and I couldn't find a Reject button, so I stopped instead of accepting tracking for you." };
@@ -910,13 +910,13 @@ function unexpectedScreenDecision(snap, ctx) {
   if (ad.overlay && (ad.overlayClose || ad.blockerOverlayClose) && !ctx.overlayClosed)
     return { type: "click", element: ad.overlayClose || null, label: "Close ad",
       ctx: { overlayClosed: true },
-      reason: "Video par ad ka overlay hai, uska Close button click kar raha hun." };
+      reason: "There is an ad overlay on the video, clicking its Close button." };
   if (ad.showing && ad.skipAvailable && (ad.skip || ad.blockerSkipAvailable)) {
     // One click, then WAIT for ad to clear — repeated clicks
     // + scrollIntoView scrolled page and held skip (Zain PC).
     if ((ctx.skipClicks || 0) >= 1 && (ctx.skipWaits || 0) < 3)
       return { type: "wait", ad: true, ctx: { skipWaits: (ctx.skipWaits || 0) + 1 },
-        reason: "Skip click kar diya, ad clear honay ka wait kar raha hun — scroll ya hold nahi karunga." };
+        reason: "Clicked Skip, waiting for the ad to clear — I will not scroll or hold." };
     if ((ctx.skipClicks || 0) >= 3)
       return { type: "wait", ad: true, reason: "Skip teen dafa try kiya, ab ad khatam honay ka wait hai." };
     // Varied retry: first click by snapshot element, a repeat
@@ -926,11 +926,11 @@ function unexpectedScreenDecision(snap, ctx) {
       element: (ctx.skipClicks || 0) >= 1 ? null : (ad.skip || null),
       label: "Skip ad",
       ctx: { skipClicks: (ctx.skipClicks || 0) + 1, skipWaits: 0 },
-      reason: "Ad chal raha hai aur Skip button dikh raha hai, ek click kar raha hun." };
+      reason: "An ad is playing and the Skip button is showing, clicking it once." };
   }
   if (ad.showing) {
     if (ctx.adWaits >= 45) return { type: "fail",
-      reason: "Ad khatam nahi ho raha, video confirm nahi kar sakta.",
+      reason: "The ad is not ending, so I cannot confirm the video.",
       message: "An ad is still playing and I couldn't skip it, so I can't confirm your video is playing yet. It is on screen." };
     // Countdown / unskippable: mute the ad (only if sound is
     // on and we have not muted already); unmuted again below
@@ -939,28 +939,28 @@ function unexpectedScreenDecision(snap, ctx) {
       return { type: "click", element: ad.mute || null, label: "Mute",
         ctx: { adMuted: true },
         reason: ad.countdownSeconds != null
-          ? `Ad hai, Skip ${ad.countdownSeconds} second mein ayega — tab tak ad ki awaz band kar raha hun.`
-          : "Ad chal raha hai, Skip abhi nahi — ad ki awaz band karke wait kar raha hun." };
+          ? `There is an ad, Skip appears in ${ad.countdownSeconds} seconds — muting the ad until then.`
+          : "An ad is playing, no Skip yet — muting the ad and waiting." };
     return { type: "wait", ad: true,
       // A fresh countdown means a NEW ad (double ad): the
       // next Skip gets its own click budget.
       ctx: ad.countdownSeconds != null ? { skipClicks: 0, skipWaits: 0 } : undefined,
       reason: ad.countdownSeconds != null
-        ? `Ad chal raha hai, Skip ${ad.countdownSeconds} second mein ayega, wait kar raha hun.`
+        ? `An ad is playing, Skip appears in ${ad.countdownSeconds} seconds, waiting.`
         : ad.remainingSeconds != null
-          ? `Ad chal raha hai, takreeban ${ad.remainingSeconds} second bache hain — khatam honay ka wait hai, video abhi confirm nahi karunga.`
-          : "Ad chal raha hai, Skip nahi dikha — khatam honay ka wait kar raha hun, video abhi confirm nahi karunga." };
+          ? `An ad is playing, about ${ad.remainingSeconds} seconds left — waiting for it to end, not confirming the video yet.`
+          : "An ad is playing, no Skip showing — waiting for it to end, not confirming the video yet." };
   }
   if (!ad.showing && ctx.adMuted && (ad.unmute || ad.muted === true))
     return { type: "click", element: ad.unmute || null, label: "Unmute",
       ctx: { adMuted: false },
-      reason: "Ad khatam ho gaya, awaz wapas on kar raha hun." };
+      reason: "The ad ended, turning the sound back on." };
   const popup = findElement(snap,
     [/^no thanks$/, /^not now$/, /^dismiss$/, /^close$/, /^got it$/],
     { clickable: true });
   if (popup && /\b(sign in|notifications|cookies|premium|try|get the app)\b/i.test(text))
     return { type: "click", element: popup, label: String(popup.name),
-      reason: "Popup screen rok raha hai, band kar raha hun." };
+      reason: "A popup is blocking the screen, closing it." };
   return null;
 }
 
@@ -1020,7 +1020,7 @@ async function playSongOnce(adapter, song) {
     if (/something went wrong/i.test(`${snap.title||""} ${snap.text||""}`) && (ctx.reloads || 0) < 2
         && typeof adapter.reload === "function")
       return { type: "reload",
-        reason: "Video band ho gaya hai, page reload karke phir play kar raha hun." };
+        reason: "The video stopped, reloading the page and playing again." };
     const pause = findElement(snap, [/^pause( video)?$/], { clickable: true });
     const play = findElement(snap, [/^play( video)?$/], { clickable: true });
     if (onWatch || ctx.clickedResult) {
@@ -1028,16 +1028,16 @@ async function playSongOnce(adapter, song) {
         const t = Number(snap.video.currentTime || 0);
         if (ctx.playTimeAt == null || t <= ctx.playTimeAt)
           return { type: "wait", ctx: { playTimeAt: ctx.playTimeAt == null ? t : ctx.playTimeAt },
-            reason: "Video chal raha dikh raha hai, time aage barh raha hai ya nahi confirm kar raha hun." };
-        return { type: "done", reason: `Screen par "${title}" chal raha hai, time ${ctx.playTimeAt}s se ${t}s tak aage barha — playing confirm.`,
+            reason: "The video looks like it is playing, confirming the time is moving." };
+        return { type: "done", reason: `"${title}" is playing on screen, time moved from ${ctx.playTimeAt}s to ${t}s — playing confirmed.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
       }
       if (titleMatches && pause && !(snap.video && snap.video.paused === true))
-        return { type: "done", reason: `Screen par "${title}" chal raha hai, Pause button dikh raha hai — gaana confirm ho gaya.`,
+        return { type: "done", reason: `"${title}" is playing on screen, the Pause button is showing — song confirmed.`,
           message: `Playing ${resultTitle || title} on YouTube now.` };
       if (titleMatches && play)
         return { type: "click", element: play, label: "Play",
-          reason: "Gaana screen par hai lekin ruka hua hai, Play click kar raha hun." };
+          reason: "The song is on screen but paused, clicking Play." };
       if (titleMatches)
         return ctx.waits < 6
           ? { type: "wait", reason: "Gaana khul gaya hai, playing confirm karne ke liye screen phir parhta hun." }
@@ -1059,7 +1059,7 @@ async function playSongOnce(adapter, song) {
         resultTitle = String(visible.name ?? visible.text).trim();
         return { type: "click", element: visible, label: resultTitle,
           ctx: { clickedResult: true, visibleTried: true },
-          reason: `Screen par "${resultTitle}" dikh raha hai, usi par click kar raha hun — search ki zaroorat nahi.` };
+          reason: `"${resultTitle}" is showing on screen, clicking it — no search needed.` };
       }
       ctx.visibleTried = true; // not visible: search fallback below
     }
@@ -1068,18 +1068,18 @@ async function playSongOnce(adapter, song) {
       resultTitle = String(best.name ?? best.text).trim();
       return { type: "click", element: best, label: resultTitle,
         ctx: { clickedResult: true },
-        reason: `Results screen par hain, "${resultTitle}" title se match karta hai, usi par click kar raha hun.` };
+        reason: `Results are on screen, "${resultTitle}" matches the title, clicking it.` };
     }
     if (ctx.searched && !best) {
       if (!/youtube\.com\/results/.test(url) && !ctx.enterRetry) {
         const bx = findElement(snap, SEARCH_BOX, { textbox: true });
         if (bx) return { type: "type", element: bx, label: "search box", text: "",
           opts: { submit: "enter", keepValue: true }, ctx: { enterRetry: true },
-          reason: "Results page load nahi hua, search box mein Enter dabaa kar phir confirm kar raha hun." };
+          reason: "The results page did not load, pressing Enter in the search box and confirming again." };
       }
       if (ctx.scrolls < 1 && typeof adapter.scroll === "function")
         return { type: "scroll", direction: "down",
-          reason: "Results mein match nahi dikha, neeche scroll karke phir screen parhta hun." };
+          reason: "No match in the results, scrolling down and reading the screen again." };
       if (ctx.waits < 3)
         return { type: "wait", reason: "Results load ho rahe hain, screen phir parhta hun." };
       return { type: "fail", reason: "Results mein title match nahi mila, galat video click nahi karunga.",
@@ -1097,12 +1097,12 @@ async function playSongOnce(adapter, song) {
       if (!ctx.boxClicked)
         return { type: "click", element: box, label: "search box",
           ctx: { boxClicked: true },
-          reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
+          reason: "The search bar is showing on screen, moving the mouse there and clicking." };
       return { type: "type", element: box, label: "search box", text: query,
         ctx: { typed: true, typeTries: (ctx.typeTries || 0) + 1 },
         reason: ctx.typed
-          ? `Search bar mein sahi words nahi dikhe ("${box.value || ""}"), dobara "${query}" likh raha hun.`
-          : `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+          ? `The right words are not in the search bar ("${box.value || ""}"), typing "${query}" again.`
+          : `Clicked the search bar, now typing "${query}" in it.` };
     }
     if (ctx.waits < 12)
       return { type: "wait", reason: "Search bar abhi screen par nahi dikha, page load honay ka wait karke phir parhta hun." };
@@ -1157,10 +1157,10 @@ async function searchOnce(adapter, query, opts = {}) {
         if (bx && searchValueOk(query, bx.value || ""))
           return { type: "type", element: bx, label: "search box", text: "",
             opts: { submit: "enter", keepValue: true }, ctx: { enterRetry: true },
-            reason: "Results load nahi hue, search box mein Enter dabaa kar phir confirm kar raha hun." };
+            reason: "Results did not load, pressing Enter in the search box and confirming again." };
       }
       if (ctx.waits < 6) return { type: "wait",
-        reason: "Search ho gaya hai, results load honay ka wait karke screen phir parhta hun." };
+        reason: "Search sent, waiting for results to load and reading the screen again." };
       return { type: "fail", reason: "Results screen par confirm nahi hue.",
         message: `I searched ${siteName} for "${query}" step by step but couldn't confirm results loaded.` };
     }
@@ -1176,17 +1176,17 @@ async function searchOnce(adapter, query, opts = {}) {
       if (!ctx.boxClicked)
         return { type: "click", element: box, label: "search box",
           ctx: { boxClicked: true },
-          reason: "Screen par search bar dikh raha hai, mouse wahan le ja kar click kar raha hun." };
+          reason: "The search bar is showing on screen, moving the mouse there and clicking." };
       return { type: "type", element: box, label: "search box", text: query,
         ctx: { typed: true, typeTries: (ctx.typeTries || 0) + 1 },
         reason: ctx.typed
-          ? `Search bar mein sahi words nahi dikhe ("${box.value || ""}"), dobara "${query}" likh raha hun.`
-          : `Search bar click ho gaya, ab us mein "${query}" likh raha hun.` };
+          ? `The right words are not in the search bar ("${box.value || ""}"), typing "${query}" again.`
+          : `Clicked the search bar, now typing "${query}" in it.` };
     }
     if (ctx.waits >= 2 && typeof adapter.typeLabel === "function" && !ctx.typed)
       return { type: "typeLabel", label: "search box", text: query,
         opts: { submit: "enter" }, ctx: { typed: true, searched: true },
-        reason: "Screen snapshot mein search bar nahi aaya, page ke search finder se likh raha hun aur phir screen parh kar verify karunga." };
+        reason: "The search bar was not in the screen snapshot, typing through the page search finder and verifying from the screen." };
     if (ctx.waits < 12)
       return { type: "wait", reason: "Search bar abhi screen par nahi dikha, page load honay ka wait karke phir parhta hun." };
     return { type: "fail", reason: "Search bar screen par nahi mila.",
@@ -1222,7 +1222,7 @@ async function clickSearchStepByStep(adapter) {
       const b2 = findSearchButton(snap);
       if (b2) return { type: "click", element: b2, label: "Search button",
         ctx: { searchClicks: (ctx.searchClicks || 0) + 1 },
-        reason: "Search icon click ke baad page nahi badla, fresh screen parh kar icon par dobara click kar raha hun." };
+        reason: "The page did not change after the search icon click, reading the fresh screen and clicking the icon again." };
     }
     if (ctx.clicked && ctx.waits < 2) return { type: "wait",
       reason: "Search click ho gaya, results load honay ka wait karke screen phir parhta hun." };
@@ -1230,19 +1230,19 @@ async function clickSearchStepByStep(adapter) {
       const bx = findElement(snap, SEARCH_BOX, { textbox: true });
       if (bx) return { type: "type", element: bx, label: "search box", text: "",
         opts: { submit: "enter", keepValue: true }, ctx: { enterRetry: true },
-        reason: "Search click se page load nahi hua, Enter dabaa kar phir confirm kar raha hun." };
+        reason: "The page did not load from the search click, pressing Enter and confirming again." };
     }
     if (ctx.clicked) return { type: "fail",
       reason: "Search click aur Enter ke baad bhi results load confirm nahi hue.",
       message: "I clicked Search and pressed Enter, but the results page didn't load. The page is on screen — tell me what you see." };
     const button = findSearchButton(snap);
     if (button) return { type: "click", element: button, label: "Search button",
-      ctx: { clicked: true, searchClicks: 1 }, reason: "Screen par Search icon dikh raha hai, mouse wahan le ja kar click kar raha hun." };
+      ctx: { clicked: true, searchClicks: 1 }, reason: "The Search icon is showing on screen, moving the mouse there and clicking." };
     const bx = findElement(snap, SEARCH_BOX, { textbox: true });
     if (bx) return { type: "type", element: bx, label: "search box", text: "",
       opts: { submit: "enter", keepValue: true }, ctx: { clicked: true, enterRetry: true },
-      reason: "Search icon nahi dikha, search box mein Enter dabaa raha hun." };
-    return { type: "fail", reason: "Screen par search icon ya search box nahi mila.",
+      reason: "No search icon showing, pressing Enter in the search box." };
+    return { type: "fail", reason: "No search icon or search box found on screen.",
       message: "I couldn't find a Search icon or search box on this tab. Nothing was clicked." };
   };
   const out = await runDecisionLoop(run, adapter, decide,
@@ -1413,7 +1413,7 @@ async function facebookPostStepByStep(adapter, post = {}) {
   const run = makeRunner(adapter);
   const text = String(post.text || "").trim();
   if (!text) return { ok: false, askUser: true, steps: run.steps,
-    message: "Post mein kya likhun? Text bata do, main Facebook khol kar likh dunga aur post karne se pehle tumhari approval lunga." };
+    message: "What should I write in the post? Tell me the text, I will open Facebook, write it, and get your approval before posting." };
   const opened = await run.open("https://www.facebook.com/", "Opening Facebook.");
   if (!opened.ok) return { ok: false, steps: run.steps, message: "I couldn't open Facebook. Nothing was posted." };
   let snap = await run.settle("what's on your mind", "facebook.com", "Looking at Facebook.");
@@ -1610,7 +1610,7 @@ async function authUserStop(run, adapter, snap, cls, resumeBase, where) {
       verification: { verified: false, evidence: "captcha puzzle is the user's step; resume state saved" } };
   }
   if (cls.kind === "passkey") {
-    await run.ask("passkey", "Passkey wala step tumhara hai.");
+    await run.ask("passkey", "The passkey step is yours.");
     return { ok: false, askUser: true, steps: run.steps, resumeState,
       message: `This is a passkey screen ${where} — that step is yours (fingerprint, face, Windows Hello or security key), so I won't ask for a password here. Complete it yourself, or choose "Try another way" to reach the password page, then say continue and I'll resume from this same page.`,
       verification: { verified: false, evidence: "passkey screen detected; secure card not asked; resume state saved" } };
@@ -2077,7 +2077,7 @@ async function skipAdStepByStep(adapter) {
     }
     if (play)
       return { type: "click", element: play, label: "Play",
-        reason: "Video ruka hua hai, Play click kar raha hun." };
+        reason: "The video is paused, clicking Play." };
     if (ctx.waits < 8) return { type: "wait", reason: "Screen phir parh raha hun." };
     return { type: "fail", reason: "Ad ya video screen par confirm nahi hua.",
       message: "I looked at the page but couldn't see an ad to skip or a playing video. Open the video first, then say skip ad." };
@@ -2115,11 +2115,11 @@ async function playOnSiteOnce(adapter, song, site) {
     const play = findElement(snap, [/^play( video| track)?$/], { clickable: true });
     if (ctx.clickedResult || ctx.playClicked) {
       if ((pause && matches && !(snap.video && snap.video.paused === true)) || (snap.video && snap.video.paused === false && matches))
-        return { type: "done", reason: `Screen par ${site.name} mein "${resultTitle || song}" chal raha hai, Pause/playing confirm.`,
+        return { type: "done", reason: `"${resultTitle || song}" is playing in ${site.name} on screen, Pause/playing confirmed.`,
           message: `Playing ${resultTitle || song} on ${site.name} now.` };
       if (play && !ctx.playClicked)
         return { type: "click", element: play, label: "Play", ctx: { playClicked: true },
-          reason: `${site.name} par result khul gaya hai lekin ruka hua hai, Play click kar raha hun.` };
+          reason: `The result opened on ${site.name} but is paused, clicking Play.` };
       if (ctx.waits < 6) return { type: "wait", reason: "Playing confirm karne ke liye screen phir parhta hun." };
       return { type: "fail", reason: `${site.name} par playing confirm nahi hua.`,
         message: `I opened the result on ${site.name} step by step but couldn't confirm it's playing. It is on screen — press Play if it hasn't started. I did not switch to YouTube.` };
@@ -2131,11 +2131,11 @@ async function playOnSiteOnce(adapter, song, site) {
       const nav = findElement(snap, [/^search$/], { clickable: true });
       if (nav) return { type: "click", element: nav, label: "Search",
         ctx: { searchNavClicked: true, waits: 0 },
-        reason: `${site.name} par pehle Search button click kar raha hun, phir search bar ayega.` };
+        reason: `First clicking the Search button on ${site.name}, then the search bar will appear.` };
     }
     if (!box && looksLikeLogin(snap))
       return { type: "fail", askUser: true,
-        reason: `${site.name} login maang raha hai, search bar nahi hai.`,
+        reason: `${site.name} is asking for login, there is no search bar.`,
         message: `${site.name} is asking you to sign in before searching. Please sign in yourself (password is always yours), then ask me again and I'll play it on ${site.name} — not YouTube.` };
     if (ctx.searched) {
       const best = visibleSongElement(snap, song) || bestVideoElement(snap, song);
@@ -2143,7 +2143,7 @@ async function playOnSiteOnce(adapter, song, site) {
         resultTitle = String(best.name ?? best.text).trim().replace(/^play\s+/i, "");
         return { type: "click", element: best, label: String(best.name ?? best.text),
           ctx: { clickedResult: true, waits: 0 },
-          reason: `${site.name} results mein "${resultTitle}" match karta hai, usi par click kar raha hun.` };
+          reason: `"${resultTitle}" matches in the ${site.name} results, clicking it.` };
       }
       if (ctx.scrolls < 1 && typeof adapter.scroll === "function")
         return { type: "scroll", direction: "down", reason: "Results mein match nahi dikha, scroll karke phir parhta hun." };
@@ -2166,7 +2166,7 @@ async function playOnSiteOnce(adapter, song, site) {
       }
       if (!ctx.boxClicked)
         return { type: "click", element: box, label: "search box", ctx: { boxClicked: true },
-          reason: `${site.name} ka search bar dikh raha hai, mouse wahan le ja kar click kar raha hun.` };
+          reason: `The ${site.name} search bar is showing, moving the mouse there and clicking.` };
       return { type: "type", element: box, label: "search box", text: song,
         ctx: { typed: true },
         reason: `${site.name} search bar mein "${song}" likh raha hun.` };
@@ -2197,17 +2197,17 @@ async function persistentRetry(adapter, label, attemptFn) {
   let last = null;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     if (taskCancelled(adapter))
-      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+      return { ok: false, cancelled: true, message: "Stopped — a new task has started, so I will not repeat the old one." };
     last = await attemptFn(attempt);
     if (last && last.ok) return last;
     // Timed out: the attempt may still have acted in the tab.
     // Retrying it is how the same action ran twice.
     if (last && (last.cancelled || last.timedOut || last.askUser || last.secureCard || last.stoppedBeforeSend)) return last;
     if (taskCancelled(adapter))
-      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+      return { ok: false, cancelled: true, message: "Stopped — a new task has started, so I will not repeat the old one." };
     if (attempt === 3 || Date.now() - started > 5 * 60 * 1000) break;
     if (typeof adapter.narrate === "function")
-      adapter.narrate(`Abhi confirm nahi hua — main khud doosre tareeqe se phir try kar raha hun (${attempt + 1}/3). Tumhe dobara kehne ki zaroorat nahi.`);
+      adapter.narrate(`Not confirmed yet — trying another way myself (${attempt + 1}/3). You do not need to ask again.`);
     try {
       if (attempt === 1) await sleep(adapter.settleMs ?? 900);
       else if (attempt === 2) {

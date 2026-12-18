@@ -277,25 +277,25 @@ async function playWordsStepByStep(adapter, opts = {}) {
   let state = await adapter.readState().catch(() => null);
   if (!state || !Array.isArray(state.letters) || state.letters.length < 3) {
     return { ok: false, attempts: 0, accepted: [], rejected: [], steps,
-      message: "Page par letter wheel saaf nahi parh saka, is liye koi word try nahi kiya. Game canvas mein hai to pehle level khula hona chahiye; phir bhi na parha jaye to main andaza nahi lagaunga." };
+      message: "I could not read the letter wheel clearly on the page, so no word was tried. If the game is on canvas the level must be open first; if it still cannot be read I will not guess." };
   }
   const letters = state.letters.map((l) => l.ch).join("");
   const session = createSession(letters, { slots: state.slots || [], words: opts.words });
-  narrate(`Word game mil gaya — letters: ${letters.toUpperCase().split("").join(" ")}. Words bana raha hun.`);
+  narrate(`Word game found — letters: ${letters.toUpperCase().split("").join(" ")}. Making words.`);
   let attempts = 0;
   while (attempts < maxAttempts) {
     if (opts.shouldStop && opts.shouldStop()) {
       return { ok: true, stopped: true, attempts, accepted: session.accepted, rejected: session.rejected, steps,
-        message: `Ruk gaya. ${session.accepted.length} word lagay: ${session.accepted.join(", ") || "koi nahi"}.` };
+        message: `Stopped. ${session.accepted.length} words placed: ${session.accepted.join(", ") || "none"}.` };
     }
     if (state.levelComplete) {
       return { ok: true, levelComplete: true, attempts, accepted: session.accepted, rejected: session.rejected, steps,
-        message: `Level pura! ${session.accepted.length} word lagay: ${session.accepted.join(", ")}.` };
+        message: `Level complete! ${session.accepted.length} words placed: ${session.accepted.join(", ")}.` };
     }
     const guess = session.nextGuess();
     if (!guess) {
       return { ok: true, exhausted: true, attempts, accepted: session.accepted, rejected: session.rejected, steps,
-        message: `Meri word list se aur word nahi ban raha. ${session.accepted.length} lagay (${session.accepted.join(", ") || "koi nahi"}), ${session.rejected.length} reject hue. Hint use karna hai to tum bolo, main khud gems/hint nahi kharidunga.` };
+        message: `No more words can be made from my word list. ${session.accepted.length} placed (${session.accepted.join(", ") || "none"}), ${session.rejected.length} rejected. Say so if you want a hint used; I will not buy gems/hints myself.` };
     }
     const points = dragPathFor(guess, state.letters);
     if (!points) { session.record(guess, false); continue; }
@@ -311,16 +311,16 @@ async function playWordsStepByStep(adapter, opts = {}) {
       after.levelComplete);
     session.record(guess, acceptedNow, after && after.slots);
     steps.push({ action: "drag-word", word: guess, verified: acceptedNow,
-      narration: `${guess.toUpperCase()} — ${acceptedNow ? "lag gaya" : "nahi laga"}` });
-    if (acceptedNow) narrate(`${guess.toUpperCase()} lag gaya.`);
+      narration: `${guess.toUpperCase()} — ${acceptedNow ? "placed" : "not placed"}` });
+    if (acceptedNow) narrate(`${guess.toUpperCase()} placed.`);
     if (after && Array.isArray(after.letters) && after.letters.length >= 3) state = after;
     else if (!after) {
       return { ok: false, attempts, accepted: session.accepted, rejected: session.rejected, steps,
-        message: `Game ki halat dobara nahi parh saka, ruk gaya. ${session.accepted.length} word lagay thay: ${session.accepted.join(", ") || "koi nahi"}.` };
+        message: `I could not read the game state again, so I stopped. ${session.accepted.length} words were placed: ${session.accepted.join(", ") || "none"}.` };
     }
   }
   return { ok: true, attempts, accepted: session.accepted, rejected: session.rejected, steps,
-    message: `${attempts} koshish ho gayi, ${session.accepted.length} word lagay: ${session.accepted.join(", ") || "koi nahi"}. Aage khelna hai to phir bolo.` };
+    message: `${attempts} tries done, ${session.accepted.length} words placed: ${session.accepted.join(", ") || "none"}. Ask again to keep playing.` };
 }
 
 /**

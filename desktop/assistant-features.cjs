@@ -331,7 +331,7 @@ async function handleCommand(text, ctx = {}) {
   if (/\b(schedules?|scheduled tasks?|mere schedule)\b/i.test(t) && /\b(batao|list|show|kya)\b/i.test(t)) {
     const list = load().schedules.filter((s) => s.enabled);
     return { reply: list.length ? list.map((s) => `• ${s.repeat === "once" && s.nextAt ? new Date(s.nextAt).toLocaleString() : `${s.repeat} ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`} — ${s.task}`).join("\n")
-      : say("No scheduled tasks yet. Say: roz subah 9 baje khabar batao.", "Abhi koi scheduled task nahi. Bolo: roz subah 9 baje khabar batao."), kind: "schedule-list" };
+      : say("No scheduled tasks yet. Say: remind me every day at 9am.", "Abhi koi scheduled task nahi. Bolo: roz subah 9 baje khabar batao."), kind: "schedule-list" };
   }
   const sched = parseSchedule(t);
   if (sched && /\b(roz|har|daily|weekly|yaad dilao|remind)\b/i.test(t)) {
@@ -350,8 +350,8 @@ async function handleCommand(text, ctx = {}) {
       const inner = await handleCommand(label, { ...ctx, _bg: true });
       return inner ? inner.reply : "done";
     });
-    return { reply: say(`Started in the background (job ${job.id}): ${label}. Ask "background kaam kya hai" for status; you can keep chatting.`,
-      `Peeche shuru kar diya (job ${job.id}): ${label}. "background kaam kya hai" pucho to haal bataunga, tum baat jaari rakho.`), kind: "background" };
+    return { reply: say(`Started in the background (job ${job.id}): ${label}. Ask "background jobs" for status; you can keep chatting.`,
+      `Peeche shuru kar diya (job ${job.id}): ${label}. "background jobs" pucho to haal bataunga, tum baat jaari rakho.`), kind: "background" };
   }
   const fileMatch = t.match(/\b(pdf|document|doc|spreadsheet|sheet|excel|csv)\b.*?\b(banao|bana do|make|create)\b[:\s]*(.*)/i)
     || t.match(/\b(banao|bana do|make|create)\b.*?\b(pdf|document|doc|spreadsheet|sheet|excel|csv)\b[:\s]*(.*)/i);
@@ -369,7 +369,7 @@ async function handleCommand(text, ctx = {}) {
   }
   if (/\b(email|mail)\b/i.test(t) && /\b(batao|parho|check|read|inbox|kitni|kya aya)\b/i.test(t)) {
     const token = ctx.gmailToken;
-    if (!token) return { reply: say("Gmail is not connected yet, so I cannot read your inbox. Connect Gmail in Settings (your own Google account), or say \"gmail kholo\" and I will open it in Chrome. I will never ask for your password in chat.",
+    if (!token) return { reply: say("Gmail is not connected yet, so I cannot read your inbox. Connect Gmail in Settings (your own Google account), or say \"open gmail\" and I will open it in Chrome. I will never ask for your password in chat.",
       "Gmail abhi connected nahi hai, is liye inbox nahi parh sakta. Settings mein Gmail connect karo, ya bolo \"gmail kholo\" to Chrome mein khol dunga. Password chat mein kabhi nahi mangunga."), kind: "email" };
     try { const n = await gmailList(token, ctx.fetchFn);
       return { reply: say(`Gmail connected — ${n} recent messages found.`, `Gmail connected hai — ${n} nayi emails mili.`), kind: "email" };
@@ -380,12 +380,12 @@ async function handleCommand(text, ctx = {}) {
     const topic = (draftMatch[3] || "Hello").trim();
     const to = (t.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [""])[0];
     const made = makeDraft(to, topic.slice(0, 60), ctx.draftBody || `Hi,\n\n${topic}\n\nRegards`);
-    return { reply: say(`Draft made and checked: ${path.basename(made.file)}. Download it right here in chat. I will not send it without your approval — say "email bhej do" after connecting Gmail, or open the draft in your mail app.`,
+    return { reply: say(`Draft made and checked: ${path.basename(made.file)}. Download it right here in chat. I will not send it without your approval — say "send the email" after connecting Gmail, or open the draft in your mail app.`,
       `Draft ban gaya aur check bhi ho gaya: ${path.basename(made.file)}. Yahin chat se download kar lo. Tumhari ijazat ke baghair nahi bhejunga.`), kind: "email-draft", file: made.file, download: fileDownload(made.file) };
   }
   if (/\b(calendar|schedule kya|aaj kya hai|meetings?)\b/i.test(t) && /\b(batao|check|show|kya|parho)\b/i.test(t) && !sched) {
     const token = ctx.calendarToken;
-    if (!token) return { reply: say("Google Calendar is not connected yet. Connect it in Settings, or say \"calendar kholo\". I can still make calendar files and reminders locally.",
+    if (!token) return { reply: say("Google Calendar is not connected yet. Connect it in Settings, or say \"open calendar\". I can still make calendar files and reminders locally.",
       "Google Calendar abhi connected nahi hai. Settings mein connect karo, ya bolo \"calendar kholo\". Reminder aur calendar file main yahin bana sakta hun."), kind: "calendar" };
     try { const items = await calendarList(token, ctx.fetchFn);
       return { reply: items.length ? items.map((i) => "• " + i).join("\n") : say("Nothing coming up.", "Aage kuch nahi hai."), kind: "calendar" };
@@ -404,8 +404,8 @@ async function handleCommand(text, ctx = {}) {
       const inner = await handleCommand(label, ctx);
       return inner ? inner.reply : "done";
     });
-    return { reply: say(`Started in the background (job ${job.id}): ${label}. Ask "background kaam kya hai" for status; you can keep chatting.`,
-      `Peeche shuru kar diya (job ${job.id}): ${label}. "background kaam kya hai" pucho to haal bataunga, tum baat jaari rakho.`), kind: "background" };
+    return { reply: say(`Started in the background (job ${job.id}): ${label}. Ask "background jobs" for status; you can keep chatting.`,
+      `Peeche shuru kar diya (job ${job.id}): ${label}. "background jobs" pucho to haal bataunga, tum baat jaari rakho.`), kind: "background" };
   }
   if (/\b(background kaam|jobs? status|kaam kya hai)\b/i.test(t)) {
     const list = jobStatus();
@@ -420,7 +420,7 @@ async function handleCommand(text, ctx = {}) {
     return { reply: made.ok
       ? say(`Video made and checked: ${path.basename(made.file)}. Download it right here in chat. This is a simple title-card video; full AI video is not in Kelik yet.`,
         `Video ban gayi aur check ho gayi: ${path.basename(made.file)}. Yahin chat se download kar lo. Ye saada title wali video hai, poori AI video abhi Kelik mein nahi hai.`)
-      : say("Video could not be made on this computer (ffmpeg missing). Image banana chat se ho sakta hai — bolo \"tasveer banao\".",
+      : say("Video could not be made on this computer (ffmpeg missing). Making an image in chat still works — say \"make an image\".",
         "Is computer par video nahi ban saki. Tasveer chat se ban sakti hai — bolo \"tasveer banao\"."), kind: "video", file: made.file, download: made.ok ? fileDownload(made.file) : null };
   }
   return null;

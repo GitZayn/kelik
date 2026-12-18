@@ -225,8 +225,7 @@ function planSecretAction(plan) {
 }
 function secretApprovalPrompt(plan, attemptsLeft) {
   const action = planSecretAction(plan);
-  const urdu = /\b(karo|kar do|kholo|chalao|mera|meri|nahi|haan|bharo|mita|hata)\b/i
-    .test(String((plan && plan.request) || ""));
+  const urdu = false; // English-only replies
   const repeat = /delete/.test(action.kind) && action.file
     ? (urdu ? ` Sath mein file ka naam "${action.file}" bhi dohrao.`
             : ` Also repeat the file name "${action.file}".`)
@@ -1097,8 +1096,8 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         json(res, 200, { ok: true, stopped: Boolean(stopped) || speechStopped,
           taskId: stopped ? stopped.id : null, speechStopped,
           tasks: tasks.status(),
-          reply: stopped ? "Ye kaam rok diya — doosra kaam apni tab mein chalta rahega."
-            : speechStopped ? "Bolna rok diya hai." : "Koi kaam chal hi nahi raha tha." });
+          reply: stopped ? "Stopped that task — other tasks keep running in their own tab."
+            : speechStopped ? "Stopped speaking." : "Nothing was running." });
       });
       return;
     }
@@ -1220,30 +1219,30 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           const r = await withTimeout(options.fillSecurePassword(password, binding), 60000, "Password fill");
           password = "";
           const nextReplies = {
-            "two-factor": "Password bhar kar sign in kar diya hai — ab two-factor verification hai. Code tum khud likho ya phone par Yes dabao, phir continue kehna, main wahin se resume karunga.",
-            passkey: "Password bhar kar sign in kar diya hai — ab passkey screen hai, ye step tumhara hai. Complete karke continue kehna.",
-            captcha: "Password bhar kar sign in kar diya hai — ab captcha hai. Puzzle khud solve karo, phir continue kehna, main wahin page se resume karunga.",
-            chooser: "Password bhar kar sign in kar diya hai — ab account chooser hai. Kaunsa account use karun, email bata do.",
-            "password-again": "Password bhar kar sign in try kiya, lekin password page phir aa gaya — site ne password qabool nahi kiya lagta hai. Screen dekho, phir dobara bolo.",
-            "signed-in": "Password bhar kar sign in kar diya hai — login page chala gaya hai, tum sign in lag rahe ho.",
+            "two-factor": "I filled your password and signed in — now there is two-factor verification. Type the code yourself or tap Yes on your phone, then say continue and I will resume from there.",
+            passkey: "I filled your password and signed in — now there is a passkey screen, and that step is yours. Complete it, then say continue.",
+            captcha: "I filled your password and signed in — now there is a captcha. Solve the puzzle yourself, then say continue and I will resume from that page.",
+            chooser: "I filled your password and signed in — now there is an account chooser. Tell me which account to use.",
+            "password-again": "I filled your password and tried to sign in, but the password page came back — the site seems not to have accepted it. Check the screen, then ask again.",
+            "signed-in": "I filled your password and signed in — the login page is gone, so you look signed in.",
           };
           if (r && r.filled && r.submitted) {
             json(res, 200, { ok: true, filled: true, submitted: true,
               nextStep: r.nextStep || undefined, resumeState: r.resumeState || undefined,
               reply: (r.message && r.nextStep ? r.message : null)
                 || nextReplies[r.nextStep]
-                || "Password bhar kar sign in try kar diya hai — result screen par dekho, galat password ho to site wahi batayegi." });
+                || "I filled your password and tried to sign in — check the result on screen; the site will say if the password was wrong." });
           } else if (r && r.filled) {
-            json(res, 200, { ok: true, filled: true, submitted: false, reply: "Password field mein bhar diya hai. Login nahi dabaya — jab kaho ge tab karunga." });
+            json(res, 200, { ok: true, filled: true, submitted: false, reply: "I filled the password field. I did not press Login — I will do that when you say so." });
           } else {
             json(res, 200, { ok: false, filled: false,
               originMismatch: Boolean(r && r.originMismatch),
               reply: (r && r.message)
-                || "Password wala field nahi mila. Login page khula ho to dobara bhejo." });
+                || "I could not find the password field. Keep the login page open and send it again." });
           }
         } catch {
           password = "";
-          json(res, 200, { ok: false, reply: "Password nahi bhar saka. Dobara try karo." });
+          json(res, 200, { ok: false, reply: "I could not fill the password. Please try again." });
         }
       }, 65536);
       return;
@@ -1637,13 +1636,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               if (pendingSkillApproval && /^(yes|haan|ha|ok|theek hai|kar do|kardo)\b/i.test(txt)) {
                 const pend = pendingSkillApproval; pendingSkillApproval = null;
                 const rr = skillsModule.handleSkillCommand(skills, pend.text, { approved: true });
-                const reply = (rr && rr.reply) || "Ho gaya.";
+                const reply = (rr && rr.reply) || "Done.";
                 json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "skills", action: rr && rr.action, request: txt, summary: reply }, card: null });
                 if (task) tasks.finish(task); return;
               }
               if (pendingSkillApproval && /^(no|nahi|na|mat karo|rehne do)\b/i.test(txt)) {
                 pendingSkillApproval = null;
-                const reply = /nahi|mat|rehne/.test(txt) ? "Theek hai, nahi kiya." : "Okay, I did not do it.";
+                const reply = "Okay, I did not do it.";
                 json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: false, readyToRun: false, plan: { kind: "skills", request: txt, summary: reply }, card: null });
                 if (task) tasks.finish(task); return;
               }
@@ -1655,14 +1654,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               }
               if (sr2 && sr2.action === "run") {
                 if (sr2.needsPermission) {
-                  const reply = /chalao|meri/.test(txt)
-                    ? `Skill "${sr2.skill.name}" mein khatarnak step hai, is liye pehle ijazat chahiye. Skills tab se Run dabao aur confirm karo.`
-                    : `Skill "${sr2.skill.name}" has a risky step, so it needs approval first. Run it from the Skills tab and confirm.`;
+                  const reply = `Skill "${sr2.skill.name}" has a risky step, so it needs approval first. Run it from the Skills tab and confirm.`;
                   json(res, 200, { reply, chatId: recordChat(reply), execution: null, needsPermission: true, readyToRun: false, plan: { kind: "skills", action: "run-approval", request: txt, summary: reply }, card: reply });
                   if (task) tasks.finish(task); return;
                 }
                 if (typeof onApproved !== "function") {
-                  const reply = "Skill chalane ke liye Kelik desktop app chahiye.";
+                  const reply = "Running a skill needs the Kelik desktop app.";
                   json(res, 200, { reply, chatId: recordChat(reply), execution: { ok: false, message: reply }, needsPermission: false, readyToRun: false, plan: { kind: "skills", action: "run", request: txt, summary: reply }, card: null });
                   if (task) tasks.finish(task); return;
                 }
@@ -1728,7 +1725,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               const reply = await withTimeout(options.leads(data.text.trim(), task ? task.signal : undefined), 150000, "Leads research")
                 .catch((e) => { if (task && isTimeout(e)) tasks.cancel(task.id, "timeout"); throw e; });
               if (task.cancelled()) {
-                const stopped = "Rok diya — leads research band kar di, kuch bheja nahi.";
+                const stopped = "Stopped — leads research is off, nothing was sent.";
                 json(res, 200, { reply: stopped, chatId: recordChat(stopped), cancelled: true, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "leads-research", request: data.text.trim(), summary: stopped }, card: null });
                 if (task) tasks.finish(task); return;
               }
@@ -1844,7 +1841,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             try {
               if (!options.mcpStorePath || !options.mcpClient
                   || typeof options.mcpClient.canvaDesignAnswer !== "function") {
-                reply = "Canva MCP is app mein available nahi hai, is liye poster nahi bana — random tasveer bhi nahi banai.";
+                reply = "Canva is not available in this app, so no poster was made — and no random image either.";
               } else {
                 const fsx = require("node:fs");
                 let servers = [];
@@ -1971,7 +1968,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
           if (typeof data.text === "string" && typeof options.replay === "function") {
             const replayed = await options.replay(data.text).catch(() => null);
             if (replayed && task.cancelled()) {
-              const reply = "Rok diya — purana kaam nahi dohraya.";
+              const reply = "Stopped — I did not repeat the old task.";
               json(res, 200, { reply, chatId: recordChat(reply), cancelled: true, execution: null, needsPermission: false, readyToRun: false, plan: { kind: "status", request: data.text, summary: reply }, card: null });
               if (task) tasks.finish(task); return;
             }
@@ -2195,6 +2192,12 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               // progress + result only; raw errors logged.
               if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
                   && !execution.noRetry
+                  // open-and-type is never recovery-retried
+                  // (Zain PC 3.20.77: one poem, eight failed
+                  // terminal panels): no strategy varies it,
+                  // and a retry after partial typing would
+                  // type the text twice. One attempt, one panel.
+                  && executedPlan.kind !== "open-and-type"
                   && !errorRecovery.isHardStop(execution, executedPlan)) {
                 const recovery = await errorRecovery.recover({
                   // Persistent recovery: distinct safe strategies
@@ -2275,6 +2278,13 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                       p = { ...executedPlan, kind: "open-website", target: urls[site], destination: "chrome" };
                     }
                     if (hint) p = { ...p, recoveryHint: hint };
+                    // Never rerun the IDENTICAL plan (Zain PC
+                    // 3.20.77: repeated failed terminal panels
+                    // for one task): a strategy that could not
+                    // vary the plan returns the first failure
+                    // without spawning another panel; the next
+                    // genuinely different strategy still runs.
+                    if (p === executedPlan) return execution;
                     executedPlan = p;
                     return runOnce(p);
                   },
@@ -2301,6 +2311,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               // verified heal. Hard stops never heal.
               if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
                   && !execution.noRetry
+                  && executedPlan.kind !== "open-and-type"
                   && !execution.partial && !execution.needsPermission
                   && !errorRecovery.isHardStop(execution, executedPlan)) {
                 const healLibrary = options.learnedLibrary || skillLibrary;
@@ -2495,7 +2506,7 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
             secureCardRequest = await options.issueSecureCardForCurrentPage()
               .catch(() => null);
             if (!secureCardRequest)
-              reply += " Login page par password field confirm nahi hua, is liye card abhi nahi diya — login page khol kar dobara bolo.";
+              reply += " The password field on the login page was not confirmed, so no card was shown yet — open the login page and ask again.";
           }
           let shownReply = cleanUserMessage(reply);
           let shownCard = voice.pendingPermissionCard(sessionFor(data.chatId));

@@ -786,6 +786,56 @@ async function unusedAppsInfo(platform, months, nowMs) {
   return { result, via };
 }
 
+/** Startup-apps intent (Zain PC 3.20.77 screenshot, prompt
+ * never given before: "Check which apps on my PC start
+ * automatically, check online which ones are safe to turn
+ * off" — Kelik listed RUNNING programs instead, never did
+ * the online half, and saved a skill on the wrong/partial
+ * task). Startup is not running: the read is
+ * Win32_StartupCommand (what launches at sign-in), advice
+ * is per-app keep / usually-safe / check-first, and the
+ * online half uses a generic query only (app names never
+ * leave the PC). "Safe to turn off" is advice, never an
+ * order; a plain disable order stays dangerous/gated. */
+function isStartupAppsRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (!/\b(apps?|programs?|software)\b/.test(t)) return false;
+  return /\b(startup|start automatically|starts automatically|start with windows|starts with windows|launch at (sign[- ]?in|login|boot|startup)|at startup|on startup|boot par|login par|khud start|auto[- ]?start)\b/.test(t);
+}
+function startupAdviceFor(name) {
+  const n = String(name || "").toLowerCase();
+  if (/security|antivirus|defender|firewall|realtek|audio|graphics|nvidia|amd|intel|driver|touchpad|synaptics|elan|onedrive|dropbox|google drive|backup|vpn/.test(n))
+    return "keep on — security, driver, sync or backup; turning it off can break protection, sound/display or syncing";
+  if (/update|updater|launcher|steam|discord|spotify|skype|teams|zoom|slack|telegram|whatsapp|adobe|creative cloud|itunes|edge|chrome|browser|game|epic|origin|battle\.net/.test(n))
+    return "usually safe to turn off at startup — it still opens normally when you click it; updates/chat just will not preload";
+  return "check first — not a known-safe category, so leave it on until you know what it does";
+}
+function parseStartupLines(stdout) {
+  const seen = new Set(); const out = [];
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const parts = line.split("|");
+    if ((parts[0] || "").trim() !== "STARTUP" || !parts[1]) continue;
+    const name = parts[1].trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name, location: (parts[2] || "").trim(), advice: startupAdviceFor(name) });
+  }
+  return out;
+}
+function startupAppsMessage(apps) {
+  if (!apps.length)
+    return "No apps start automatically on this PC — Windows reported an empty startup list, so there is nothing to turn off. Nothing was changed.";
+  const lines = [`Apps that start automatically when you sign in (${apps.length}) — this is the startup list, not the programs running right now:`];
+  apps.slice(0, 25).forEach((a, i) =>
+    lines.push(`${i + 1}. ${a.name} — ${a.advice}`));
+  if (apps.length > 25) lines.push(`…and ${apps.length - 25} more.`);
+  lines.push("Nothing was turned off. Turning one off only stops it preloading at sign-in; the app itself stays installed and opens normally.");
+  return lines.join("\n");
+}
+const STARTUP_APPS_SCRIPT =
+  "Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | ForEach-Object { \"STARTUP|$($_.Name)|$($_.Location)\" } | Select-Object -First 60";
+
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
@@ -819,6 +869,15 @@ function classifyPcTask(request) {
       && !(/\b(uninstall|delete|hatao|remove|erase)\b/.test(t)
         && !/\b(batao|konsi|kaun si|which|advice|hoga ya nahi|tez|speed|kese|kaise|how|internet|online)\b/.test(t)))
     return { op: "unused-apps", label: "Find unused apps and speed advice" };
+  // Startup apps + safe-to-turn-off advice is read-only,
+  // never the running-programs list (Zain PC 3.20.77). A
+  // plain disable order with no advice ask stays gated.
+  if (isStartupAppsRequest(t)) {
+    if (/\b(turn off|disable|band karo|band kar do)\b/.test(t)
+        && !/\b(which|konsi|kaun si|safe|check|list|batao|online|internet|advice)\b/.test(t))
+      return { op: "startup-disable", dangerous: true, label: "Turn off a startup app" };
+    return { op: "startup-apps", label: "Check startup apps and safe-to-turn-off advice" };
+  }
   if (/\b(delete|hatao|remove|erase)\b/.test(t) && /\b(files?|folders?|photos?|tasveer|documents?)\b/.test(t))
     return { op: "delete-file", dangerous: true, label: "Delete a file (Recycle Bin/trash, restorable)" };
   if (/\b(install|uninstall)\b/.test(t)) return { op: "install", dangerous: true, label: "Install/uninstall a program" };
@@ -850,8 +909,6 @@ function classifyPcTask(request) {
     return { op: "network-toggle", dangerous: true, label: "Change Wi-Fi/Bluetooth state" };
   if (/\b(installed apps|installed programs|konsi apps installed|kaun si apps|apps list)\b/.test(t))
     return { op: "installed-apps", label: "List installed apps" };
-  if (/\b(startup apps|startup programs|start par kya chalta|startup mein)\b/.test(t))
-    return { op: "startup-apps", label: "List startup apps" };
   if (/\b(printer|printers)\b/.test(t)) return { op: "printers", label: "List printers" };
   if (/\b(bluetooth devices|bluetooth device|paired devices)\b/.test(t)) return { op: "bluetooth-devices", label: "List Bluetooth devices" };
   if (/\b(network adapters?|adapter konsa|ethernet adapter)\b/.test(t)) return { op: "network-adapters", label: "List network adapters" };
@@ -871,7 +928,8 @@ function classifyPcTask(request) {
     return { op: "hardware-info", label: "Check Windows 11 readiness" };
   if (/\b(tpm|secure boot|bios version|motherboard|disk health|smart status|dns server)\b/.test(t)) return { op: "hardware-info", label: "Check PC hardware readiness" };
   if (/\b(ram|memory|cpu|processor|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
-  if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
+  if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(programs?|apps?|process(es)?)\b/.test(t)
+      || /\b(programs?|apps?)\b.*\b(running|chal rahe)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
   if (/\b(dhundo|dhund|find|search)\b/.test(t) && /\b(file|files|tasveer|tasveeren|photo|photos|document|folder)\b/.test(t))
     return { op: "find-files", label: "Find files on this PC" };
   if (/\b(list|dikhao|show|kitni|kitne|konsi|kaun si|which)\b/.test(t) && /\b(file|files|folder|tasveer|tasveeren|photo|photos|document|downloads)\b/.test(t))
@@ -1276,7 +1334,12 @@ function wantsOnlinePart(request) {
     // too: local hash scan + hidden backend search, generic
     // query only (file names never leave the PC).
     || (isDuplicateFilesRequest(t)
-        && /\b(safe|delete|internet|online|rakhun|rakhu|keep|konsi|kaun si|which)\b/.test(t));
+        && /\b(safe|delete|internet|online|rakhun|rakhu|keep|konsi|kaun si|which)\b/.test(t))
+    // Startup apps + which are safe to turn off is combined
+    // too: local startup list + hidden backend search,
+    // generic query only (app names never leave the PC).
+    || (isStartupAppsRequest(t)
+        && /\b(safe|turn off|disable|online|internet|speed|faster|slow|boot)\b/.test(t));
 }
 /** Query from non-private facts only — by construction the
  *  SSID/BSSID/IP can never be in it. */
@@ -1294,6 +1357,9 @@ function onlineQueriesFor(op, facts) {
   if (op === "duplicate-files")
     return ["how to safely delete duplicate files keep one copy verify hash before deleting recycle bin",
       "duplicate file cleanup best practices keep original verify identical checksum before deleting copies"];
+  if (op === "startup-apps")
+    return ["which Windows startup programs are safe to disable and which should stay enabled security drivers updaters",
+      "disabling startup apps Windows what is safe to turn off Task Manager startup impact"];
   if (op === "unused-apps")
     return ["does uninstalling unused programs speed up Windows PC or only free disk space startup programs impact",
       "disabling startup programs vs uninstalling unused apps Windows performance difference"];
@@ -1581,6 +1647,37 @@ async function runPcTaskInner(request, deps = {}) {
             verification: { verified: ok, evidence } };
         } else {
           result = { ok, message: parts.join(" "), files: found.files,
+            verification: { verified: ok, evidence } };
+        }
+        break;
+      }
+      case "startup-apps": {
+        if (platform !== "win32") {
+          result = { ok: false, noRetry: true,
+            message: "That check is Windows-only in Kelik right now.",
+            verification: { verified: false, evidence: "non-Windows" } };
+          break;
+        }
+        const r = await psLines(STARTUP_APPS_SCRIPT, 30000);
+        if (!r.ok && !String(r.stdout || "").trim()) {
+          result = { ok: false,
+            message: "I could not read the startup list on this PC, so I won't guess which apps start automatically.",
+            verification: { verified: false, evidence: "Win32_StartupCommand unreadable" } };
+          break;
+        }
+        const apps = parseStartupLines(r.stdout);
+        let message = startupAppsMessage(apps);
+        let ok = true;
+        let evidence = `read-only Win32_StartupCommand startup list (${apps.length} app(s)), not running programs; nothing turned off`;
+        if (wantsOnlinePart(request)) {
+          const online = await combinedOnlinePart("startup-apps", {}, request, deps, urdu, platform);
+          message = `${message}\n${online.suffix}`;
+          ok = online.ok;
+          evidence = `${evidence}; ${online.evidence}`;
+          result = { ok, partial: !online.ok, message, apps,
+            verification: { verified: ok, evidence } };
+        } else {
+          result = { ok, message, apps,
             verification: { verified: ok, evidence } };
         }
         break;
@@ -1936,11 +2033,10 @@ async function runPcTaskInner(request, deps = {}) {
       case "network-toggle":
         result={ok:false,handoff:task.op,message:say("Permission noted — this still needs the exact action confirmed in Kelik before it runs.","Ijazat note kar li — ye kaam exact action confirm hue baghair nahi chalega."),verification:{verified:false,evidence:"gated action not auto-executed"}};
         break;
-      case "installed-apps": case "startup-apps": case "printers": case "bluetooth-devices": case "network-adapters": case "top-processes": case "recycle-bin": {
+      case "installed-apps": case "printers": case "bluetooth-devices": case "network-adapters": case "top-processes": case "recycle-bin": {
         if(platform!=="win32"){result={ok:false,message:say("That check is Windows-only in Kelik right now.","Ye check abhi sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows"}};break;}
         const scripts={
           "installed-apps":"Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName | Select-Object -ExpandProperty DisplayName -Unique | Select-Object -First 40",
-          "startup-apps":"Get-CimInstance Win32_StartupCommand | Select-Object -ExpandProperty Name -Unique | Select-Object -First 30",
           "printers":"Get-Printer | ForEach-Object { \"$($_.Name) [$($_.PrinterStatus)]\" }",
           "bluetooth-devices":"Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.FriendlyName) [$($_.Status)]\" } | Select-Object -First 30",
           "network-adapters":"Get-NetAdapter | ForEach-Object { \"$($_.Name) [$($_.Status)] $($_.LinkSpeed)\" }",
@@ -1976,4 +2072,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage, isStartupAppsRequest, startupAdviceFor, parseStartupLines, startupAppsMessage, STARTUP_APPS_SCRIPT };

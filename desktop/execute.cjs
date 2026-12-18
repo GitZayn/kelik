@@ -561,7 +561,7 @@ function chromeFallbackNote(plan) {
   // Extension off/unpaired (3.20.51 scope lock): the work happens
   // in Kelik Browser and Kelik says so — it never launches the
   // external Chrome as a fallback.
-  return /\b(karo|mein|mere|meri|bhar|chalao|kholo)\b/i.test(req)
+  return false && /\b(karo|mein|mere|meri|bhar|chalao|kholo)\b/i.test(req)
     ? " Ye Kelik Browser mein kiya hai, tumhare Chrome mein nahi — Chrome extension off ya pair nahi hai, is liye bahar wala Chrome nahi khola. Chrome mein karne ke liye Settings se Kelik Chrome extension pair kar lo."
     : " I did this in Kelik Browser, not your Chrome — the Chrome extension is off or not paired, so I did not launch external Chrome. Pair the Kelik Chrome extension in Settings to do it in your Chrome.";
 }
@@ -1067,13 +1067,13 @@ async function executePlanInner(plan, deps = {}) {
       if (!info.currentPage) {
         const url = stepBrowser.namedSiteUrl(info.url || "https://play2048.com/") || "https://play2048.com/";
         const opened = await openUrl(openExternal, url);
-        if (!opened.ok) return fail(`2048 wali site nahi khuli (${opened.error}).`);
+        if (!opened.ok) return fail(`The 2048 site did not open (${opened.error}).`);
         if (typeof page.ensureOpen === "function")
           await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
         await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 1800));
       }
       if (typeof page.readGameBoard !== "function" || typeof page.pressGameKey !== "function")
-        return fail("2048 khol diya hai, lekin is version mein board parh kar chaal chalne wala hissa abhi browser se juda nahi hai.");
+        return fail("I opened 2048, but in this version the part that reads the board and makes moves is not connected to the browser yet.");
       const signal = deps.signal || (deps.task ? deps.task.signal : undefined);
       // Real sites (play2048.com -> nite.games) show a splash
       // first; board appears seconds later, sometimes after a
@@ -1141,13 +1141,13 @@ async function executePlanInner(plan, deps = {}) {
           ? String(info.url)
           : "https://www.crazygames.com/game/words-of-wonders";
         const opened = await openUrl(openExternal, url);
-        if (!opened.ok) return fail(`Word game wali site nahi khuli (${opened.error}).`);
+        if (!opened.ok) return fail(`The word game site did not open (${opened.error}).`);
         if (typeof page.ensureOpen === "function")
           await page.ensureOpen().catch((e) => { if (e && e.code === "KELIK_BROWSER_PAUSED") throw e; });
         await new Promise((r) => setTimeout(r, deps.stepSettleMs ?? 4000));
       }
       if (typeof page.readWordGameState !== "function" || typeof page.dragWordPath !== "function")
-        return fail("Word game khol diya hai, lekin is version mein letter wheel parh kar drag karne wala hissa abhi browser se juda nahi hai. Game canvas mein hai to level khula rakho; main andaza laga kar drag nahi karunga.");
+        return fail("I opened the word game, but in this version the part that reads the letter wheel and drags is not connected to the browser yet. Keep the level open; I will not drag by guessing.");
       const signal = deps.signal || (deps.task ? deps.task.signal : undefined);
       const result = await gameWords.playWordsStepByStep({
         readState: () => page.readWordGameState(),
@@ -1173,9 +1173,9 @@ async function executePlanInner(plan, deps = {}) {
       liveModeOn = true; liveOverride.reset();
       if (typeof page.annotateTarget === "function") {
         await page.annotateTarget({ x: 160, y: 90, w: 220, h: 60,
-          label: "Live mode on — mouse pakro ge to ruk jaunga" }).catch(() => {});
+          label: "Live mode on — take the mouse and I will stop" }).catch(() => {});
       }
-      return done("Live mode on hai. Ab jo kaam bolo ge, screen dekh kar, target par nishan laga kar, check karke karunga. Mouse pakro ge ya Take control dabao ge to wahin ruk jaunga.");
+      return done("Live mode is on. I will watch the screen, mark the target, do the task and check it. Take the mouse or press Take control and I will stop right there.");
     }
     case "gmail-compose": {
       // Gmail home -> Compose click -> To/Subject/body typed
@@ -1370,11 +1370,19 @@ async function executePlanInner(plan, deps = {}) {
       // Window size/place is never changed (titlebar focus only).
       const launchExisting = async () => {
       if (name !== "chrome" && name !== "google chrome") {
-        const r = await pcTerminal.runPcTask(plan.request || `open ${name}`,
+        // Launch by APP NAME only (Zain PC 3.20.77 poem: the
+        // whole request "Write a poem about rain in Notepad"
+        // was handed to the terminal classifier, which called
+        // it unknown "PC task" and failed — panel after panel
+        // as recovery retried). "open notepad" classifies as
+        // the open-app op it really is.
+        const r = await pcTerminal.runPcTask(`open ${name}`,
           { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */,
             webSearch: typeof deps.webSearch === "function" ? deps.webSearch : undefined });
-        return r.ok ? { ok: true, message: r.message, verification: r.verification }
+        return r.ok ? { ok: true, message: r.message, verification: r.verification,
+            terminalId: r.terminalId, terminalLabel: r.terminalLabel }
           : { ok: false, message: r.message, verification: r.verification,
+              terminalId: r.terminalId, terminalLabel: r.terminalLabel,
               needsPermission: Boolean(r.needsPermission), askUser: Boolean(r.needsPermission) };
       }
       const table = APPS[platform] || {};
@@ -1760,7 +1768,7 @@ async function executePlanInner(plan, deps = {}) {
         return fail("Kelik could not load its website engine, so nothing was built. Nothing was faked as done.");
       const brief = earlyBrief || briefMod.parseChatWebsiteBrief(spec, target);
       const progress = (msg) => { try { if (deps.narrate) deps.narrate(msg); } catch {} };
-      progress(`Brief samajh gaya: ${brief.name}, ${(brief.pages || []).length || "standard"} pages, ${(brief.services || []).length} services. Website bana raha hun...`);
+      progress(`Brief understood: ${brief.name}, ${(brief.pages || []).length || "standard"} pages, ${(brief.services || []).length} services. Building the website...`);
       const generated = engine.generateSite(brief);
       if (!generated.ok)
         return fail("Kelik could not generate the website from those details: "
@@ -1967,10 +1975,10 @@ async function executePlanInner(plan, deps = {}) {
             origin: cls.origin, email: details.email || "",
             submit: signInIntent, destination: "kelik-browser" };
           const messages = {
-            passkey: "Email bhar kar Next daba diya, phir passkey screen aa gayi — ye step tumhara hai (fingerprint/Windows Hello), is liye password nahi manga. Passkey khud complete karo ya Try another way dabao, phir continue kehna, main wahin se resume karunga.",
-            "two-factor": "Email bhar kar Next daba diya, phir two-factor verification aa gayi — code tum khud likhoge ya phone par Yes dabao ge, main code kabhi nahi likhta. Ho jaye to continue kehna, main wahin se resume karunga.",
-            chooser: `Account chooser aa gaya hai${cls.accounts.length ? ` (${cls.accounts.join(", ")})` : ""} — kaunsa account use karun? Email bata do, main sirf wahi click karunga, guess nahi karunga.`,
-            signup: "Ye sign-up form hai, login form nahi — is liye main ne password secure card se nahi manga. Account banana hai to sign up kehna, login hai to login form khol kar continue kehna.",
+            passkey: "I filled your email and clicked Next, then a passkey screen appeared — that step is yours (fingerprint/Windows Hello), so no password was asked. Complete the passkey yourself or press Try another way, then say continue and I will resume from there.",
+            "two-factor": "I filled your email and clicked Next, then two-factor verification appeared — type the code yourself or tap Yes on your phone; I never type codes. When it is done, say continue and I will resume from there.",
+            chooser: `An account chooser appeared${cls.accounts.length ? ` (${cls.accounts.join(", ")})` : ""} — which account should I use? Tell me the email and I will click only that one, never guess.`,
+            signup: "This is a sign-up form, not a login form — so I did not ask for a password through the secure card. Say sign up to create an account, or open the login form and say continue.",
           };
           return { ok: false, askUser: true, resumeState,
             message: messages[cls.kind],
@@ -2002,7 +2010,7 @@ async function executePlanInner(plan, deps = {}) {
             ? "Email bhar kar Next daba diya, lekin Google ne sign in rok diya — kaha ye browser secure nahi lagta. Password wala page aya hi nahi, is liye password nahi manga. Ye Kelik Browser par Google ki rok hai, tumhare PC ke Chrome mein sign in chal sakta hai."
             : "I filled your email and clicked Next, but Google blocked the sign-in — it said this browser may not be secure. The password page never appeared, so no password was asked. This is Google blocking Kelik Browser; signing in your own Chrome may work.");
         } else if (/wrong password|incorrect password|couldn.t find your google account/i.test(screen)) {
-          return fail("Email bhar kar Next daba diya, lekin site ne account/password qabool nahi kiya — screen par wahi likha hai. Password wala step aage nahi barha.");
+          return fail("I filled your email and clicked Next, but the site did not accept the account/password — that is what the screen says. The password step did not go ahead.");
         }
       }
       if (!r || !r.fieldsFound)
@@ -2333,7 +2341,7 @@ async function executePlanInner(plan, deps = {}) {
             element: { name: pcLabel, controlType: "Button" } });
           if (labelGate.required && !deps.approved)
             return permissionResult(labelGate,
-              `"${pcLabel}" par click karne se pehle tumhari ijazat chahiye — ye sirf isi ek click ke liye hogi. Abhi kuch click nahi kiya.`,
+              `I need your permission before clicking "${pcLabel}" — it will cover only this one click. Nothing has been clicked yet.`,
               workflow.approvalCard({ kind: "click",
                 category: labelGate.category,
                 elementName: pcLabel, elementType: "Button" }).card);
@@ -2546,8 +2554,14 @@ async function executePlanInner(plan, deps = {}) {
       const words = (exact || parts.slice(1).join("|") || "").trim();
       if (/\b(password|card number|cvv|otp|pin)\b/i.test(words)) return fail("Kelik never types passwords or codes. Nothing was typed.");
       if (!words) return fail(`Tell me exactly what to type in ${app}. Nothing was typed.`);
-      const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, { ...deps, outcomeLoop: false });
-      if (!opened.ok) return opened;
+      const opened = await executePlan({ kind: "open-app", target: app, request: `open ${app}` }, { ...deps, outcomeLoop: false });
+      // noRetry on every open-and-type failure (Zain PC
+      // 3.20.77: eight failed terminal panels for one poem):
+      // recovery/self-heal rerunning this plan only respawns
+      // the same panel — and a retry after partial typing
+      // would type the poem twice. One attempt, one panel,
+      // honest message; the user asks again if they want.
+      if (!opened.ok) return { ...opened, noRetry: true };
       await new Promise((r) => setTimeout(r, deps.typeDelayMs ?? 900));
       // Focus-verify BEFORE typing (Zain PC 3.20.76 poem in
       // Notepad typed into Kelik): the foreground window must
@@ -2563,7 +2577,7 @@ async function executePlanInner(plan, deps = {}) {
         if (!focus || !focus.ok || !focus.verified && !(focus.verification && focus.verification.verified)) {
           if (focus && (focus.takeover || focus.stopped)) return enrichTakeover(focus, plan, deps);
           const fg = focus && focus.foregroundTitle ? ` (focused window: "${focus.foregroundTitle}")` : "";
-          return { ok: false,
+          return { ok: false, noRetry: true,
             message: `Opened ${app}, but I could not verify ${app} is the focused window${fg}. Nothing was typed, so it cannot land in Kelik. Click ${app} once and ask again.`,
             verification: { verified: false,
               evidence: (focus && focus.verification && focus.verification.evidence)
@@ -2573,7 +2587,9 @@ async function executePlanInner(plan, deps = {}) {
       const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request,
         expectForeground: aliases, focusVerified: platform === "win32" },
         { ...deps, outcomeLoop: false });
-      if (!typed.ok) return fail(`Opened ${app}, but typing failed: ${typed.message}`);
+      if (!typed.ok) return { ok: false, noRetry: true,
+        message: `Opened ${app}, but typing failed: ${typed.message}`,
+        verification: typed.verification || { verified: false, evidence: "typing step failed; not retried, so no double-typed text" } };
       let windowText = null;
       try {
         windowText = typeof deps.readWindowText === "function"
@@ -2595,7 +2611,7 @@ async function executePlanInner(plan, deps = {}) {
               ? `foreground ${app} focus-verified before typing; window text read back via UIA contains the written text starting "${firstLine}"`
               : `window text read back via UIA contains exact typed text "${words}"` } };
       }
-      return { ok: false,
+      return { ok: false, noRetry: true,
         message: seen === null
           ? `Opened ${app} and typed, but I could not read the window text back to verify "${words}" landed. Not claiming done.`
           : `Opened ${app}, but the window text does not show "${words}". Not claiming done.`,
@@ -2639,7 +2655,7 @@ async function executePlanInner(plan, deps = {}) {
           const gate = workflow.inputGate({ kind: "key", key, context });
           if (gate.required && !deps.approved)
             return permissionResult(gate,
-              `"${key}" dabane se pehle tumhari ijazat chahiye — ${gate.reason} Abhi koi key nahi dabi.`,
+              `I need your permission before pressing "${key}" — ${gate.reason} No key has been pressed yet.`,
               workflow.approvalCard({ kind: "key",
                 category: gate.category, key }).card);
         }

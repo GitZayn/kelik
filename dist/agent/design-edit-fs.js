@@ -120,7 +120,7 @@ export function applyDesignEditToProject(dir, command) {
     if (!cmd) {
         return {
             ok: false, changed: {}, changedFiles: [], projectDir: dir,
-            message: "That is not a design change I understand yet. Try: hero bara karo, rang badlo, testimonials section add karo, font badlo, dark karo.",
+            message: "That is not a design change I understand yet. Try: make the hero bigger, change the colour, add a testimonials section, change the font, make it dark.",
             detail: "not a design-edit command",
         };
     }
@@ -237,13 +237,13 @@ function rebuildProject(dir, needle) {
         const preview = join(dir, "index.html");
         const compiled = build.pages.filter((pg) => pg.result.html).length;
         if (!compiled)
-            return { ok: true, note: ` Tabdeeli lag gayi hai, lekin is project ki saari files yahan nahi hain is liye preview rebuild nahi ho saka: ${preview}` };
+            return { ok: true, note: ` The change is in, but not all project files are here so the preview could not be rebuilt: ${preview}` };
         if (needle && !allHtml.includes(needle))
-            return { ok: false, note: ` Lekin "${needle}" rebuilt pages par nazar nahi aya — preview: ${preview}` };
-        return { ok: true, note: ` Website dobara ban gayi hai (${build.pages.length} pages), preview: ${preview}` };
+            return { ok: false, note: ` But "${needle}" did not appear in the rebuilt pages — preview: ${preview}` };
+        return { ok: true, note: ` The website was rebuilt (${build.pages.length} pages), preview: ${preview}` };
     }
     catch (error) {
-        return { ok: false, note: ` Rebuild nahi ho saka (${String(error?.message || error)}).` };
+        return { ok: false, note: ` The rebuild did not work (${String(error?.message || error)}).` };
     }
 }
 //# sourceMappingURL=design-edit-fs.js.map

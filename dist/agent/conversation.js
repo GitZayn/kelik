@@ -92,15 +92,16 @@ export function conversationReply(text, turns) {
     const script = isUrduScript(t);
     const pick = (arr) => arr[[...low].reduce((a, c) => a + c.charCodeAt(0), 0) % arr.length];
     if (script) {
+        // English-only replies, whatever language the user writes in.
         if (/شکریہ|مہربانی/.test(t))
-            return "کوئی بات نہیں، خوشی ہوئی مدد کر کے۔ اور بتائیں، کیا کرنا ہے؟";
+            return "Anytime! Glad that helped. Anything else?";
         if (/اداس|تھک|پریشان|بور/.test(t))
-            return "اوہ، سن کر افسوس ہوا۔ تھوڑا آرام کریں، میں یہیں ہوں — بتائیں کیا ہوا؟";
+            return "I'm sorry you're feeling low. Rest a bit — I'm here. Tell me what happened.";
         if (/خوش|مزہ|بہت اچھا/.test(t))
-            return "واہ، یہ سن کر خوشی ہوئی! بتائیں، کیا خاص ہوا آج؟";
+            return "That's lovely to hear! What made today good?";
         if (/لطیفہ|مذاق/.test(t))
-            return pick(JOKES_UR);
-        return "جی، میں سن رہا ہوں۔ اور بتائیں، کیا چل رہا ہے؟";
+            return pick(JOKES_EN);
+        return "I'm listening — tell me more. How has your day been?";
     }
     if (/\b(kahan se aye|kahan sy aye|kahan se ho|kidhar se aye|where are you from|tumhari umar|how old are you|kahan rehte ho|where do you live|insan ho|are you human|kis ne banaya|who made you)\b/i.test(low))
         return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main kisi sheher se nahi aya, main software hun — tumhare PC par desktop app mein rehta hun aur Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I'm software, living in the desktop app on your PC, running on Kelik Mini.";

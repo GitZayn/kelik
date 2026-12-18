@@ -72,7 +72,7 @@ export function parseDesignEditCommand(rawIn) {
     // Undo — "undo karo", "wapas kar do", "undo that change".
     if (/\b(undo|wapas kar do|wapas karo|pehle jaisa kar do)\b/.test(t)
         && !/\blight\b/.test(t))
-        return { kind: "undo", urdu: urdu || /wapas|pehle/.test(t), raw };
+        return { kind: "undo", urdu: false, raw };
     // Price — "price £38 se £40 kar do", "change the price from
     // £38 to £40", "single lesson price £40 kar do".
     const prices = [...t.matchAll(/£\s?(\d+(?:\.\d{1,2})?)/g)].map((m) => `£${m[1]}`);

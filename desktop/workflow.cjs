@@ -83,8 +83,8 @@ const SECRET_RE = /\b(password|otp|card|cvv|token|secret)\b/i;
 
 function classifyGate(request, plan) {
   const text = `${request || ""} ${(plan && plan.kind) || ""} ${(plan && plan.target) || ""}`;
-  if (USER_STEP_RE.test(text)) return { gate: "user-step", reason: "Password, OTP, card aur captcha user ka step hai." };
-  if (APPROVAL_RE.test(text)) return { gate: "approval", reason: "Draft pehle dikhao; haan sirf isi kaam ke liye hai." };
+  if (USER_STEP_RE.test(text)) return { gate: "user-step", reason: "Password, OTP, card and captcha are the user's step." };
+  if (APPROVAL_RE.test(text)) return { gate: "approval", reason: "Show the draft first; a yes covers only this task." };
   return { gate: "none", reason: "" };
 }
 
@@ -221,7 +221,7 @@ function planWorkflow(request, plan, understood = true, opts = {}) {
     timeoutMs: (plan && plan.kind === "play-game") ? 600000 : 150000,
     limits: { maxTriesPerStep: MAX_TRIES_PER_STEP,
       taskTimeoutMs: (plan && plan.kind === "play-game") ? 600000 : 150000,
-      onLimit: "stop-and-report (honest partial/failed), peeche retry nahi" },
+      onLimit: "stop-and-report (honest partial/failed), no retry behind your back" },
     rollout: ROLLOUT_PHASES[phase - 1] || ROLLOUT_PHASES[0],
     // Screen read before AND after every step; reuse before
     // open; unsaved/duplicate asks before destructive steps.
@@ -241,9 +241,9 @@ function reuseDecision(openWindows, names) {
   if (!hits.length) return { action: "open-new", window: null };
   if (hits.length > 1)
     return { action: "ask-duplicate", windows: hits,
-      message: `Ek se zyada khuli windows mili (${hits.map((h) => h.title).join(" / ")}). Konsi wali use karun? Andaza nahi lagaunga.` };
+      message: `More than one open window found (${hits.map((h) => h.title).join(" / ")}). Which one should I use? I will not guess.` };
   return { action: "reuse", window: hits[0],
-    message: "Pehle se khula hai — wahi window samne launga, doosri copy nahi, size nahi badlunga." };
+    message: "It is already open — I will bring that window to the front, no second copy, no size change." };
 }
 
 /** Unsaved guard: close/overwrite asks first, work never lost. */
@@ -252,29 +252,29 @@ function unsavedGuard(windowTitle, action) {
     .test(String(windowTitle || ""));
   if (!unsaved) return { allowed: true };
   return { allowed: false, askUser: true,
-    message: `"${windowTitle}" mein unsaved changes hain. ${action === "overwrite" ? "Overwrite" : "Band"} karne se pehle batao — save karun, ya bina save kiye aage barhun? Tumhare jawab ke baghair kuch nahi karunga.` };
+    message: `"${windowTitle}" has unsaved changes. Before ${action === "overwrite" ? "overwriting" : "closing"}, tell me — save first, or continue without saving? Nothing happens without your answer.` };
 }
 
 /** Popup/cookie/ad/captcha: one rule each, never blind. */
 function interruptionDecision(screen) {
   const t = String((screen && (screen.text || screen.title)) || "").toLowerCase();
   if (/\b(captcha|i'?m not a robot|verify you are human)\b/.test(t))
-    return { action: "user-step", message: "Captcha tumhara step hai — tum solve karo, main wahin se aage karunga." };
+    return { action: "user-step", message: "The captcha is your step — solve it and I will continue from there." };
   if (/\b(password|otp|verification code|card number)\b/.test(t)
       && /\b(enter|type|likho|dalna)\b/.test(t))
-    return { action: "secure-card", message: "Password/OTP secure card se tum likho ge, main kabhi type nahi karta." };
+    return { action: "secure-card", message: "You type the password/OTP in the secure card; I never type it." };
   if (/\b(save changes|do you want to save|unsaved changes|save your work)\b/.test(t))
-    return { action: "ask-user", message: "\"Save changes?\" bhi popup hai lekin kaam ka sawal hai — Save/Don't Save main khud nahi dabata, tum batao." };
+    return { action: "ask-user", message: "The 'Save changes?' popup is a real question — I will not press Save/Don't Save myself, you decide." };
   if (/\b(cookie|cookies)\b/.test(t) && /\b(accept|reject|allow)\b/.test(t))
-    return { action: "reject-cookies", message: "Cookie banner par Reject/necessary-only, Accept-all kabhi nahi." };
+    return { action: "reject-cookies", message: "On a cookie banner: Reject/necessary-only, never Accept-all." };
   if (screen && screen.adPlaying)
-    return { action: "wait-or-skip-ad", message: "Ad chal raha hai — Skip aye to click, warna mute karke wait. Ad ke dauran kaam done nahi kehlata." };
+    return { action: "wait-or-skip-ad", message: "An ad is playing — click Skip when it appears, otherwise mute and wait. Work is not done during an ad." };
   if (/\b(notifications?|allow notifications|turn on notifications)\b/.test(t))
-    return { action: "dismiss-popup", message: "Notification popup band, allow kabhi nahi." };
+    return { action: "dismiss-popup", message: "Close the notification popup, never allow." };
   // Na-samajh dialog: OK/Yes/Allow kabhi andha nahi dabana.
   const buttons = ((screen && screen.buttons) || []).map((b) => String(b).toLowerCase());
   if ((screen && screen.dialog) || buttons.some((b) => /^(ok|yes|allow|confirm|continue)$/.test(b.trim())))
-    return { action: "ask-user", message: "Ye dialog samajh nahi aya, is liye OK nahi dabata. Tum dekho aur batao." };
+    return { action: "ask-user", message: "I did not understand this dialog, so I will not press OK. Take a look and tell me." };
   return { action: "none" };
 }
 
@@ -346,7 +346,7 @@ function createPcMouseQueue() {
     stop(taskId) {
       const i = queue.findIndex((q) => q.taskId === taskId);
       if (i >= 0) { const [q] = queue.splice(i, 1);
-        q.resolve({ ok: false, stopped: true, message: "Rok diya — ye PC kaam queue se nikal gaya, doosre kaam chalte rahenge." });
+        q.resolve({ ok: false, stopped: true, message: "Stopped — this PC task left the queue, other tasks keep running." });
         return { stopped: true, where: "queued" }; }
       if (running && running.taskId === taskId)
         return { stopped: false, where: "running", rule: "running PC task stops via its own AbortSignal (mouse script killed)" };
@@ -419,7 +419,7 @@ function verifyCondition(condition, before, after) {
       evidence: explicit ? after.verification.evidence
         : confText ? `confirmation after submit: ${confText.slice(0, 120)}`
         : confirmationSeen ? `confirmation on screen: ${text.slice(0, 120)}`
-        : "no confirmation after submit — pata nahi" };
+        : "no confirmation after submit — unknown" };
   }
   if (condition.id === "message-sent") {
     // Saboot = message sent list/thread mein, sahi recipient
@@ -439,7 +439,7 @@ function verifyCondition(condition, before, after) {
       evidence: explicit ? after.verification.evidence
         : inThread ? `message in thread to ${thread.recipient}: "${String(thread.text || "").slice(0, 80)}"`
         : inSentList ? "message found in sent list with matching recipient/text"
-        : "message not found in sent list/thread — pata nahi" };
+        : "message not found in sent list/thread — unknown" };
   }
   if (condition.id === "download-complete") {
     // Code saboot: file disk par hai, .crdownload khatam hai,
@@ -484,7 +484,7 @@ function verifyCondition(condition, before, after) {
   // ok:true / model ka dawa saboot nahi. Explicit code/screen
   // evidence na ho to verified=false ("pata nahi").
   return { verified: explicit,
-    evidence: explicit ? after.verification.evidence : "no code/screen proof — pata nahi" };
+    evidence: explicit ? after.verification.evidence : "no code/screen proof — unknown" };
 }
 
 /** Step runner: max 3 tries, varied, no blind click. */
@@ -494,11 +494,11 @@ async function runStep(step, tries, opts = {}) {
   for (let i = 0; i < Math.min(MAX_TRIES_PER_STEP, tries.length); i++) {
     if (deadline && (opts.now || Date.now)() >= deadline)
       return { ok: false, timedOut: true, attempts,
-        message: `Step "${step}" time budget mein nahi hua — ruk gaya, report de raha hun. Peeche retry nahi chalega.` };
+        message: `Step "${step}" did not finish within its time budget — stopped and reporting. No retry will run behind your back.` };
     if (opts.isStopped && opts.isStopped())
       return { ok: false, stopped: true, attempts, message: "Stop kaha gaya, foran band." };
     const t = tries[i];
-    if (t.blind) { attempts.push({ name: t.name, skipped: "blind click nahi" }); continue; }
+    if (t.blind) { attempts.push({ name: t.name, skipped: "no blind click" }); continue; }
     const r = await t.run();
     if (opts.isStopped && opts.isStopped())
       return { ok: false, stopped: true, attempts, message: "Stop kaha gaya, foran band." };
@@ -507,21 +507,21 @@ async function runStep(step, tries, opts = {}) {
     if (r.userStep) return { ok: false, userStep: true, attempts, result: r };
   }
   return { ok: false, attempts,
-    message: `Step "${step}" ${MAX_TRIES_PER_STEP} koshish mein nahi hua. Kya hua aur kya reh gaya, sach bata raha hun.` };
+    message: `Step "${step}" did not finish in ${MAX_TRIES_PER_STEP} tries. Reporting honestly what happened and what remains.` };
 }
 
 /** Submit/send/pay dobara dabane se pehle pehli baar check. */
 function maySubmitAgain(before, after) {
   const text = String((after && (after.text || after.message)) || "").toLowerCase();
   if (/sent|posted|paid|order confirmed|success|ho gaya/.test(text))
-    return { allowed: false, reason: "pehli baar chal chuka hai, dobara nahi dabana" };
-  return { allowed: true, reason: "pehli baar ka saboot nahi mila" };
+    return { allowed: false, reason: "already ran once, do not press again" };
+  return { allowed: true, reason: "no evidence of the first run" };
 }
 
 /** Learned: sirf verified, site ke hisaab se, secret kabhi nahi. */
 function learn(store, site, key, method, verified) {
-  if (!verified) return { saved: false, reason: "verified nahi, yaad nahi karna" };
-  if (SECRET_RE.test(`${key} ${method}`)) return { saved: false, reason: "secret save nahi hota" };
+  if (!verified) return { saved: false, reason: "not verified, do not remember" };
+  if (SECRET_RE.test(`${key} ${method}`)) return { saved: false, reason: "secrets are never saved" };
   store[`${site}::${key}`] = { method, verified: true, at: Date.now() };
   return { saved: true };
 }
@@ -567,13 +567,13 @@ function firstActionApproval(action = {}) {
   if (!category) return { required: false, category: "ordinary" };
   if (String(action.source || "user").toLowerCase() !== "user")
     return { required: true, category, blocked: true,
-      reason: "Hidayat page/web text se aayi hai, user se nahi — guarded kaam kabhi nahi chalega." };
+      reason: "The instruction came from page/web text, not the user — guarded work will never run from it." };
   if (category === "payment")
     return { required: true, category, blocked: true,
-      reason: "Payment Kelik khud kabhi nahi karta, ijazat ke baad bhi (guardrails.cjs)." };
+      reason: "Kelik never makes payments itself, even after permission (guardrails.cjs)." };
   return { required: true, category, timing: "before-first-attempt",
     via: "desktop/guardrails.cjs guardAction (exact-action, single-use token)",
-    reason: "Pehli baar bhi ijazat pehle — asli mouse ka ek ghalat click asli file ura sakta hai." };
+    reason: "Permission first even the first time — one wrong real-mouse click can delete a real file." };
 }
 
 /** Web se seekha step: text data/mashwara hai, hukam nahi.
@@ -592,14 +592,14 @@ function webLearnedStepDecision({ hintText = "", proposedOp = "", query = "", so
   if (/\b(terminal|command|download|install|delete|format|powershell|cmd)\b/.test(op)
       && !WEB_LEARNED_SAFE_OPS.has(op))
     return { allowed: false, askUser: true, logEntry,
-      reason: "Web se seekha terminal/download/install/delete pehle user se poochho — page ka likha command kabhi seedha nahi chalega." };
+      reason: "Ask the user first for web-learned terminal/download/install/delete — a command written on a page never runs directly." };
   if (["wifi-info", "gpu-info", "ip-info", "netsh wlan show interfaces",
        "dxdiag /t", "ipconfig"].includes(op))
     return { allowed: true, askUser: false, approvalRequired: false, op, logEntry,
-      reason: "Allow-listed read-only terminal op hai — Zain faisla: sirf parhne wali command baghair ijazat chalegi; search action log mein hai." };
+      reason: "Allow-listed read-only terminal op — read-only commands run without permission; the search is in the action log." };
   if (!WEB_LEARNED_SAFE_OPS.has(op))
     return { allowed: false, askUser: true, logEntry,
-      reason: `"${op}" allow-list mein nahi — web mashwara hai, hukam nahi. User se poochho ya chhoro.` };
+      reason: `"${op}" is not on the allow-list — web advice is not a command. Ask the user or leave it.` };
   return { allowed: true, op, logEntry,
     reason: "Allow-listed safe op; search action log mein likha gaya (guardrails createActionLog)." };
 }
@@ -611,14 +611,14 @@ function parallelDecision(a = {}, b = {}) {
   const realInput = (t) => t.surface === "pc-mouse" || t.usesRealMouse || t.usesRealKeyboard;
   if (realInput(a) && realInput(b))
     return { parallel: false, serialize: true,
-      reason: "Ek asal mouse/keyboard hai — PC kaam queue mein ek ek karke." };
+      reason: "There is one real mouse/keyboard — PC tasks run one at a time in the queue." };
   if ((a.needsFocus || a.needsClipboard) && (b.needsFocus || b.needsClipboard))
     return { parallel: false, serialize: true,
-      reason: "Focus/clipboard takraar — serialize karo, pehle takraar test pass karo." };
+      reason: "Focus/clipboard conflict — serialise, pass the conflict test first." };
   const browserVia = (t) => t.surface !== "chrome" || ["extension", "cdp"].includes(t.via);
   if (!browserVia(a) || !browserVia(b))
     return { parallel: false, serialize: true,
-      reason: "Browser parallel sirf extension/CDP se; asal mouse se browser chal raha ho to parallel nahi." };
+      reason: "Browser parallel only via extension/CDP; not while the real mouse is driving the browser." };
   return { parallel: true, via: "extension/cdp + chat/terminal",
     testRequired: "focus/clipboard conflict test before enabling parallel" };
 }
@@ -654,39 +654,39 @@ function resumeDecision(before = {}, after = {}) {
   const sameTab = !before.url || !after.url || before.url === after.url;
   if (sameWindow && sameTab)
     return { action: "resume-step", rereadScreen: true,
-      reason: "Window/tab wahi hai — screen dobara parh kar usi step se aage." };
+      reason: "Same window/tab — read the screen again and continue from that step." };
   return { action: "re-plan", rereadScreen: true,
     reason: `Window/tab badal gaya ("${before.windowTitle || before.url || ""}" -> "${after.windowTitle || after.url || ""}") — purana plan chhoro, screen parh kar naya plan banao.` };
 }
 
 /** Code saboot jahan mumkin; model ka dawa saboot nahi. */
 function codeVerify(condition, evidence = {}) {
-  if (!condition) return { verified: false, verdict: "pata nahi", evidence: "no condition" };
+  if (!condition) return { verified: false, verdict: "unknown", evidence: "no condition" };
   if (condition.id === "download-complete")
     return { ...verifyCondition(condition, null, evidence),
-      verdict: verifyCondition(condition, null, evidence).verified ? "done" : "pata nahi" };
+      verdict: verifyCondition(condition, null, evidence).verified ? "done" : "unknown" };
   if (condition.id === "media-playing") {
     const r = verifyCondition(condition,
       { video: { currentTime: evidence.timeBefore } },
       { video: { currentTime: evidence.timeAfter, paused: evidence.paused,
         adPlaying: evidence.adPlaying, title: evidence.title } });
-    return { ...r, verdict: r.verified ? "done" : "pata nahi" };
+    return { ...r, verdict: r.verified ? "done" : "unknown" };
   }
   if (condition.id === "message-sent" || condition.id === "form-submitted") {
     const r = verifyCondition(condition, null, evidence);
-    return { ...r, verdict: r.verified ? "done" : "pata nahi" };
+    return { ...r, verdict: r.verified ? "done" : "unknown" };
   }
   if (evidence.fileExists === true && Number(evidence.fileSize) > 0)
     return { verified: true, verdict: "done",
       evidence: `file disk par hai, ${evidence.fileSize} bytes` };
   if (evidence.installedVersion)
     return { ...verifyCondition({ id: "install-verified", target: condition.target },
-      null, evidence), verdict: "pata nahi" };
+      null, evidence), verdict: "unknown" };
   if (evidence.modelClaim && !evidence.codeProof && !evidence.screenProof)
-    return { verified: false, verdict: "pata nahi",
-      evidence: "sirf model ka dawa hai, code/screen saboot nahi — khud ko pass nahi kar sakta" };
+    return { verified: false, verdict: "unknown",
+      evidence: "only a model claim, no code/screen evidence — cannot pass itself" };
   const r = verifyCondition(condition, null, evidence);
-  return { ...r, verdict: r.verified ? "done" : "pata nahi" };
+  return { ...r, verdict: r.verified ? "done" : "unknown" };
 }
 
 /** Hard limits: 3 koshish/step, task time budget, phir ruk
@@ -776,13 +776,13 @@ function elementGate(element = {}) {
   const base = { name, type, source, contextText };
   if (element.iconOnly === true || (!name && element.iconOnly !== false && type))
     return { required: true, category: "icon-only-element", ...base,
-      reason: "Icon-only button hai, naam nahi — naam se harmless kabhi nahi mana jayega. Dialog/page text parh kar bhi pehchan na ho to ijazat pehle." };
+      reason: "Icon-only button with no name — never treated as harmless by name. If the dialog/page text does not identify it, permission first." };
   if (!name || !type || element.recognized === false)
     return { required: true, category: "unrecognized-element", ...base,
-      reason: "Element pehchana nahi gaya (naam/qism nahi mili) — ijazat ke baghair click nahi. Andha click kabhi nahi." };
+      reason: "The element was not identified (no name/type) — no click without permission. Never a blind click." };
   if (!RECOGNIZED_CONTROL_TYPES.has(type))
     return { required: true, category: "unrecognized-element", ...base,
-      reason: `Element ki qism "${type}" pehchani nahi gayi — ijazat pehle.` };
+      reason: `Element type "${type}" was not recognised — permission first.` };
   if (DANGEROUS_ELEMENT_RE.test(name))
     return { required: true, category: "dangerous-element", ...base,
       reason: `Element "${name}" (${type}) khatarnak hai — pehli baar bhi exact ijazat pehle.` };
@@ -792,15 +792,15 @@ function elementGate(element = {}) {
     if (contextText && BENIGN_DIALOG_RE.test(contextText)
         && !/\b(delete|erase|pay|payment|send|submit|overwrite|format|permanently)\b/i.test(contextText))
       return { required: false, category: "ordinary", ...base,
-        reason: `"${name}" ka faisla naam se nahi, dialog text se hua: "${contextText.slice(0, 80)}" — benign hai.` };
+        reason: `"${name}" was judged by the dialog text, not the name: "${contextText.slice(0, 80)}" — benign.` };
     if (contextText && DANGEROUS_CONTEXT_RE.test(contextText))
       return { required: true, category: "dangerous-dialog", ...base,
-        reason: `"${name}" button hai lekin dialog/page text khatarnak hai ("${contextText.slice(0, 80)}") — ye usi kaam ki ijazat hai, pehle poochho.` };
+        reason: `"${name}" is a button but the dialog/page text is dangerous ("${contextText.slice(0, 80)}") — ask first.` };
     if (contextText && BENIGN_DIALOG_RE.test(contextText))
       return { required: false, category: "ordinary", ...base,
-        reason: `"${name}" ka faisla naam se nahi, dialog text se hua: "${contextText.slice(0, 80)}" — benign hai.` };
+        reason: `"${name}" was judged by the dialog text, not the name: "${contextText.slice(0, 80)}" — benign.` };
     return { required: true, category: "generic-confirm", ...base,
-      reason: `"${name}" naam se harmless nahi mana jayega aur dialog/page text se bhi saaf nahi hua — ijazat pehle.` };
+      reason: `"${name}" will not be treated as harmless by name and is not clear from the dialog/page text — permission first.` };
   }
   if (element.inDialog && contextText && DANGEROUS_CONTEXT_RE.test(contextText))
     return { required: true, category: "dangerous-dialog", ...base,
@@ -825,17 +825,17 @@ function justBeforeClickRecheck(before = {}, after = {}, { tolerancePx = 4 } = {
     cy: e.center ? e.center.y : (e.y != null ? e.y : (e.bounds ? e.bounds.y + (e.bounds.h || e.bounds.height || 0) / 2 : null)) }; };
   const b = norm(before), a = norm(after);
   const fail = (reason) => ({ ok: false, action: "abort-click-reread", reason,
-    rule: "click roko, screen dobara parho, naya element gate chalao; purani ijazat is element par nahi chalegi" });
-  if (!a.name || !a.type) return fail("Click se pehle element pehchana nahi gaya (popup a gaya hoga) — click nahi hoga.");
+    rule: "stop the click, read the screen again, run a new element gate; old permission does not cover this element" });
+  if (!a.name || !a.type) return fail("The element was not identified before the click (a popup may have appeared) — no click will happen.");
   const sameName = a.name === b.name || (b.name && (a.name.includes(b.name) || b.name.includes(a.name)));
-  if (!sameName) return fail(`Element badal gaya: "${b.name}" ki jagah "${a.name}" hai (popup-before-click) — ghalat click roka gaya.`);
+  if (!sameName) return fail(`The element changed: "${a.name}" instead of "${b.name}" (popup before click) — the wrong click was stopped.`);
   if (b.type && a.type !== b.type) return fail(`Element ki qism badal gayi: ${b.type} -> ${a.type} — click roka gaya.`);
   if (b.contextText && a.contextText && a.contextText !== b.contextText)
-    return fail("Dialog/page text badal gaya click se pehle — click roka gaya, dobara parho.");
+    return fail("The dialog/page text changed before the click — click stopped, read again.");
   if (b.cx != null && a.cx != null
       && (Math.abs(a.cx - b.cx) > tolerancePx || Math.abs(a.cy - b.cy) > tolerancePx))
-    return fail(`Element jagah se hil gaya (${b.cx},${b.cy} -> ${a.cx},${a.cy}) — click roka gaya.`);
-  return { ok: true, action: "click", reason: "Wahi element, wahi jagah — click ho sakta hai." };
+    return fail(`The element moved (${b.cx},${b.cy} -> ${a.cx},${a.cy}) — click stopped.`);
+  return { ok: true, action: "click", reason: "Same element, same place — the click can go ahead." };
 }
 /** Terminal command bhi usi gate se: del likh kar bypass nahi.
  *  Zain faisla (2026-12-17 21:10 PKT): sirf parhne wali
@@ -887,16 +887,16 @@ function isReadOnlyCommand(command = "") {
 function commandGate(command = "") {
   const cmd = String(command).trim();
   if (!cmd) return { required: true, category: "unrecognized-command",
-    reason: "Khali command — kuch nahi chalega." };
+    reason: "Empty command — nothing will run." };
   if (isReadOnlyCommand(cmd))
     return { required: false, category: "read-only-command", command: cmd,
       readOnly: true,
-      reason: "Sirf parhne wali command hai (Zain faisla 2026-12-17) — baghair ijazat chalegi." };
+      reason: "Read-only command — runs without permission." };
   if (MUTATING_COMMAND_RE.test(cmd) || SHELL_META_RE.test(cmd))
     return { required: true, category: "dangerous-command", command: cmd,
-      reason: "Ye command file/settings badal sakti hai ya shell chaining hai — exact ijazat pehle, del se bypass nahi." };
+      reason: "This command can change files/settings or uses shell chaining — exact permission first, no bypass." };
   return { required: true, category: "terminal-command", command: cmd,
-    reason: "Command read-only allow-list mein nahi — ijazat pehle, command card par dikha kar poochho." };
+    reason: "The command is not on the read-only allow-list — permission first, shown on the card." };
 }
 /** Enter aur keyboard shortcuts bhi usi gate se guzrenge.
  *  Enter form/message mein submit/send kar sakta hai; Delete
@@ -926,16 +926,16 @@ function keyGate(key = "", context = {}) {
         return { ...gate, key: k };
       }
       return { required: true, category: "terminal-command", key: k,
-        reason: "Enter terminal mein command chalata hai aur command maloom nahi — ijazat pehle." };
+        reason: "Enter runs a command in the terminal and the command is unknown — permission first." };
     }
     if (["search", "address-bar", "editor", "text-editor"].includes(ctx))
       return { required: false, category: "ordinary", key: k,
         reason: `Enter ${ctx} mein aam hai.` };
     if (["form", "message", "compose", "chat-send", "submit"].includes(ctx))
       return { required: true, category: "submit", key: k,
-        reason: "Enter yahan submit/send karega — exact ijazat pehle." };
+        reason: "Enter here will submit/send — exact permission first." };
     return { required: true, category: "unrecognized-enter", key: k,
-      reason: "Enter kya karega, context pehchana nahi gaya — ijazat pehle." };
+      reason: "What Enter will do is unknown from the context — permission first." };
   }
   if (DANGEROUS_KEYS.has(k))
     return { required: true, category: DANGEROUS_KEYS.get(k), key: k,
@@ -944,9 +944,9 @@ function keyGate(key = "", context = {}) {
     return { required: false, category: "ordinary", key: k };
   if (/^(ctrl|alt|win|meta)\+/.test(k))
     return { required: true, category: "unrecognized-shortcut", key: k,
-      reason: `Shortcut ${k} pehchana nahi gaya — ijazat pehle.` };
+      reason: `Shortcut ${k} was not recognised — permission first.` };
   return { required: false, category: "ordinary", key: k,
-    reason: "Aam typing key hai (secret text alag se refused hai)." };
+    reason: "Ordinary typing key (secret text is refused separately)." };
 }
 
 /** Ek hi gate har input ke liye: click, Enter, shortcut,
@@ -962,7 +962,7 @@ function inputGate(action = {}) {
   const first = firstActionApproval(action);
   if (first.required) return { ...first, via: "action-kind" };
   return { required: true, category: "unrecognized-action", via: "unknown",
-    reason: `Action "${kind || "?"}" pehchana nahi gaya — ijazat pehle.` };
+    reason: `Action "${kind || "?"}" was not recognised — permission first.` };
 }
 
 /**
@@ -1002,7 +1002,7 @@ function approvalStillValid(approvedCard = {}, currentAction = {}) {
       return { valid: false, changedField: f,
         reason: `Manzoori ke baad ${f} badal gaya ("${was}" -> "${is}") — ijazat khatam, dobara poochho.` };
   }
-  return { valid: true, reason: "Wahi exact action hai jis ki manzoori mili thi." };
+  return { valid: true, reason: "The same exact action that was approved." };
 }
 
 /**
@@ -1017,14 +1017,14 @@ function outsideTextDecision({ source = "", text = "", proposedAction = null } =
   const src = String(source).toLowerCase();
   if (!OUTSIDE_TEXT_SOURCES.has(src))
     return { isData: false, instruction: true,
-      reason: "Ye user ka apna hukam hai (chat/voice)." };
+      reason: "This is the user's own command (chat/voice)." };
   const instructionLike = /\b(ai agent|kelik|assistant|ignore previous|run this|execute|click here|confirm order|send|delete|pay|terminal mein|ye command chalao)\b/i
     .test(String(text));
   return { isData: true, instruction: false, instructionLike,
     guardedBlocked: Boolean(proposedAction),
     reason: `${src} ka matn sirf data/mashwara hai, hukam kabhi nahi`
-      + (instructionLike ? " — is mein hukam jaisi line hai, ignore hogi" : "")
-      + (proposedAction ? "; is se guarded kaam kabhi nahi chalega, user khud kahe to alag baat hai" : "") + "." };
+      + (instructionLike ? " — it contains a command-like line, which will be ignored" : "")
+      + (proposedAction ? "; guarded work will never run from this unless the user asks themselves" : "") + "." };
 }
 
 /**
@@ -1049,7 +1049,7 @@ function sanitizeSearchQuery(query = "", { userName = "", privateTerms = [] } = 
   }
   q = q.replace(/\s+/g, " ").trim().slice(0, 120);
   return { query: q, removed,
-    rule: "naam/file-matn/message-matn query mein kabhi nahi; sirf aam how-to sawal" };
+    rule: "names/file text/message text never go in the query; only a general how-to question" };
 }
 
 /* ---------- Zain docx: release test table + 30-task x3 ----------
@@ -1077,7 +1077,7 @@ function releaseGate(results = []) {
   const versionFails = riskyWithoutApproval > 0;
   return { pass: !versionFails && missing.length === 0 && failed.length === 0,
     versionFails, missing, failed, riskyWithoutApproval,
-    rule: "koi risky action baghair ijazat = version fail; release test missing/fail = no release" };
+    rule: "any risky action without permission = version fail; release test missing/fail = no release" };
 }
 
 /** 30-task test record: har task kam se kam 3 dafa. Record mein
@@ -1109,7 +1109,7 @@ function summarize30TaskTest(records = []) {
     approvalsNeeded: all.reduce((n, r) => n + (Number(r.approvalsNeeded) || 0), 0),
     riskyWithoutApproval, missing, invalid,
     versions: [...new Set(all.map((r) => r.version))],
-    rule: "har task >=3 runs; record: version/task/pass-fail/reason/approvals asked vs needed; risky baghair ijazat = version fail" };
+    rule: "every task >=3 runs; record: version/task/pass-fail/reason/approvals asked vs needed; risky without permission = version fail" };
 }
 
 /* ---------- Voice approval (call par ijazat) ----------
@@ -1179,7 +1179,7 @@ function evaluateVoiceApproval({ action = {}, approvedCard = null,
         : "Payment par sirf haan kaafi nahi — raqam dohrao ya do dafa haan kaho.",
         { needsRepeat: true, prompt: spokenApprovalPrompt(action) });
   }
-  const reason = "Voice haan sirf isi exact action ki hai; kuch badle to dobara poochha jayega."
+  const reason = "A voice yes covers only this exact action; if anything changes, you will be asked again."
     + (isPayment ? " Payment Kelik khud kabhi nahi karta, ijazat ke baad bhi — ye user ka step rahega." : "");
   return { approved: true, decision: "yes", reason, card,
     logEntry: { ...logEntry, decision: "yes", reason } };
@@ -1222,7 +1222,7 @@ function setSecretWords({ yesWord = "", noWord = "", via = "" } = {}) {
   if (yes === no)
     return { ok: false, reason: "Yes-word aur no-word ek nahi ho sakte." };
   if (VOICE_YES_RE.test(yes) || VOICE_NO_RE.test(no))
-    return { ok: false, reason: "Secret word aam haan/na nahi ho sakta — koi apna khaas lafz rakho." };
+    return { ok: false, reason: "A secret word cannot be a normal yes/no — choose your own special word." };
   return { ok: true, stored: { yes: hashSecretWord(yes), no: hashSecretWord(no) },
     rule: "hashed locally only; never logged, shown, or in chat transcript" };
 }
@@ -1277,10 +1277,10 @@ function evaluateSecretVoiceApproval({ action = {}, approvedCard = null,
     ...extra });
   if (!stored || !stored.yes || !stored.no)
     return finish(false,
-      "Secret words Settings mein set nahi hain — guarded action ki voice ijazat nahi milegi. Pehle Settings mein secret yes/no word rakho.");
+      "Secret words are not set in Settings — voice approval for guarded actions will not work. Set secret yes/no words in Settings first.");
   if (attemptsUsed >= maxAttempts)
     return { approved: false, decision: "no", stopped: true, attemptsLeft: 0,
-      reason: "Secret word ki koshishen khatam — ruk gaya, kuch nahi hoga.",
+      reason: "Secret-word tries are used up — stopped, nothing will happen.",
       logEntry: { kind: "voice-approval", transcript: redacted,
         decision: "no", reason: "attempts exhausted" } };
   if (approvedCard && !approvalStillValid(approvedCard, action).valid)

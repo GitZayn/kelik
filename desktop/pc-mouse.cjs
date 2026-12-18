@@ -56,11 +56,11 @@ function elementGate(element = {}) {
   const base = { name, type, contextText };
   if (element.iconOnly === true || (!name && element.iconOnly !== false && type))
     return { required: true, category: "icon-only-element", ...base,
-      reason: "Icon-only button, naam nahi — naam se harmless kabhi nahi, ijazat pehle." };
+      reason: "Icon-only button with no name — never harmless by name, permission first." };
   if (!name || !type || element.recognized === false
       || !RECOGNIZED_CONTROL_TYPES.has(type))
     return { required: true, category: "unrecognized-element", ...base,
-      reason: "Element pehchana nahi gaya — ijazat ke baghair click nahi." };
+      reason: "The element was not identified — no click without permission." };
   if (GUARDED_LABEL_RE.test(name))
     return { required: true, category: "dangerous-element", ...base,
       reason: `Element "${name}" (${type}) khatarnak hai — exact ijazat pehle.` };
@@ -68,19 +68,19 @@ function elementGate(element = {}) {
     if (contextText && BENIGN_DIALOG_RE.test(contextText)
         && !/\b(delete|erase|pay|payment|send|submit|overwrite|format|permanently)\b/i.test(contextText))
       return { required: false, category: "ordinary", ...base,
-        reason: `"${name}" ka faisla naam se nahi, dialog text se hua: "${contextText.slice(0, 80)}" — benign hai.` };
+        reason: `"${name}" was judged by the dialog text, not the name: "${contextText.slice(0, 80)}" — benign.` };
     if (contextText && DANGEROUS_CONTEXT_RE.test(contextText))
       return { required: true, category: "dangerous-dialog", ...base,
-        reason: `"${name}" hai lekin dialog text khatarnak hai ("${contextText.slice(0, 80)}") — ijazat pehle.` };
+        reason: `"${name}" but the dialog text is dangerous ("${contextText.slice(0, 80)}") — permission first.` };
     if (contextText && BENIGN_DIALOG_RE.test(contextText))
       return { required: false, category: "ordinary", ...base,
-        reason: `"${name}" ka faisla dialog text se hua, naam se nahi — benign hai.` };
+        reason: `"${name}" was judged by the dialog text, not the name — benign.` };
     return { required: true, category: "generic-confirm", ...base,
-      reason: `"${name}" naam se harmless nahi aur dialog text se saaf nahi — ijazat pehle.` };
+      reason: `"${name}" is not harmless by name and not clear from the dialog text — permission first.` };
   }
   if (element.inDialog && contextText && DANGEROUS_CONTEXT_RE.test(contextText))
     return { required: true, category: "dangerous-dialog", ...base,
-      reason: "Dialog text khatarnak hai — is dialog ke button par ijazat pehle." };
+      reason: "The dialog text is dangerous — permission first for this dialog's button." };
   return { required: false, category: "ordinary", ...base };
 }
 /** Click se theek pehle recheck (local copy, canonical workflow). */
@@ -93,8 +93,8 @@ function justBeforeClickRecheck(before = {}, after = {}, { tolerancePx = 4 } = {
     cy: e.center ? e.center.y : (e.y != null ? e.y : (e.bounds ? e.bounds.y + (e.bounds.h || e.bounds.height || 0) / 2 : null)) }; };
   const b = norm(before), a = norm(after);
   const fail = (reason) => ({ ok: false, action: "abort-click-reread", reason,
-    rule: "click roko, screen dobara parho, naya gate; purani ijazat is element par nahi" });
-  if (!a.name || !a.type) return fail("Click se pehle element pehchana nahi gaya (popup?) — click nahi hoga.");
+    rule: "stop the click, read the screen again, new gate; old permission does not cover this element" });
+  if (!a.name || !a.type) return fail("The element was not identified before the click (a popup?) — no click will happen.");
   if (!(a.name === b.name || (b.name && (a.name.includes(b.name) || b.name.includes(a.name)))))
     return fail(`Element badal gaya: "${b.name}" ki jagah "${a.name}" (popup-before-click) — ghalat click roka.`);
   if (b.type && a.type !== b.type) return fail(`Qism badal gayi: ${b.type} -> ${a.type} — click roka.`);
@@ -155,16 +155,16 @@ function isReadOnlyCommand(command = "") {
 function commandGate(command = "") {
   const cmd = String(command).trim();
   if (!cmd) return { required: true, category: "unrecognized-command",
-    reason: "Khali command — kuch nahi chalega." };
+    reason: "Empty command — nothing will run." };
   if (isReadOnlyCommand(cmd))
     return { required: false, category: "read-only-command", command: cmd,
       readOnly: true,
-      reason: "Sirf parhne wali command hai (Zain faisla 2026-12-17) — baghair ijazat chalegi." };
+      reason: "Read-only command — runs without permission." };
   if (MUTATING_COMMAND_RE.test(cmd) || SHELL_META_RE.test(cmd))
     return { required: true, category: "dangerous-command", command: cmd,
-      reason: "Ye command file/settings badal sakti hai ya shell chaining hai — exact ijazat pehle, del se bypass nahi." };
+      reason: "This command can change files/settings or uses shell chaining — exact permission first, no bypass." };
   return { required: true, category: "terminal-command", command: cmd,
-    reason: "Command read-only allow-list mein nahi — ijazat pehle, command card par dikha kar poochho." };
+    reason: "The command is not on the read-only allow-list — permission first, shown on the card." };
 }
 function keyGate(key = "", context = {}) {
   const k = String(key).trim().toLowerCase().replace(/\s+/g, "");
@@ -173,14 +173,14 @@ function keyGate(key = "", context = {}) {
     if (["terminal", "terminal-readonly", "powershell", "cmd"].includes(ctx)) {
       if (context.command) return { ...commandGate(context.command), key: k };
       return { required: true, category: "terminal-command", key: k,
-        reason: "Enter terminal mein command chalata hai aur command maloom nahi — ijazat pehle." };
+        reason: "Enter runs a command in the terminal and the command is unknown — permission first." };
     }
     if (["search", "address-bar", "editor", "text-editor"].includes(ctx))
       return { required: false, category: "ordinary", key: k };
     return { required: true, key: k,
       category: ["form", "message", "compose", "chat-send", "submit"].includes(ctx)
         ? "submit" : "unrecognized-enter",
-      reason: "Enter yahan submit/send kar sakta hai ya context pehchana nahi — ijazat pehle." };
+      reason: "Enter here could submit/send, or the context is unknown — permission first." };
   }
   const dangerous = { delete: "delete", "shift+delete": "delete",
     "ctrl+x": "move", "ctrl+s": "overwrite", "ctrl+enter": "send",
@@ -192,7 +192,7 @@ function keyGate(key = "", context = {}) {
     return { required: false, category: "ordinary", key: k };
   if (/^(ctrl|alt|win|meta)\+/.test(k))
     return { required: true, category: "unrecognized-shortcut", key: k,
-      reason: `Shortcut ${k} pehchana nahi gaya — ijazat pehle.` };
+      reason: `Shortcut ${k} was not recognised — permission first.` };
   return { required: false, category: "ordinary", key: k };
 }
 
@@ -252,7 +252,7 @@ function runPs(deps, script, timeout = 20000) {
   });
 }
 
-const MOUSE_TYPE = "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'";
+const MOUSE_TYPE = "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class KelikMouse { [DllImport(\"user32.dll\")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out KelikPoint p); [DllImport(\"user32.dll\")] public static extern int GetSystemMetrics(int n); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint procId); } [StructLayout(LayoutKind.Sequential)] public struct KelikPoint { public int X; public int Y; }'";
 
 /**
  * Eased glide with takeover check: before every step the real
@@ -324,7 +324,7 @@ function listWindowsScript() {
 }
 function foregroundScript() {
   return mouseScript([
-    "$h = [KelikMouse]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [KelikMouse]::GetWindowText($h, $sb, 512) | Out-Null; Write-Output ('KELIK_FOREGROUND|' + $sb.ToString())",
+    "$h = [KelikMouse]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [KelikMouse]::GetWindowText($h, $sb, 512) | Out-Null; Write-Output ('KELIK_FOREGROUND|' + $sb.ToString()); $procId = [uint32]0; [KelikMouse]::GetWindowThreadProcessId($h, [ref]$procId) | Out-Null; $procName = ''; try { $procName = (Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch {}; Write-Output ('KELIK_FOREGROUND_PROCESS|' + $procName)",
   ]);
 }
 /** UIA: taskbar button / desktop icon by name — mouse opens it. */
@@ -380,6 +380,11 @@ function parseIcon(stdout) {
 function parseForeground(stdout) {
   const line = String(stdout || "").split(/\r?\n/).find((l) => l.startsWith("KELIK_FOREGROUND|"));
   return line ? line.slice("KELIK_FOREGROUND|".length).trim() : "";
+}
+function parseForegroundProcess(stdout) {
+  const line = String(stdout || "").split(/\r?\n/)
+    .find((l) => l.startsWith("KELIK_FOREGROUND_PROCESS|"));
+  return line ? line.slice("KELIK_FOREGROUND_PROCESS|".length).trim() : "";
 }
 
 
@@ -444,13 +449,13 @@ const wait = (ms, signalOrDeps) => new Promise((resolve) => {
 function takeoverResult(urdu) {
   return { ok: false, takeover: true, paused: true,
     message: urdu
-      ? "Tum ne mouse pakar liya, main wahin ruk gaya. Jab kaho ge, screen dobara parh kar wahin se aage karunga."
+      ? "You took the mouse, so I stopped there. When you say so, I will read the screen again and continue from there."
       : "You took the mouse, so I paused right there. Say the word and I'll re-read the screen and continue from that step.",
     verification: { verified: false, evidence: "user takeover detected mid-glide; buttons released, nothing clicked after" } };
 }
 function stoppedResult() {
   return { ok: false, stopped: true, cancelled: true,
-    message: "Rok diya — mouse wahin ruk gaya, aage kuch nahi kiya.",
+    message: "Stopped — the mouse stopped there, nothing more was done.",
     verification: { verified: false, evidence: "Stop killed the mouse script immediately" } };
 }
 
@@ -488,7 +493,7 @@ async function glideAndClick(deps, { x, y, fx, fy, click = 1, right = false, lab
         elementType: gate.type || "unknown", dialogText: gate.contextText || "" },
       message: gate.category === "dangerous-element" || gate.category === "dangerous-dialog"
         ? `"${gate.name}" (${gate.type}) par click karne se pehle tumhari ijazat chahiye — ye sirf isi ek click ke liye hogi.`
-        : "Is jagah ka element pehchana nahi gaya, is liye click se pehle tumhari ijazat chahiye. Andha click nahi karunga.",
+        : "The element at this spot was not identified, so I need your permission before clicking. I will not click blind.",
       verification: { verified: false,
         evidence: `element gate blocked click: ${gate.category} name="${gate.name}" type="${gate.type}" dialog="${gate.contextText || ""}"` } };
   // Glide pehle baghair click, phir click se THEEK pehle recheck:
@@ -497,7 +502,7 @@ async function glideAndClick(deps, { x, y, fx, fy, click = 1, right = false, lab
   const glide = await runMouse(deps, glideScript({ x, y, fx, fy, click: 0, right }));
   if (glide.result) return glide.result;
   if (!(glide.ok && /KELIK_MOUSE_DONE/.test(glide.stdout)))
-    return { ok: false, message: "Mouse nahi chala, kuch click nahi hua.",
+    return { ok: false, message: "The mouse did not move, nothing was clicked.",
       verification: { verified: false, evidence: (glide.stderr || glide.error || "mouse script failed").slice(0, 160) } };
   if (click && x != null && y != null && deps && deps.readElement !== false) {
     const after = await probeAt();
@@ -507,14 +512,14 @@ async function glideAndClick(deps, { x, y, fx, fy, click = 1, right = false, lab
         y: after && after.center ? after.center.y : y });
     if (!recheck.ok)
       return { ok: false, abortedBeforeClick: true, recheck,
-        message: "Click se pehle screen badal gayi, is liye click roka — ghalat button par click nahi hoga. Screen dobara parh kar bataunga.",
+        message: "The screen changed before the click, so I stopped it — no wrong-button click. I will read the screen again and tell you.",
         verification: { verified: false, evidence: `just-before-click recheck aborted: ${recheck.reason}` } };
     const afterGate = elementGate(after || {});
     if (afterGate.required && !(deps && deps.approved))
       return { ok: false, needsPermission: true, askUser: true, gate: afterGate,
         approvalCard: { elementName: afterGate.name || "(na-pehchana element)",
           elementType: afterGate.type || "unknown", dialogText: afterGate.contextText || "" },
-        message: "Click se pehle jo element aya us par ijazat chahiye — click roka gaya.",
+        message: "The element that appeared before the click needs permission — the click was stopped.",
         verification: { verified: false, evidence: `recheck element gate: ${afterGate.category}` } };
   }
   if (!click) return { ok: true, verification: { verified: true,
@@ -523,7 +528,7 @@ async function glideAndClick(deps, { x, y, fx, fy, click = 1, right = false, lab
   if (r.result) return r.result;
   return r.ok && /KELIK_MOUSE_DONE/.test(r.stdout)
     ? { ok: true, verification: { verified: true, evidence: "real PC mouse glided, just-before-click recheck same element same place, clicked" } }
-    : { ok: false, message: "Mouse nahi chala, kuch click nahi hua.",
+    : { ok: false, message: "The mouse did not move, nothing was clicked.",
         verification: { verified: false, evidence: (r.stderr || r.error || "mouse script failed").slice(0, 160) } };
 }
 
@@ -551,17 +556,38 @@ async function focusWindow(deps, win) {
 /** Foreground title really is the target app — and never
  *  Kelik itself (Zain PC 3.20.76: poem typed into Kelik's
  *  composer because Kelik was the foreground window). */
-function foregroundMatchesApp(title, names) {
+function foregroundMatchesApp(title, names, processName) {
   const t = String(title || "").trim().toLowerCase();
-  if (!t) return false;
+  const proc = String(processName || "").trim().toLowerCase()
+    .replace(/\.exe$/, "").replace(/\s+/g, "");
   const wants = (names || []).map((n) => String(n).toLowerCase()).filter(Boolean);
-  if (/\bkelik\b/.test(t) && !wants.includes("kelik")) return false;
-  return wants.some((want) => t.includes(want));
+  if (!wants.length) return false;
+  // Kelik itself is never the typing target (title OR process).
+  if ((/\bkelik\b/.test(t) || proc === "kelik") && !wants.includes("kelik"))
+    return false;
+  if (t && wants.some((want) => t.includes(want))) return true;
+  // Process proof (batch 78): Windows 11 Notepad's window can
+  // be titled just "Untitled" — the process name still proves
+  // which app is focused when the title does not.
+  if (!proc) return false;
+  const procAliases = { word: "winword", "microsoft word": "winword",
+    excel: "excel", "microsoft excel": "excel",
+    powerpoint: "powerpnt", "microsoft powerpoint": "powerpnt" };
+  return wants.some((want) => {
+    const flat = want.replace(/\s+/g, "");
+    return proc === flat || proc === procAliases[want]
+      || proc.includes(flat);
+  });
 }
-async function readForegroundTitle(deps) {
+async function readForeground(deps) {
   const fg = await runPs(deps, foregroundScript());
   if (fg.stopped) return null;
-  return parseForeground(fg.stdout);
+  return { title: parseForeground(fg.stdout),
+    process: parseForegroundProcess(fg.stdout) };
+}
+async function readForegroundTitle(deps) {
+  const fg = await readForeground(deps);
+  return fg === null ? null : fg.title;
 }
 /**
  * Focus-verify before typing: read the foreground window; if
@@ -574,12 +600,13 @@ async function readForegroundTitle(deps) {
  */
 async function ensureAppForeground(deps, names) {
   const wants = (names || []).filter(Boolean);
-  let title = await readForegroundTitle(deps);
-  if (title === null) return stoppedResult();
-  if (foregroundMatchesApp(title, wants))
+  let fg = await readForeground(deps);
+  if (fg === null) return stoppedResult();
+  let title = fg.title;
+  if (foregroundMatchesApp(title, wants, fg.process))
     return { ok: true, foregroundTitle: title,
       verification: { verified: true,
-        evidence: `foreground window "${title}" is the target app before typing` } };
+        evidence: `foreground window "${title}"${fg.process ? ` (process ${fg.process})` : ""} is the target app before typing` } };
   for (let attempt = 0; attempt < 2; attempt++) {
     const listed = await runPs(deps, listWindowsScript());
     if (listed.stopped) return stoppedResult();
@@ -588,12 +615,13 @@ async function ensureAppForeground(deps, names) {
     const focused = await focusWindow(deps, win);
     if (focused.takeover || focused.stopped) return focused;
     await wait(300, deps);
-    title = await readForegroundTitle(deps);
-    if (title === null) return stoppedResult();
-    if (foregroundMatchesApp(title, wants))
+    fg = await readForeground(deps);
+    if (fg === null) return stoppedResult();
+    title = fg.title;
+    if (foregroundMatchesApp(title, wants, fg.process))
       return { ok: true, foregroundTitle: title,
         verification: { verified: true,
-          evidence: `focused "${win.title}" with the mouse; foreground window "${title}" verified before typing` } };
+          evidence: `focused "${win.title}" with the mouse; foreground window "${title}"${fg.process ? ` (process ${fg.process})` : ""} verified before typing` } };
   }
   return { ok: false, foregroundTitle: title,
     message: `The focused window is "${title || "unknown"}", not the app to type in. Nothing was typed.`,
@@ -621,7 +649,7 @@ async function openAppWithMouse(deps, { name, aliases = [], launch, waitMs = 120
     if (!focused.ok) return { ...focused, reused: true, via: "reuse-focus" };
     return { ok: true, reused: true,
       message: say(`${name} was already open — reusing the same window, I brought it to the front with the mouse, no second copy, size unchanged.`,
-        `${name} pehle se khula tha — mouse se wahi window samne le aya, doosri copy nahi kholi, size bhi nahi badla.`),
+        `${name} was already open — I brought that window to the front with the mouse, opened no second copy, and did not change its size.`),
       verification: { verified: focused.verification.verified,
         evidence: `reused open window "${open.title}"; ${focused.verification.evidence}` } };
   }
@@ -690,7 +718,7 @@ function typeScript(text, expectNames) {
   ];
   if (wants.length) {
     lines.push(`$expect = @(${wants.map(psQuote).join(",")})`);
-    lines.push("function Test-KelikFocus { $h = [KelikMouse]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [KelikMouse]::GetWindowText($h, $sb, 512) | Out-Null; $t = $sb.ToString().ToLower(); if ($t -match '\\bkelik\\b') { return $sb.ToString() }; foreach ($w in $expect) { if ($t.Contains($w)) { return $null } }; return $sb.ToString() }");
+    lines.push("function Test-KelikFocus { $h = [KelikMouse]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [KelikMouse]::GetWindowText($h, $sb, 512) | Out-Null; $t = $sb.ToString().ToLower(); $procId = [uint32]0; [KelikMouse]::GetWindowThreadProcessId($h, [ref]$procId) | Out-Null; $proc = ''; try { $proc = (Get-Process -Id $procId -ErrorAction Stop).ProcessName.ToLower() } catch {}; if ($t -match '\\bkelik\\b' -or $proc -eq 'kelik') { return $sb.ToString() }; foreach ($w in $expect) { if ($t.Contains($w)) { return $null }; $flat = $w.Replace(' ',''); if ($proc -and ($proc -eq $flat -or $proc.Contains($flat))) { return $null } }; return $sb.ToString() }");
   }
   lines.push("foreach ($ch in $text.ToCharArray()) { $c = New-Object KelikPoint; [KelikMouse]::GetCursorPos([ref]$c) | Out-Null; if ([Math]::Abs($c.X - $start.X) -gt 14 -or [Math]::Abs($c.Y - $start.Y) -gt 14) { Release-KelikButtons; Write-Output 'KELIK_USER_TAKEOVER'; exit 3 }; "
     + (wants.length ? "$wrong = Test-KelikFocus; if ($null -ne $wrong) { Write-Output ('KELIK_WRONG_FOCUS|' + $wrong + '|' + $typed); exit 4 }; " : "")
@@ -769,7 +797,7 @@ async function pressKey(deps, key, context = {}) {
   const sendKeys = sendKeysForKey(key);
   if (!sendKeys)
     return { ok: false,
-      message: `"${key}" Windows-key shortcut hai — ye key main sahi tareeke se nahi daba sakta, is liye kuch nahi dabaya.`,
+      message: `"${key}" is a Windows-key shortcut — I cannot press that key reliably, so nothing was pressed.`,
       verification: { verified: false, evidence: "Windows-key shortcut has no SendKeys form; nothing pressed" } };
   const script = mouseScript([
     "Add-Type -AssemblyName System.Windows.Forms",
@@ -780,7 +808,7 @@ async function pressKey(deps, key, context = {}) {
   if (r.result) return r.result;
   return r.ok && /KELIK_KEY_DONE/.test(r.stdout)
     ? { ok: true, verification: { verified: true, evidence: `key ${key} pressed after gate check` } }
-    : { ok: false, message: "Key nahi dabi.", verification: { verified: false, evidence: "key script failed" } };
+    : { ok: false, message: "The key was not pressed.", verification: { verified: false, evidence: "key script failed" } };
 }
 
 /** Is this click a PC task (not Chrome/Kelik Browser)? */
@@ -813,7 +841,7 @@ async function clickNamedOnPc(deps, label) {
       verification: focused.verification };
   }
   return { ok: false,
-    message: `Screen par "${label}" nahi mila, is liye kuch click nahi kiya. Naam sahi batao ya wo window khol do.`,
+    message: `"${label}" was not found on screen, so nothing was clicked. Tell me the exact name or open that window.`,
     verification: { verified: false, evidence: "named PC element not found on screen; no blind click" } };
 }
 
@@ -864,7 +892,7 @@ module.exports = {
   SECRET_RE, GUARDED_LABEL_RE, psEncoded, runPs, glideScript,
   testMouseScript, findWindowScript, listWindowsScript,
   foregroundScript, findIconScript, parseWindows, parseIcon,
-  parseForeground, unsavedFromTitle, findOpenWindow,
+  parseForeground, parseForegroundProcess, unsavedFromTitle, findOpenWindow,
   glideAndClick, focusWindow, ensureAppForeground,
   readForegroundTitle, foregroundMatchesApp,
   openAppWithMouse, typeScript,

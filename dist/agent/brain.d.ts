@@ -2,7 +2,8 @@
  * Kelik real agent brain (3.20.41).
  *
  * Not shortcuts: a chosen model (Gemini/Groq free keys, OpenAI,
- * Claude, OpenRouter, Ollama local, or any OpenAI-compatible
+ * Claude, OpenRouter, Ollama local, Loyal 6GB local (text-only,
+ * on the user's own PC via patched llama.cpp), or any OpenAI-compatible
  * endpoint) is the brain. Kelik is the hands and eyes:
  *
  *   goal -> screenshot -> model thinks -> ONE action
@@ -80,6 +81,8 @@ export interface ModelConfig {
     apiKey: string;
     baseUrl: string;
 }
+/** Local brains that need no API key: the model runs on this PC. */
+export declare const LOCAL_PROVIDERS: ReadonlySet<string>;
 /** Resolve Settings -> model config, or null when no brain is set up. */
 export declare function modelConfig(settings: KelikSettings): ModelConfig | null;
 export declare const NO_MODEL_MESSAGE = "I need a little more setup for that kind of task. Open Settings, add a free model key, and save. Then ask me again and I will look at your screen and do it step by step.";

@@ -97,7 +97,7 @@ async function flushQueue(sync, token, fetchImpl) {
   if (sync.paused) return { status: "paused", uploaded: 0, pending: sync.queue.length };
   if (!sync.queue.length) return { status: "empty", uploaded: 0, pending: 0 };
   if (!token) {
-    sync.lastError = "Kelik account token nahi hai — login/token do, tabhi upload hoga. Data pending hai, gaya nahi.";
+    sync.lastError = "No Kelik account token — log in first, only then will it upload. Data is pending, not sent.";
     return { status: "no-login", uploaded: 0, pending: sync.queue.length, error: sync.lastError };
   }
   const headers = { "content-type": "application/json",
@@ -120,7 +120,7 @@ async function flushQueue(sync, token, fetchImpl) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
       const accepted = Math.min(batch.length, Number(data.accepted) || 0);
-      if (!accepted) throw new Error("Server ne koi item accept nahi kiya.");
+      if (!accepted) throw new Error("The server accepted no items.");
       sync.uploadedHashes = [...(sync.uploadedHashes || []),
         ...batch.slice(0, accepted).map((q) => q.id)].slice(-1000);
       sync.queue.splice(0, accepted);
@@ -132,8 +132,8 @@ async function flushQueue(sync, token, fetchImpl) {
     sync.lastError = "";
     return { status: "uploaded", uploaded: uploadedNow, pending: sync.queue.length };
   } catch (err) {
-    sync.lastError = "Upload nahi hua (" + (err && err.message ? err.message : err) +
-      ") — data pending hai, online/login theek hote hi khud jayega.";
+    sync.lastError = "Upload did not happen (" + (err && err.message ? err.message : err) +
+      ") — data is pending and will go by itself once online/login is fixed.";
     return { status: "pending", uploaded: 0, pending: sync.queue.length, error: sync.lastError };
   }
 }
@@ -144,8 +144,8 @@ function syncStatus(sync, hasToken) {
     pending: (sync.queue || []).length, uploaded: sync.uploaded || 0,
     lastSyncAt: sync.lastSyncAt || null, lastError: sync.lastError || "",
     hasToken: !!hasToken,
-    note: "Sirf text labels/actions/boli hui lines jati hain. Raw video, frames, audio, password kabhi nahi. " +
-          "Toggle OFF ho to kuch bhi online nahi jata; manual export hamesha available hai.",
+    note: "Only text labels/actions/spoken lines are sent. Raw video, frames, audio and passwords never. " +
+          "With the toggle OFF nothing goes online; manual export is always available.",
   };
 }
 

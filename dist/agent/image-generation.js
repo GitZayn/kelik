@@ -165,7 +165,7 @@ export const NO_IMAGE_GEN_MESSAGE = "I can't make an image right now — the sma
 export const NO_IMAGE_GEN_MESSAGE_UR = "Main abhi tasveer nahi bana sakta — chhota offline model tasveer nahi banata. " +
     "Tasveer banane ke liye internet ke saath ya to Settings mein Gemini ya OpenAI ki key lagao, " +
     "ya Kelik account mein login karo (phir online model tasveer banayega).";
-const userUrdu = (s) => /[\u0600-\u06FF]|\b(tasveer|banao|bana do|chahiye|karo|hai|nahi|mera|meri)\b/i.test(s);
+const userUrdu = (_s) => false; // English-only replies
 /** Save a generated image on this PC; returns the file path. */
 export function saveGeneratedImage(dir, image, prompt, now = Date.now()) {
     mkdirSync(dir, { recursive: true });

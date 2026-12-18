@@ -465,38 +465,38 @@ async function play2048StepByStep(adapter, opts = {}) {
   const narrate = opts.narrate || adapter.narrate || (() => {});
   const steps = [];
   let moves = 0, unchanged = 0, lastBoard = null, lastScore = null;
-  narrate("2048 game khul gaya hai — board parh kar chaal chal raha hun.");
+  narrate("The 2048 game is open — reading the board and making moves.");
   for (let turn = 0; turn < maxMoves; turn++) {
     if (opts.shouldStop && opts.shouldStop()) {
       return { ok: true, stopped: true, moves, score: lastScore, maxTile: lastBoard ? maxTile(lastBoard) : 0,
-        message: `Ruk gaya. ${moves} chaal chali, score ${lastScore ?? "?"}, sab se bara tile ${lastBoard ? maxTile(lastBoard) : "?"}.`, steps };
+        message: `Stopped. ${moves} moves played, score ${lastScore ?? "?"}, biggest tile ${lastBoard ? maxTile(lastBoard) : "?"}.`, steps };
     }
     const read = await adapter.readBoard();
     if (!read || !Array.isArray(read.tiles) || !read.tiles.length) {
       return { ok: false, moves, score: lastScore, maxTile: 0, steps,
-        message: "Page par 2048 ka board nahi mila, is liye koi chaal nahi chali. Game wala page khula hai ya nahi, check kar lo." };
+        message: "No 2048 board found on the page, so no move was played. Check the game page is open." };
     }
     const detection = scoreBoardDetection(read);
     if (detection.confidence < 0.6) {
       return { ok: false, moves, score: lastScore, maxTile: 0, steps, detection,
         message: read.controls && read.controls.canvas && !read.tiles.length
-          ? "Ye game canvas par hai, board ke number DOM mein nahi mil rahe, is liye main andaza laga kar chaal nahi chalunga. Screenshot/vision wala board parhna abhi is game ke liye pakka nahi hai."
-          : `Board pakka nahi parh saka (confidence ${Math.round(detection.confidence * 100)}%: ${detection.reason}), is liye koi chaal nahi chali. 2048 wala page khol kar phir bolo.` };
+          ? "This game is on canvas and the board numbers are not in the DOM, so I will not move by guessing. Screenshot/vision board reading is not reliable for this game yet."
+          : `I could not read the board reliably (confidence ${Math.round(detection.confidence * 100)}%: ${detection.reason}), so no move was played. Open the 2048 page and ask again.` };
     }
     const board = boardFromTiles(read.tiles);
     lastBoard = board;
     if (typeof read.score === "number") lastScore = read.score;
     if (read.won || hasWon(board)) {
-      narrate("2048 tile ban gaya!");
+      narrate("The 2048 tile is made!");
       if (!opts.keepPlayingAfterWin) {
         return { ok: true, won: true, moves, score: lastScore, maxTile: maxTile(board), steps,
-          message: `Jeet gaya! 2048 tile ban gaya. ${moves} chaal, score ${lastScore ?? "?"}.` };
+          message: `Won! The 2048 tile is made. ${moves} moves, score ${lastScore ?? "?"}.` };
       }
     }
     const choice = chooseMove(board, opts);
     if (!choice || read.over) {
       return { ok: true, gameOver: true, moves, score: lastScore, maxTile: maxTile(board), steps,
-        message: `Game khatam. ${moves} chaal chali, score ${lastScore ?? "?"}, sab se bara tile ${maxTile(board)}.` };
+        message: `Game over. ${moves} moves played, score ${lastScore ?? "?"}, biggest tile ${maxTile(board)}.` };
     }
     // Control inference: arrow keys first; if the board does
     // not respond, WASD, then on-page direction buttons, then
@@ -513,7 +513,7 @@ async function play2048StepByStep(adapter, opts = {}) {
     const afterBoard = after && after.tiles ? boardFromTiles(after.tiles) : null;
     const changed = afterBoard ? boardKey(afterBoard) !== boardKey(board) : false;
     steps.push({ action: "key", dir: choice.dir, verified: changed,
-      narration: `${choice.dir} — board ${changed ? "badla" : "nahi badla"}` });
+      narration: `${choice.dir} — board ${changed ? "changed" : "did not change"}` });
     if (after && typeof after.score === "number") lastScore = after.score;
     if (!changed) {
       unchanged++;
@@ -527,19 +527,19 @@ async function play2048StepByStep(adapter, opts = {}) {
       if (canTry && unchanged === 1) {
         opts._control = nextControl; unchanged = 0;
         steps.push({ action: "control-switch", verified: false,
-          narration: `board nahi badla, ab ${nextControl} try kar raha hun` });
+          narration: `the board did not change, now trying ${nextControl}` });
         continue;
       }
       if (unchanged >= 2) {
         return { ok: false, moves, score: lastScore, maxTile: maxTile(board), steps,
-          message: `Arrow key dabane par board nahi badla (${moves} chaal ke baad ruk gaya). Score ${lastScore ?? "?"}, sab se bara tile ${maxTile(board)}. Page par click karke game ko focus karna parega.` };
+          message: `The board did not change on the arrow key (stopped after ${moves} moves). Score ${lastScore ?? "?"}, biggest tile ${maxTile(board)}. Click the page to focus the game.` };
       }
       await sleep(delay);
     } else unchanged = 0;
-    if (moves % 50 === 0) narrate(`${moves} chaal ho gayi, score ${lastScore ?? "?"}, bara tile ${maxTile(lastBoard)}.`);
+    if (moves % 50 === 0) narrate(`${moves} moves played, score ${lastScore ?? "?"}, biggest tile ${maxTile(lastBoard)}.`);
   }
   return { ok: true, moves, score: lastScore, maxTile: lastBoard ? maxTile(lastBoard) : 0, steps,
-    message: `${moves} chaal chali, score ${lastScore ?? "?"}, sab se bara tile ${lastBoard ? maxTile(lastBoard) : "?"}. Aage khelna hai to phir bolo.` };
+    message: `${moves} moves played, score ${lastScore ?? "?"}, biggest tile ${lastBoard ? maxTile(lastBoard) : "?"}. Ask again to keep playing.` };
 }
 
 module.exports = {

@@ -1711,7 +1711,7 @@ function attachSecureCard(result, surface) {
     authForm: result.authForm,
   });
   if (!issued) return { ...result, secureCard: false,
-    message: `${result.message} Secure card nahi de saka kyunke page ki site confirm nahi hui — login page khula rakh kar dobara bolo, password kahin nahi bhara.` };
+    message: `${result.message} I could not show the secure card because the page site was not confirmed — keep the login page open and ask again; no password was filled anywhere.` };
   return { ...result, secureCardRequest: issued };
 }
 

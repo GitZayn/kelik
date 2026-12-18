@@ -271,7 +271,7 @@ async function runOutcomeLoop({ goal, initialPlan, execute, observe, maxSteps = 
   }
   return { ...(last || { ok: false }), ok: false, partial: history.some((h) => h.ok),
     outcomeComplete: false, outcomeSteps: history,
-    message: "Step limit tak gaya, goal abhi poora verify nahi hua — aadha kaam done claim nahi karunga.",
+    message: "I reached the step limit and the goal is not fully verified yet — I will not claim half-done work as done.",
     verification: { verified: false, evidence: `outcome loop hit ${maxSteps} steps without verified completion` } };
 }
 

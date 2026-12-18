@@ -459,7 +459,7 @@ function createExtensionBridge(options = {}) {
     // Cancelled task: its commands never reach Chrome again.
     const signal = cmd && cmd.__signal;
     if (signal && signal.aborted)
-      return Promise.resolve({ ok: false, cancelled: true, error: "Task cancelled — naya kaam shuru hai." });
+      return Promise.resolve({ ok: false, cancelled: true, error: "Task cancelled — a new task has started." });
     const { __signal, ...wire } = cmd || {};
     // Test seam: an injected sender stands in for the paired
     // extension (sandbox proof, never a real Chrome claim).
@@ -486,7 +486,7 @@ function createExtensionBridge(options = {}) {
       // command from the queue (or stops waiting on the one
       // already sent) instead of letting it act later.
       if (signal && typeof signal.addEventListener === "function") {
-        entry.onAbort = () => settle({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+        entry.onAbort = () => settle({ ok: false, cancelled: true, error: "Task cancelled — stopped." });
         signal.addEventListener("abort", entry.onAbort, { once: true });
       }
       queue.push(entry);
@@ -507,11 +507,11 @@ function createExtensionBridge(options = {}) {
         dropped += 1;
         if (waiting.has(entry.id)) wasWaiting = true;
         if (typeof entry.settle === "function")
-          entry.settle({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+          entry.settle({ ok: false, cancelled: true, error: "Task cancelled — stopped." });
         else {
           const qi = queue.indexOf(entry); if (qi >= 0) queue.splice(qi, 1);
           waiting.delete(entry.id); clearTimeout(entry.timer);
-          entry.resolve({ ok: false, cancelled: true, error: "Task cancelled — rok diya hai." });
+          entry.resolve({ ok: false, cancelled: true, error: "Task cancelled — stopped." });
         }
       }
     }
@@ -546,7 +546,7 @@ function createExtensionBridge(options = {}) {
    */
   async function act(cmd) {
     if (cmd.__signal && cmd.__signal.aborted)
-      return { ok: false, cancelled: true, verified: false, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+      return { ok: false, cancelled: true, verified: false, message: "Stopped — a new task has started, so I will not repeat the old one." };
     // Consent/captcha boundaries (3.20.51): never silently accept
     // marketing/tracking consent; captcha is always the user's.
     if (cmd.type === "click" && !cmd.consentConfirmed
@@ -647,7 +647,7 @@ function createExtensionBridge(options = {}) {
       if (!r || r.ok === false && !r.fieldsFound)
         return { ok: false, verified: false, ...(r || {}),
           message: /unknown kelik command/i.test(String((r && r.error) || ""))
-            ? "Chrome extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karke dobara bolo. Kuch type nahi kiya."
+            ? "The Chrome extension is out of date — reload Kelik at chrome://extensions, then reload the page and ask again. Nothing was typed."
             : ((r && r.error) || "I could not fill that form in your Chrome. Nothing was typed.") };
       const filled = Array.isArray(r.filled) ? r.filled : [];
       const missing = Array.isArray(r.missing) ? r.missing : [];
@@ -707,12 +707,12 @@ function createExtensionBridge(options = {}) {
         signupForm: Boolean(r && r.signupForm),
         ambiguous: Boolean(r && r.ambiguous),
         message: r && r.originMismatch
-          ? "Page badal gaya hai — secure card jis site ke liye tha, ye wo site nahi hai, is liye password kahin nahi bhara. Login page par wapas ja kar dobara bolo."
+          ? "The page changed — this is not the site the secure card was for, so the password was not filled anywhere. Go back to the login page and ask again."
           : r && r.signupForm
-          ? "Ye sign-up form hai — naya password secure card se nahi bharta, tum khud site par likho. Kuch nahi bhara."
+          ? "This is a sign-up form — a new password never goes through the secure card; type it yourself on the site. Nothing was filled."
           : r && r.ambiguous
-          ? "Page par ek se zyada password field hain aur highlight wala confirm nahi hua, is liye main ne kahin password nahi bhara. Login field par click karke dobara bolo."
-          : (r && r.error) || "Password field nahi mila your Chrome mein. Login page khula ho to dobara bhejo." };
+          ? "There is more than one password field on the page and the highlighted one was not confirmed, so I filled nothing. Click the login field and ask again."
+          : (r && r.error) || "I could not find the password field in your Chrome. Keep the login page open and send it again." };
       let nextStep = "";
       let resumeState;
       if (r.submitted) {
@@ -727,24 +727,24 @@ function createExtensionBridge(options = {}) {
         else if (snap && !stepBrowser.looksLikeLogin(snap)) nextStep = "signed-in";
       }
       const nextMessages = {
-        "two-factor": "Password bhar kar sign in kar diya hai — ab two-factor verification aa gayi hai. Code tum khud likho ya phone par Yes dabao, phir continue kehna, main wahin se resume karunga.",
-        passkey: "Password bhar kar sign in kar diya hai — ab passkey screen hai, ye step tumhara hai. Complete karke continue kehna, main wahin se resume karunga.",
-        captcha: "Password bhar kar sign in kar diya hai — ab captcha aa gaya hai. Puzzle tum khud solve karo, phir continue kehna, main wahin page se resume karunga.",
-        chooser: "Password bhar kar sign in kar diya hai — ab account chooser hai. Kaunsa account use karun, email bata do.",
-        "password-again": "Password bhar kar sign in try kiya, lekin password page phir aa gaya hai — site ne password qabool nahi kiya lagta hai. Screen par jo likha hai wo dekho, phir dobara bolo.",
-        "signed-in": "Password bhar kar sign in kar diya hai in your Chrome — login page chala gaya hai, tum sign in lag rahe ho.",
+        "two-factor": "I filled your password and signed in — now there is two-factor verification. Type the code yourself or tap Yes on your phone, then say continue and I will resume from there.",
+        passkey: "I filled your password and signed in — now there is a passkey screen, and that step is yours. Complete it, then say continue and I will resume from there.",
+        captcha: "I filled your password and signed in — now there is a captcha. Solve the puzzle yourself, then say continue and I will resume from that page.",
+        chooser: "I filled your password and signed in — now there is an account chooser. Tell me which account to use.",
+        "password-again": "I filled your password and tried to sign in, but the password page came back — the site seems not to have accepted it. Check what the screen says, then ask again.",
+        "signed-in": "I filled your password and signed in in your Chrome — the login page is gone, so you look signed in.",
       };
       return { ok: true, filled: true, submitted: Boolean(r.submitted),
         found: true, verified: true, nextStep: nextStep || undefined,
         resumeState, askUser: Boolean(resumeState),
         message: nextMessages[nextStep]
           || (r.submitted
-            ? "Password bhar kar sign in try kar diya hai in your Chrome — result screen par dekho."
-            : "Password field mein bhar diya hai in your Chrome. Login nahi dabaya.") };
+            ? "I filled your password and tried to sign in in your Chrome — check the result on screen."
+            : "I filled the password field in your Chrome. I did not press Login.") };
     }
     const r = await command(cmd);
     const cleanErr = /unknown kelik command/i.test(String((r && r.error) || ""))
-      ? "Chrome extension purani hai — chrome://extensions mein Kelik Reload karo, phir page reload karke dobara bolo. Kuch type nahi kiya."
+      ? "The Chrome extension is out of date — reload Kelik at chrome://extensions, then reload the page and ask again. Nothing was typed."
       : (r && r.error);
     return r.ok ? { ...r, message: r.message || "Done in your Chrome." } : { ...r, message: cleanErr || "That did not work in Chrome." };
   }
@@ -775,7 +775,7 @@ function createExtensionBridge(options = {}) {
     const task = plan.__task || options2.task || null;
     const signal = task ? task.signal : null;
     if (signal && signal.aborted)
-      return { ok: false, cancelled: true, message: "Rok diya — naya kaam shuru hai, purana wala dobara nahi karunga." };
+      return { ok: false, cancelled: true, message: "Stopped — a new task has started, so I will not repeat the old one." };
     let freshTabPending = !explicitCurrentTab && !useOpenedTab;
     const actOwn = (cmd) => {
       const freshTab = Boolean(freshTabPending && cmd.type === "open-url");
@@ -1377,7 +1377,7 @@ function createExtensionBridge(options = {}) {
     return { ...st, ok: listening,
       message: !listening
         ? "Kelik could not start the Chrome bridge (port busy). Close any other Kelik window, then press Repair again."
-        : st.needsExtensionUpdate ? "Extension purani hai: Chrome mein chrome://extensions kholo, Developer mode on, Kelik extension par Reload dabao, phir page reload karo — cursor aa jayega. Pairing saved hai, naya code nahi chahiye."
+        : st.needsExtensionUpdate ? "The extension is out of date: open chrome://extensions in Chrome, turn on Developer mode, press Reload on the Kelik extension, then reload the page — the cursor will appear. Pairing is saved, no new code needed."
         : st.connected ? "Chrome is connected. Pairing is saved — it survives restart and update."
         : st.paired ? "Pairing is saved. Open your Chrome (Kelik extension enabled) and it reconnects by itself — no new code needed."
         : "Chrome is not paired yet. Make a pairing code and type it into the Kelik extension popup in Chrome." };

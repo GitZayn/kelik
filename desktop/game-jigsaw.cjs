@@ -439,7 +439,7 @@ async function playJigsawStepByStep(adapter, opts = {}) {
   steps.push({ action: "detect", ...detection });
   if (!detection.isJigsaw) {
     return { ok: false, placed: 0, total: 0, steps,
-      message: "Page par jigsaw puzzle saaf nazar nahi aya, is liye ruk gaya. Puzzle khol kar phir bolo." };
+      message: "No clear jigsaw puzzle on the page, so I stopped. Open the puzzle and ask again." };
   }
   const state = await adapter.readState();
   if (!state || !state.reference || !Array.isArray(state.pieces) || !state.pieces.length) {
@@ -453,7 +453,7 @@ async function playJigsawStepByStep(adapter, opts = {}) {
     if (opts.shouldStop && opts.shouldStop()) {
       const pr = session.progress();
       return { ok: true, stopped: true, ...pr, moves, failures, steps,
-        message: `Ruk gaya. ${pr.placed}/${pr.total} pieces lag gaye thay.` };
+        message: `Stopped. ${pr.placed}/${pr.total} pieces were placed.` };
     }
     const next = session.nextPlacement();
     if (!next) break;
@@ -471,7 +471,7 @@ async function playJigsawStepByStep(adapter, opts = {}) {
     if (!locked) failures++;
     steps.push({ action: "drag", pieceId: next.pieceId, col: next.col, row: next.row,
       kind: next.kind, confidence: next.confidence, verified: locked,
-      narration: `Piece ${next.pieceId} -> (${next.col},${next.row}) ${next.kind}, confidence ${next.confidence}: ${locked ? "lock ho gaya" : "nahi laga, ye jodi dobara nahi try hogi"}` });
+      narration: `Piece ${next.pieceId} -> (${next.col},${next.row}) ${next.kind}, confidence ${next.confidence}: ${locked ? "locked" : "did not fit, this pairing will not be tried again"}` });
     narrate(steps[steps.length - 1].narration);
   }
   const pr = session.progress();
@@ -479,21 +479,21 @@ async function playJigsawStepByStep(adapter, opts = {}) {
   const done = pr.placed >= pr.total && pr.total > 0;
   return { ok: done || pr.placed > 0, done, ...pr, moves, failures, stuck, steps,
     message: done
-      ? `Puzzle mukammal! ${pr.placed}/${pr.total} pieces lag gaye, ${failures} galat koshishen huin.`
-      : `${pr.placed}/${pr.total} pieces lag gaye (${pr.percent}%). ${stuck.length ? `${stuck.length} pieces saaf match nahi hue, un par zor nahi lagaya.` : "Aage khelna hai to phir bolo."}` };
+      ? `Puzzle complete! ${pr.placed}/${pr.total} pieces placed, ${failures} wrong tries.`
+      : `${pr.placed}/${pr.total} pieces placed (${pr.percent}%). ${stuck.length ? `${stuck.length} pieces did not match clearly, so I did not force them.` : "Ask again to keep playing."}` };
 }
 
 /* ---------------- transfer lessons ---------------- */
 
 const TRANSFER_LESSONS = [
-  { skill: "visual-matching", lesson: "Crop ko reference ke har cell se mila kar score do; sirf rang nahi, texture grid bhi.", transfersTo: "screenshot mein button/icon dhundna, duplicate photo pehchanna" },
-  { skill: "global-assignment", lesson: "Hungarian assignment: do items ek hi target claim nahi kar sakte.", transfersTo: "cards ko columns mein, files ko folders mein, tasks ko logon mein baantna" },
-  { skill: "spatial-planning", lesson: "Corners pehle, phir edges, phir interior — pakki jagah se shuru karo.", transfersTo: "form ke pakke fields pehle, mushkil fields baad mein" },
-  { skill: "drag-drop-precision", lesson: "Press, smoothstep eased moves, centre par release, phir verify.", transfersTo: "kanban card drag, file drag, slider set karna" },
-  { skill: "zoom-scroll", lesson: "Tray scroll/zoom karke har piece ko view mein lao, phir drag karo; chhupa item andaze se nahi uthao.", transfersTo: "lambi list mein item dhundna, chhota text zoom karke parhna" },
-  { skill: "failed-placement-recovery", lesson: "Fail hui jodi hamesha ke liye exclude; baaki dobara assign; attempts cap.", transfersTo: "galat click ke baad doosra tareeka, ek hi galti dobara nahi" },
-  { skill: "progress-verification", lesson: "Har drag ke baad progress count check; barha to lock, nahi to seekho.", transfersTo: "har browser step ke baad screen verify, false-done zero" },
-  { skill: "confidence-honesty", lesson: "Confidence kam ho to ruk kar batao; purchases/ads kabhi nahi.", transfersTo: "uncertain page par guessed click nahi, user se poochho" },
+  { skill: "visual-matching", lesson: "Score the crop against every reference cell; not just colour, texture grid too.", transfersTo: "finding a button/icon in a screenshot, recognising duplicate photos" },
+  { skill: "global-assignment", lesson: "Hungarian assignment: two items cannot claim the same target.", transfersTo: "assigning cards to columns, files to folders, tasks to people" },
+  { skill: "spatial-planning", lesson: "Corners first, then edges, then interior — start from certain places.", transfersTo: "certain form fields first, hard fields later" },
+  { skill: "drag-drop-precision", lesson: "Press, smoothstep eased moves, release at the centre, then verify.", transfersTo: "kanban card drag, file drag, setting a slider" },
+  { skill: "zoom-scroll", lesson: "Scroll/zoom the tray to bring each piece into view, then drag; never pick a hidden item by guessing.", transfersTo: "finding an item in a long list, zooming small text to read it" },
+  { skill: "failed-placement-recovery", lesson: "Exclude a failed pairing for good; reassign the rest; cap attempts.", transfersTo: "another way after a wrong click, never the same mistake twice" },
+  { skill: "progress-verification", lesson: "Check the progress count after every drag; if it rose it locked, otherwise learn.", transfersTo: "verify the screen after every browser step, zero false-done" },
+  { skill: "confidence-honesty", lesson: "If confidence is low, stop and say so; never purchases/ads.", transfersTo: "no guessed click on an uncertain page, ask the user" },
 ];
 
 module.exports = {

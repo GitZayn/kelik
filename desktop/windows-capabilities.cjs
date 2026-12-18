@@ -188,9 +188,9 @@ const CAPABILITIES = [
   "category": "Apps",
   "operation": "Startup apps list",
   "intentExamples": "startup par kya chalta hai",
-  "method": "Win32_StartupCommand",
+  "method": "Win32_StartupCommand read-only list + per-app keep/usually-safe/check-first advice; safe-to-turn-off checked online via hidden backend search (generic query, app names never leave the PC); search failure = partial, no skill",
   "permission": "none",
-  "verification": "names read",
+  "verification": "startup names read (not running programs); online half sourced or partial",
   "risk": "low",
   "status": "implemented"
  },

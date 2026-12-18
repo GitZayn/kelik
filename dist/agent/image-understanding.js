@@ -82,13 +82,15 @@ export const IMAGE_PROMPT = (question) => `You are Kelik, reading an image the u
     `Then, under "Text in the image:", transcribe ALL visible text exactly as written (OCR), line by line; if there is no text, write "No text in the image." ` +
     `Do not identify people by name; describe people only in general terms. ` +
     `If something is unclear, say so instead of guessing. ` +
-    `Reply in the same language style as the user's question (Roman Urdu/English mix is fine). ` +
+    `Reply in English only, whatever language the user writes in. ` +
     `User's question: ${question.trim() || "What is in this image? Read any text in it."}`;
 /** Providers/models that can actually see. Text-only brains are skipped honestly. */
 export function brainCanSee(cfg) {
     const name = cfg.name.toLowerCase();
     if (cfg.provider === "gemini" || cfg.provider === "anthropic")
         return true;
+    if (cfg.provider === "loyal")
+        return false; // Loyal 6GB is text-only — never claim it saw an image.
     if (cfg.provider === "ollama")
         return /vision|llava|moondream|qwen.*vl|minicpm/.test(name);
     if (cfg.provider === "groq")
@@ -203,8 +205,7 @@ export async function describeImage(settings, image, question, options = {}) {
     catch { /* clean message below */ }
     return {
         ok: false, route: "none",
-        answer: /[\u0600-\u06FF]|\b(tasveer|parho|kya dikh|batao|hai|nahi)\b/i.test(question)
-            ? NO_VISION_MESSAGE_UR : NO_VISION_MESSAGE,
+        answer: NO_VISION_MESSAGE,
     };
 }
 //# sourceMappingURL=image-understanding.js.map

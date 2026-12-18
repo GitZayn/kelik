@@ -30,7 +30,7 @@ function createTaskManager() {
       ok: false,
       cancelled: true,
       taskId: task ? task.id : null,
-      message: message || "Ye kaam rok diya hai — doosra kaam apni tab mein chalta rahega.",
+      message: message || "Stopped this task — other tasks keep running in their own tab.",
       verification: { verified: false, evidence: "task cancelled by Stop/timeout; other parallel tasks untouched" },
     };
   }
