@@ -59,7 +59,7 @@ export interface McpClientOptions {
 
 let rpcId = 1;
 const INIT = { protocolVersion: "2025-03-26", capabilities: {},
-  clientInfo: { name: "Kelik", version: "3.20.80" } };
+  clientInfo: { name: "Kelik", version: "3.20.79" } };
 
 export class McpAuthError extends Error {
   resourceMetadata?: string;
