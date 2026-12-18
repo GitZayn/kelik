@@ -33,7 +33,7 @@ export { conversationReply } from "./conversation.js";
 export { assembleKnowledgeMemoryContext, buildChatContext, isKnowledgeDocsQuestion, knowledgeDocsRoute, knowledgeRoute, durableMemoryReply, longMemoryContextPack, parseRememberCommand, rememberCommandReply, selfKnowledgeRoute, } from "./knowledge-routing.js";
 import { type GrantDuration, type PcScope, type PermissionDecision, type PermissionPolicy, type RiskLevel } from "./permissions.js";
 export declare const VOICE_INTERFACE_LANG = "en-US";
-export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "pc-terminal" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "play-game" | "live-mode" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "register-account" | "paint" | "canva-design" | "robot" | "library" | "conversation" | "question" | "unknown";
+export type VoiceIntentKind = "greeting" | "help" | "stop" | "status" | "list-permissions" | "revoke-permissions" | "permission-answer" | "create-website" | "edit-website" | "open-app" | "close-app" | "open-website" | "open-browser" | "search-web" | "windows-search" | "read-file" | "write-file" | "delete-file" | "run-command" | "pc-terminal" | "install-software" | "publish" | "use-login" | "make-payment" | "play-song" | "play-game" | "live-mode" | "network-devices" | "see-screen" | "mouse" | "keyboard" | "open-and-type" | "fill-form" | "gmail-compose" | "facebook-post" | "read-page" | "chrome-downloads" | "register-account" | "paint" | "canva-design" | "robot" | "library" | "conversation" | "question" | "unknown";
 export interface VoiceActionPlan {
     kind: VoiceIntentKind;
     /** What the user asked, cleaned up. */
@@ -217,6 +217,20 @@ export declare function isRomanUrdu(text: string): boolean;
  */
 export declare function conversationalReply(userText: string, ok: boolean, message: string, kind?: string): string;
 export declare function composeInAppText(genre: string, topic: string): string;
+/**
+ * "type about Kelik" is a TOPIC ask, not exact text (Zain PC
+ * 3.20.78 screenshot: "open notepad and type about kelik"
+ * typed the literal words "about Kelik" into Notepad).
+ * Compose a short piece about the topic instead. Exact text
+ * stays exact when the user marks it: "type: about Kelik"
+ * (colon) or quoted text is typed literally.
+ */
+export declare function composeAboutText(topic: string): string;
+/** Topic of an "about X" typing ask, or null for exact text. */
+export declare function aboutTopicOf(words: string): {
+    topic: string;
+    genre?: string;
+} | null;
 export declare function parseWriteInApp(text: string): {
     app: string;
     text: string;
