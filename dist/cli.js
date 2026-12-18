@@ -1689,7 +1689,7 @@ async function runVoicePlanHere(plan) {
         const result = await executePlan(plan, {
             // Combined PC + online tasks: backend search answers
             // the online half with a source (non-private query).
-            webSearch: (q) => answerFromWeb(q),
+            webSearch: (q) => answerFromWeb(q, { compareSearch: true }),
             openExternal: (url) => new Promise((resolve, reject) => {
                 const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
                 const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -1726,7 +1726,7 @@ function agentHostHere(confirmRisky) {
     const requireHere = createRequire(import.meta.url);
     const { createAgentHost } = requireHere(path.join(here, "..", "desktop", "agent-host.cjs"));
     return createAgentHost({
-        webSearch: (q) => answerFromWeb(q),
+        webSearch: (q) => answerFromWeb(q, { compareSearch: true }),
         openExternal: (url) => new Promise((resolve, reject) => {
             const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
             const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -2047,7 +2047,7 @@ async function commandVoiceApp(args) {
                         reply = conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, turn.plan.kind);
                     }
                     if (turn.plan.kind === "unknown" && typeof data.text === "string" && isKnowledgeQuestion(data.text)) {
-                        const web = await answerFromWeb(data.text).catch(() => null);
+                        const web = await answerFromWeb(data.text, { compareSearch: true }).catch(() => null);
                         if (web && web.answer)
                             reply = web.answer;
                     }
