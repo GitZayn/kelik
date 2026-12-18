@@ -69,7 +69,7 @@ export function selfKnowledgeRoute(raw) {
 }
 /** Roman Urdu markers — reply in Roman Urdu when the user used it. */
 const ROMAN_URDU = /\b(hai|hain|raha|rahi|batao|karo|mein|kya|farq|ghaib|gayab|galti|ghalti|thek|theek|thik|tasveer|tasvir|masla|chahiye|kyun|kaise|samjhao)\b/i;
-export const isRomanUrduQuestion = (raw) => ROMAN_URDU.test(String(raw ?? ""));
+export const isRomanUrduQuestion = (raw) => false; // English-only replies
 /** KL#### diagnostic code named in the question, if any. */
 export function parseErrorCode(raw) {
     return String(raw ?? "").toUpperCase().match(/\bKL\d{4}\b/)?.[0] ?? null;
@@ -530,7 +530,7 @@ export function durableMemoryReply(state, raw, at = Date.now()) {
     const pure = t.length <= 90 && !/\b(banao|karo|kholo|open|make|create|search|chalao|play)\b/i.test(t);
     if (!pure)
         return { reply: null, nextState };
-    const urdu = /\b(mera|meri|mujhe|hai)\b/i.test(t);
+    const urdu = false;
     const what = applied.facts.map((f) => f.key === "name" ? (urdu ? `naam ${f.value}` : `your name, ${f.value}`)
         : f.key === "business" ? (urdu ? `business ${f.value}` : `your business, ${f.value}`) : f.text).join(", ");
     return {

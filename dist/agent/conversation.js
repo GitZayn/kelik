@@ -2,6 +2,8 @@ import { emotionGuidance } from "./emotion.js";
 import { CAUSAL_REASONING_GUIDANCE, isCausalReasoningQuestion } from "./causal-reasoning.js";
 import { adaptiveGuidance } from "./adaptive-capabilities.js";
 import { transferGuidance } from "./transfer-learning.js";
+import { understandMessage, understoodReply } from "./conversation-understanding.js";
+export { understandMessage, understoodReply, normalizeSlang } from "./conversation-understanding.js";
 export const MAX_CONTEXT_TURNS = 12;
 const FOLLOW_UP = /\b(usko|usey|use|wo|woh|wahi|phir|aur|or|uske|uski|iska|iski|yeh|ye|it|that|this|them|those|same|again|more|other|next|phle|pehle wala|dusra|doosra)\b/i;
 const SHORT_FOLLOW = /^(haan|han|yes|ok|okay|theek|acha|accha|phir|aur|or|kyun|kyu|why|how|kaise|kese|kab|when|kahan|where|kitna|kitne|really|sach|acha\?|phir\?)[\s.!?]*$/i;
@@ -28,7 +30,8 @@ export function goalWithContext(text, turns) {
     const reasoning = isCausalReasoningQuestion(text) ? `\n\n${CAUSAL_REASONING_GUIDANCE}` : "";
     const adaptive = adaptiveGuidance(text);
     const transfer = transferGuidance(text);
-    const adaptiveBlock = `${adaptive ? `\n\n${adaptive}` : ""}${transfer ? `\n\n${transfer}` : ""}`;
+    const understanding = understandMessage(text, turns).guidance;
+    const adaptiveBlock = `\n\n${understanding}${adaptive ? `\n\n${adaptive}` : ""}${transfer ? `\n\n${transfer}` : ""}`;
     if (!ctx)
         return `${text}\n\n${mood}${reasoning}${adaptiveBlock}`;
     return `${text}\n\n${mood}${reasoning}${adaptiveBlock}\n\nEarlier in this same conversation (continue it, do not start over; resolve follow-ups like "usko/wo/it/that" from here):\n${ctx}`;
@@ -49,11 +52,21 @@ export function lastTopic(turns) {
 }
 /** Urdu script (not Roman Urdu) detection. */
 export function isUrduScript(text) {
-    return /[\u0600-\u06FF]/.test(String(text ?? ""));
+    return false; // English-only replies (Zain 2026-12-18)
 }
 export function isRomanUrduText(text) {
-    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|yar|yaar|acha|bohat|boht|dil|mood|thak|khush|udaas|shukriya|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|ho raha|raha hun|rahi hai|sunao|hasao|chalta hun|allah hafiz|khuda hafiz|meherbani|jazakallah|assalam|zabardast|kamal|gussa|bakwas|udaas|pareshan|bore|banao|bana do|chahiye|mujhe|py|pe|par|ke saath|ke sath|yaad rakho|phans|banda|karun|dusra|agla|badlo|connect karo|se search)\b/i.test(String(text ?? ""));
+    return false; // English-only replies (Zain 2026-12-18)
 }
+/**
+ * Small-talk / personal-memory asks that must NEVER become a web
+ * search or a saved skill (Zain PC 3.20.76: "How song you're
+ * going" — speech garble of "how's it going" — and "whats my
+ * name?" both got web answers and were saved as skills).
+ * Includes the no-apostrophe spellings people actually type and
+ * common speech-to-text garbles of "how's it going".
+ */
+export const SMALL_TALK_RE = /\b(how are you|how'?re you|how you doing|how'?s it going|hows it going|how is it going|how'?s going|how song (?:you'?re |you )?going|how'?s song going|how are things|what'?s up|whats up|wassup|how'?s your day|how was your day)\b/i;
+export const PERSONAL_MEMORY_RE = /\b(what'?s my name|whats my name|what is my name|do you (?:know|remember) my name|tell me my name|mera naam kya hai|what'?s my business|whats my business|what is my business|mera business kya hai|what do you remember(?: about me)?|kya yaad hai)\b/i;
 const JOKES_UR = [
     "Ek aadmi doctor ke paas gaya: 'Doctor sahab, mujhe bhoolne ki bimari hai.' Doctor: 'Kab se hai?' Aadmi: 'Kya kab se hai?' Aur sunaoon?",
     "Teacher: 'Agar tumhare paas 10 aam hon aur main 3 le loon to kya bachega?' Bachcha: 'Larai bachegi sir, mere aam koi nahi leta!'",
@@ -69,10 +82,13 @@ const JOKES_EN = [
  * their own warm reply in the user's language mix. Deterministic.
  * This is the offline reply; a configured brain answers richer.
  */
-export function conversationReply(text) {
+export function conversationReply(text, turns) {
+    const understood = understoodReply(text, turns);
+    if (understood)
+        return understood;
     const t = String(text ?? "").trim();
     const low = t.toLowerCase();
-    const ur = isRomanUrduText(t);
+    const ur = false;
     const script = isUrduScript(t);
     const pick = (arr) => arr[[...low].reduce((a, c) => a + c.charCodeAt(0), 0) % arr.length];
     if (script) {
@@ -89,7 +105,7 @@ export function conversationReply(text) {
     if (/\b(kahan se aye|kahan sy aye|kahan se ho|kidhar se aye|where are you from|tumhari umar|how old are you|kahan rehte ho|where do you live|insan ho|are you human|kis ne banaya|who made you)\b/i.test(low))
         return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main kisi sheher se nahi aya, main software hun — tumhare PC par desktop app mein rehta hun aur Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I'm software, living in the desktop app on your PC, running on Kelik Mini.";
     if (/^(assalam ?o ?alaikum|assalamualaikum|salam|aoa)\b/i.test(low))
-        return "Walaikum assalam yar! Bolo, kya karna hai?";
+        return "Hello! What would you like to do?";
     if (/^(hi|hello|hey)\b/i.test(low) && low.length < 40)
         return ur ? "Hello yar! Bolo, kya karna hai?" : "Hello! What would you like to do?";
     if (/\b(tum kon ho|tum kaun ho|who are you|tumhara naam)\b/i.test(low))
@@ -118,7 +134,15 @@ export function conversationReply(text) {
         return ur ? "Tension na lo yar, ek ek karke ho jayega. Batao sab se pehle kya karna hai, mil kar karte hain." : "Don't stress — we'll take it one step at a time. What's first?";
     if (/\b(khush|happy|great day|maza aa gaya|bohat acha din|good news)\b/i.test(low))
         return ur ? "Wah yar, ye sun kar khushi hui! Batao, aaj kya khaas hua?" : "That's lovely to hear! What made today good?";
-    if (/\b(tumhara din|your day|tum kese ho|tum kaise ho|how are you|kese ho|kaise ho)\b/i.test(low))
+    if (PERSONAL_MEMORY_RE.test(low) && /\b(name|naam)\b/i.test(low)) {
+        // Name stated earlier in this same chat still counts here;
+        // the desktop path answers from long-term memory first.
+        const said = [...(turns ?? [])].reverse()
+            .map((turn) => /\b(?:my name is|mera naam)\s+([a-z][a-z .'-]{0,40}?)(?:\s+hai\b|,|\.|$)/i.exec(turn.text)?.[1]?.trim())
+            .find(Boolean);
+        return said ? `Your name is ${said}.` : "You have not told me your name yet. Tell me and I will remember it.";
+    }
+    if (SMALL_TALK_RE.test(low) || /\b(tumhara din|your day|tum kese ho|tum kaise ho|how are you|kese ho|kaise ho)\b/i.test(low))
         return ur ? "Main theek hun yar, tum sunao — tumhara din kaisa guzra?" : "I'm doing well, thanks. How has your day been?";
     if (/\b(kya sochte ho|kya kehte ho|your opinion|what do you think|tumhari raaye)\b/i.test(low))
         return ur ? "Meri raaye ye hai ke jo cheez dil ko sahi lage aur nuqsan na de, wahi behtar hoti hai. Tum kya soch rahe ho is bare mein?" : "My honest take: go with what feels right and does no harm. What are you leaning towards?";
@@ -132,6 +156,9 @@ export function conversationReply(text) {
 }
 /** Strong conversation signals (feelings/social), never a PC command. */
 export function isConversationTalk(text) {
+    const act = understandMessage(text).act;
+    if (act === "example" || act === "correction" || act === "teasing" || act === "venting")
+        return true;
     const low = String(text ?? "").toLowerCase();
     if (/\b(kholo|band karo|chalao|search karo|website banao|click|likho)\b/i.test(low))
         return false;
@@ -147,6 +174,8 @@ export function isConversationTalk(text) {
     // as destination ("mere chrome pe form fill karo"), not talk.
     if (/\bchrome\b/i.test(low) && /\b(play|search|click|fill|bhar|chalao|subscribe|type|form)\b/i.test(low))
         return false;
+    if (SMALL_TALK_RE.test(low) || PERSONAL_MEMORY_RE.test(low))
+        return true;
     return /^(hi|hello|hey|salam|assalam|aoa)\b/i.test(low) || /\b(kahan se aye|kahan sy aye|kahan se ho|tumhari umar|how old are you|kahan rehte ho|insan ho|kis ne banaya|who made you|kese ho|kaise ho|kaisay ho|kya haal|tum kon ho|who are you|shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|love you|i love you|pyar hai|mohabbat hai|miss you|yaad aa rahi|anytime|glad that helped|glad it helped|anything else|you're welcome|no problem|my pleasure|happy to help|koi baat nahi|khushi hui madad|i am happy|i'm happy|good news)\b/i.test(low)
         || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
 }

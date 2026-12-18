@@ -2,9 +2,22 @@
  * hostname at the deployed Worker (custom domain) at deploy time;
  * KELIK_ACCOUNTS_URL or Settings account.accountsUrl override it. */
 export const DEFAULT_ACCOUNTS_URL = "https://kelik-accounts.pages.dev";
+/** HTTPS only (loopback http allowed for local dev): the
+ * account password/session token must never travel in clear
+ * text because an env/settings override pointed at http://. */
+export function safeAccountsUrl(raw) {
+    try {
+        const u = new URL(raw);
+        const loop = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+        if (u.protocol === "https:" || (u.protocol === "http:" && loop))
+            return raw.replace(/\/$/, "");
+    }
+    catch { /* fall through */ }
+    return DEFAULT_ACCOUNTS_URL;
+}
 export function accountsUrl(env = process.env, settingsUrl = "") {
     const pick = env.KELIK_ACCOUNTS_URL || settingsUrl || DEFAULT_ACCOUNTS_URL;
-    return pick.replace(/\/$/, "");
+    return safeAccountsUrl(pick);
 }
 async function call(path, body, token, env, settingsUrl = "") {
     const base = accountsUrl(env, settingsUrl);

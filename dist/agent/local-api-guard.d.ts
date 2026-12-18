@@ -11,7 +11,7 @@ export type GuardResult = {
     error: string;
 };
 export declare function isLoopbackHost(host: string | undefined): boolean;
-export declare function isLoopbackOrigin(value: string | undefined): boolean;
+export declare function isLoopbackOrigin(value: string | undefined, host?: string): boolean;
 export declare function localApiGuard(req: GuardRequest, token: string): GuardResult;
 export declare function newLocalToken(): string;
 export declare function localTokenCookie(token: string): string;

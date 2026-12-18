@@ -53,10 +53,7 @@ const FONT_STYLES = {
     modern: "Inter", clean: "Inter", simple: "Inter", bold: "Archivo",
     rounded: "Nunito", friendly: "Nunito", condensed: "Oswald",
 };
-function isUrdu(t) {
-    return /\b(karo|kar do|badlo|bara|bada|chota|chhota|rang|neela|laal|hara|gulabi|narangi|peela|kala|safed|lagao|shamil|website ko|ko)\b/i.test(t)
-        && /\b(karo|kar do|badlo|bara|chota|chhota|rang|lagao|shamil)\b/i.test(t);
-}
+function isUrdu(t) { return false; }
 /**
  * Parse one chat line into a design-edit command, or null when it
  * is not one (creating a NEW website is not an edit: "make a dark
@@ -67,7 +64,7 @@ export function parseDesignEditCommand(rawIn) {
     const t = raw.toLowerCase();
     if (!t)
         return null;
-    const urdu = isUrdu(t);
+    const urdu = false;
     const creating = /\b(create|build|banao|bana do|new website|nayi website)\b/.test(t)
         || /\b(make|design)\s+(a|an|the)?\s*(dark|light|blue|green|red|modern|new)?\s*(website|site|page)\s+(for|ki|ke liye)\b/.test(t);
     if (creating && !/\b(badlo|change|add|hero)\b/.test(t))

@@ -8,7 +8,7 @@
  */
 import type { KnowledgeDoc } from "./knowledge.js";
 import type { SelfKnowledge } from "./self-knowledge.js";
-export declare const KNOWLEDGE_CORPUS_VERSION = "3.20.76";
+export declare const KNOWLEDGE_CORPUS_VERSION = "3.20.77";
 /** Embedded copy of src/agent/self-knowledge.json (dist ships TS/JS only). */
 export declare const SELF_KNOWLEDGE: SelfKnowledge;
 export declare const KNOWLEDGE_CORPUS: KnowledgeDoc[];

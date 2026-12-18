@@ -58,7 +58,7 @@ export function buildErrorEntry(source, code, error, extra = {}) {
         source: cleanField(source || "kelik", 40),
         code: cleanField(code || "error", 60),
         message: redactErrorText(error),
-        ...(extra.route ? { route: cleanField(extra.route, 80) } : {}),
+        ...(extra.route ? { route: cleanField(String(extra.route).split(/[?#]/)[0], 80) } : {}),
         ...(extra.appVersion ? { appVersion: cleanField(extra.appVersion, 24) } : {}),
         ...(extra.platform ? { platform: cleanField(extra.platform, 40) } : {}),
     };

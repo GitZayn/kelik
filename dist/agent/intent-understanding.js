@@ -122,8 +122,17 @@ function candidates(t, object) {
     // Resume.
     if (has(t, /\b(resume|wapis chalao|phir chalao|dobara chalao|play kardo)\b/) && media)
         add("resume-playback", 0.88, "resume/wapis chalao");
+    // Hypothetical consequence question is NOT an order:
+    // "unko band karne se PC tez hoga ya nahi" (Zain PC
+    // 3.20.76 unused-apps prompt) asks what WOULD happen —
+    // reading it as close-app killed the whole task. It is a
+    // check/advice ask about this PC.
+    const hypothetical = has(t, /\b(karne se|karne par|hatane se|hataane se|band karne|uninstall karne|removing|disabling)\b/)
+        && has(t, /\b(hoga|ya nahi|tez|faster|speed|will|would)\b/);
+    if (hypothetical && has(t, /\b(apps?|programs?|software|pc|computer)\b/))
+        add("check", 0.92, "hypothetical band/uninstall karne se kya hoga = advice check, not a close order");
     // Close: object + band/close/khatam (sound handled above).
-    if (object && has(t, /\b(band|close|khatam|hatao)\b/)
+    if (!hypothetical && object && has(t, /\b(band|close|khatam|hatao)\b/)
         && !has(t, /\b(gana|gane|song|music|video)\s+band\b/)
         && (!sound || has(t, /\b(youtube|chrome|tab|notepad|calculator|paint|word|excel|spotify|whatsapp)\s+(band|close)\b/)))
         add("close", 0.9, "object + band/close");

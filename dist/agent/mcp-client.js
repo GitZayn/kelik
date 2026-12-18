@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 let rpcId = 1;
 const INIT = { protocolVersion: "2025-03-26", capabilities: {},
-    clientInfo: { name: "Kelik", version: "3.20.76" } };
+    clientInfo: { name: "Kelik", version: "3.20.77" } };
 export class McpAuthError extends Error {
     resourceMetadata;
     scope;
@@ -505,7 +505,7 @@ function canvaCreateArgs(tool, brief, format) {
     return args;
 }
 export async function canvaDesignAnswer(servers, request, opts = {}) {
-    const urdu = /\b(mein|banao|bana do|ke sath|karo|chahiye)\b/i.test(request);
+    const urdu = false;
     const fail = (reply) => ({ ok: false, reply, verifiedText: false, verifiedMascot: false });
     const cfg = findCanvaServer(servers);
     if (!cfg)

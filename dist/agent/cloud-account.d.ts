@@ -14,6 +14,10 @@ export interface CloudUser {
  * hostname at the deployed Worker (custom domain) at deploy time;
  * KELIK_ACCOUNTS_URL or Settings account.accountsUrl override it. */
 export declare const DEFAULT_ACCOUNTS_URL = "https://kelik-accounts.pages.dev";
+/** HTTPS only (loopback http allowed for local dev): the
+ * account password/session token must never travel in clear
+ * text because an env/settings override pointed at http://. */
+export declare function safeAccountsUrl(raw: string): string;
 export declare function accountsUrl(env?: Record<string, string | undefined>, settingsUrl?: string): string;
 export declare const cloudSignup: (email: string, password: string, displayName?: string, env?: Record<string, string | undefined>, settingsUrl?: string) => Promise<{
     token?: string;

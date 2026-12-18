@@ -21,8 +21,18 @@ export function modelConfig(settings) {
         return null;
     const apiKey = (settings.model.apiKey || "").trim()
         || (settings.model.apiKeyReference ? (process.env[settings.model.apiKeyReference] || "") : "");
-    const baseUrl = (settings.model.baseUrl || "").trim().replace(/\/$/, "")
-        || OPENAI_COMPATIBLE[provider] || "";
+    const rawBase = (settings.model.baseUrl || "").trim().replace(/\/$/, "");
+    // HTTPS only (loopback http for Ollama/local): the API key
+    // and screen screenshots must never go to an http:// endpoint.
+    let safeBase = "";
+    try {
+        const u = new URL(rawBase);
+        const loop = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+        if (u.protocol === "https:" || (u.protocol === "http:" && loop))
+            safeBase = rawBase;
+    }
+    catch { /* invalid base URL ignored */ }
+    const baseUrl = safeBase || OPENAI_COMPATIBLE[provider] || "";
     if (provider !== "ollama" && !apiKey)
         return null;
     if (provider === "other" && !baseUrl)
@@ -76,7 +86,7 @@ Rules:
 - STEP-BY-STEP RULE: direct navigation only opens the named website's home page. Every action after that is visible: cursor glides to the control, click, type character by character, settle, verify, next. Never use address-bar/ctrl+l URL shortcuts to search results, a video/watch page, Gmail compose or a signup page. Gmail: open Gmail home, click Compose, type To/Subject/body, STOP for draft approval, only then click Send and verify the sent confirmation. Login/OTP/captcha: ask_user.
 - Never log in, never type passwords, never pay or check out. If the goal needs that, ask_user and let the user do that part.
 - Be honest: if you cannot do it, use ask_user or done with the real reason. Never pretend.
-- Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("sorry yar, samajh gaya" / "you're right, my mistake"). Reply in English to English, Roman Urdu to Roman Urdu, Urdu script to Urdu script. If something could not be confirmed, say so plainly and kindly. Ask ONE natural follow-up only when it truly helps. Feel with the user: sad = calm empathy, no jokes; happy/excited = share the joy, light humour welcome; angry at you = plain sorry, own it, fix it; tired/stressed = soft, short, one small step. Remember their mood across the chat. Never claim to be human, never robotic, never a menu of options.
+- Talk like a person, never like a command log (Zain: "commands ki tarah bat na kary"): warm, short, varied wording; never "Opening X. Done. Last step…" and never repeat the user's command back mechanically. Acknowledge feelings and corrections naturally ("you're right, my mistake"). Reply in English only, whatever language the user writes in. If something could not be confirmed, say so plainly and kindly. Ask ONE natural follow-up only when it truly helps. Feel with the user: sad = calm empathy, no jokes; happy/excited = share the joy, light humour welcome; angry at you = plain sorry, own it, fix it; tired/stressed = soft, short, one small step. Remember their mood across the chat. Never claim to be human, never robotic, never a menu of options.
 - Search ONLY what the user said to search, never their whole prompt: search_web/play_song text is the query alone, with instruction and destination words stripped ("open Geo News in YouTube" -> play_song text "Geo News").
 - SCOPE: decision routing decides where work runs — chat for questions, Kelik Browser for public web/video, user Chrome for Google/login/account/current tab, PC terminal (visible panel in UI) for files/programs/system, PC mouse for desktop icons. Dangerous work (delete/install/send/pay) needs permission; passwords/OTP only via secure card. On error, find a fix and retry another way; never show raw errors.
 - ${CAUSAL_REASONING_GUIDANCE}`;
@@ -316,7 +326,7 @@ export async function runKelikAgent(goal, settings, host, options = {}) {
     const maxSteps = Math.min(40, Math.max(1, options.maxSteps ?? 25));
     const history = [];
     const steps = [];
-    const cancelled = () => ({ handled: true, ok: false, cancelled: true, steps, brain, message: "Rok diya — ye kaam band kar diya hai." });
+    const cancelled = () => ({ handled: true, ok: false, cancelled: true, steps, brain, message: "Stopped — I cancelled that task." });
     if (signal?.aborted)
         return cancelled();
     let lastSignature = "";
