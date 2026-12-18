@@ -293,7 +293,99 @@ function settingsPageFrom(text){
   for(const [re,page,uri] of SETTINGS_PAGES) if(re.test(t)) return {page,uri};
   return {page:"Settings",uri:"ms-settings:"};
 }
-async function psLines(script){const r=await run("powershell.exe",["-NoProfile","-NonInteractive","-Command",script],30000);return r;}
+async function psLines(script,timeout=30000){const r=await run("powershell.exe",["-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; "+script],timeout);return r;}
+
+/** Windows 11 readiness, real-Windows proof (Zain PC 3.20.74:
+ * terminal failed twice, then generic give-up). Root causes:
+ * one monolithic script printed only at the END, so a slow
+ * Get-PhysicalDisk/Get-Tpm module load or the 20s timeout
+ * killed it with empty stdout; Get-Tpm and
+ * Confirm-SecureBootUEFI both need admin and silently gave
+ * nothing for a standard user; and the vague ask classified
+ * "unknown", so the first terminal run was a guaranteed fail
+ * before recovery even searched. Now: each check is its own
+ * small parallel script emitting KEY=value immediately,
+ * admin-only checks fall back to standard-user reads
+ * (PnP security device for TPM presence, SecureBoot state
+ * value for Secure Boot), RAM/disk come from Node itself,
+ * and unreadable items are reported as unknown — honest
+ * partial, never a whole-task fail and never invented. */
+const HW_SCRIPTS = {
+  core: "$o=Get-CimInstance Win32_OperatingSystem|Select-Object -First 1; $c=Get-CimInstance Win32_Processor|Select-Object -First 1; $b=Get-CimInstance Win32_BIOS|Select-Object -First 1; Write-Output ('OS='+$o.Caption+'|'+$o.BuildNumber); Write-Output ('CPU='+$c.Name+'|'+$c.NumberOfCores+'|'+$c.MaxClockSpeed); Write-Output ('BIOS='+$b.Manufacturer+' '+$b.SMBIOSBIOSVersion)",
+  tpm: "$t=$null; try{$t=Get-Tpm -ErrorAction Stop}catch{}; if($t){Write-Output ('TPM='+$t.TpmPresent+'|'+$t.TpmReady+'|'+$t.SpecVersion)}else{$w=$null; try{$w=Get-CimInstance -Namespace 'root\\CIMV2\\Security\\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop|Select-Object -First 1}catch{}; if($w){Write-Output ('TPM=True|'+$w.IsActivated_InitialValue+'|'+$w.SpecVersion)}else{$p=Get-PnpDevice -Class SecurityDevices|Where-Object{$_.FriendlyName -match 'Trusted Platform Module|TPM'}|Select-Object -First 1; if($p){Write-Output ('TPM_PNP='+$p.FriendlyName+'|'+$p.Status)}else{Write-Output 'TPM=unknown'}}}",
+  secureBoot: "$sb=$null; try{$sb=Confirm-SecureBootUEFI -ErrorAction Stop}catch{}; if($null -ne $sb){Write-Output ('SECUREBOOT='+$sb)}else{$v=(Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State' -Name UEFISecureBootEnabled).UEFISecureBootEnabled; if($null -ne $v){Write-Output ('SECUREBOOT_REG='+$v)}else{Write-Output 'SECUREBOOT=unknown'}}",
+};
+function parseHardwareLines(stdout) {
+  const out = {};
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const i = line.indexOf("=");
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+async function hardwareInfo(platform, home, sysInfo) {
+  const ramBytes = (sysInfo && sysInfo.ramBytes) || os.totalmem();
+  let diskBytes = null, diskFree = null;
+  try {
+    const st = fs.statfsSync(platform === "win32" ? (home || "C:\\").slice(0, 3) : (home || os.homedir()));
+    diskBytes = st.blocks * st.bsize; diskFree = st.bavail * st.bsize;
+  } catch { /* disk unknown, said plainly */ }
+  if (sysInfo && sysInfo.diskBytes) { diskBytes = sysInfo.diskBytes; diskFree = sysInfo.diskFree ?? diskFree; }
+  if (platform !== "win32")
+    return { facts: {}, ramBytes, diskBytes, diskFree, via: "Node os/fs only (not Windows)" };
+  const [core, tpm, sb] = await Promise.all([
+    psLines(HW_SCRIPTS.core, 15000), psLines(HW_SCRIPTS.tpm, 15000),
+    psLines(HW_SCRIPTS.secureBoot, 15000)]);
+  const facts = { ...parseHardwareLines(core.stdout),
+    ...parseHardwareLines(tpm.stdout), ...parseHardwareLines(sb.stdout) };
+  const via = `parallel read-only checks (core ${core.ok ? "ok" : "failed"}, TPM ${tpm.ok ? "ok" : "failed"}, SecureBoot ${sb.ok ? "ok" : "failed"})`;
+  return { facts, ramBytes, diskBytes, diskFree, via };
+}
+function hardwareMessage(hw, urdu) {
+  const f = hw.facts || {};
+  const lines = [], fails = [], unknowns = [];
+  const yes = (v) => /^(true|1)$/i.test(String(v || ""));
+  if (f.OS) lines.push(`Windows: ${f.OS.split("|")[0]} (build ${f.OS.split("|")[1] || "?"})`);
+  else unknowns.push(urdu ? "Windows version" : "Windows version");
+  const cpu = (f.CPU || "").split("|");
+  if (cpu[0]) {
+    lines.push(`CPU: ${cpu[0].trim()} (${cpu[1] || "?"} cores, ${cpu[2] ? (Number(cpu[2]) / 1000).toFixed(1) + " GHz" : "speed unknown"})`);
+    if (Number(cpu[1]) < 2 || (Number(cpu[2]) && Number(cpu[2]) < 1000))
+      fails.push(urdu ? "CPU Windows 11 ki kam-az-kam had se neeche hai" : "CPU is below the Windows 11 minimum");
+  } else unknowns.push("CPU");
+  lines.push(`RAM: ${humanBytes(hw.ramBytes)}`);
+  if (hw.ramBytes < 4 * 1024 ** 3) fails.push(urdu ? "RAM 4 GB se kam hai" : "RAM is under 4 GB");
+  if (hw.diskBytes) {
+    lines.push(`${urdu ? "Disk" : "Storage"}: ${humanBytes(hw.diskBytes)} (${humanBytes(hw.diskFree || 0)} free)`);
+    if (hw.diskBytes < 64 * 1024 ** 3) fails.push(urdu ? "storage 64 GB se kam hai" : "storage is under 64 GB");
+  } else unknowns.push(urdu ? "disk size" : "storage size");
+  if (f.TPM && f.TPM !== "unknown") {
+    const [present, ready, version] = f.TPM.split("|");
+    lines.push(`TPM: present ${present}, ready ${ready}, version ${version || "?"}`);
+    if (!yes(present)) fails.push(urdu ? "TPM nahi mila" : "no TPM found");
+    else if (version && parseFloat(version) < 2) fails.push(urdu ? `TPM ${version} hai, Windows 11 ko 2.0 chahiye` : `TPM is ${version}, Windows 11 needs 2.0`);
+    else if (!version) unknowns.push(urdu ? "TPM version (admin ke baghair nahi parha gaya)" : "TPM version (needs admin to read)");
+  } else if (f.TPM_PNP) {
+    lines.push(`TPM: ${f.TPM_PNP.split("|")[0]} (${f.TPM_PNP.split("|")[1] || "status unknown"})`);
+    unknowns.push(urdu ? "TPM version (admin ke baghair nahi parha gaya)" : "TPM version (needs admin to read)");
+  } else unknowns.push(urdu ? "TPM (admin ke baghair confirm nahi hua)" : "TPM (could not confirm without admin)");
+  if (f.SECUREBOOT && f.SECUREBOOT !== "unknown") {
+    lines.push(`Secure Boot: ${f.SECUREBOOT}`);
+    if (!yes(f.SECUREBOOT)) fails.push(urdu ? "Secure Boot band hai" : "Secure Boot is off");
+  } else if (f.SECUREBOOT_REG != null && f.SECUREBOOT_REG !== "") {
+    lines.push(`Secure Boot: ${yes(f.SECUREBOOT_REG) ? "on" : "off"}`);
+    if (!yes(f.SECUREBOOT_REG)) fails.push(urdu ? "Secure Boot band hai" : "Secure Boot is off");
+  } else unknowns.push(urdu ? "Secure Boot (admin ke baghair confirm nahi hua)" : "Secure Boot (could not confirm without admin)");
+  if (f.BIOS) lines.push(`BIOS: ${f.BIOS}`);
+  const verdict = fails.length
+    ? (urdu ? `Windows 11 ke liye tayyar nahi: ${fails.join("; ")}.` : `Not ready for Windows 11: ${fails.join("; ")}.`)
+    : unknowns.length
+      ? (urdu ? `Jo check ho saka wo theek hai, lekin ye confirm nahi ho saka: ${unknowns.join(", ")}. Is liye main tayyar hone ka dawa nahi karunga — PC Health Check app se final confirm kar lo.`
+              : `Everything I could check passes, but I could not confirm: ${unknowns.join(", ")}. So I won't claim it is ready — confirm finally with the PC Health Check app.`)
+      : (urdu ? "Ye PC Windows 11 ke liye tayyar hai — saari checks pass hain." : "This PC is ready for Windows 11 — every check passes.");
+  return { message: `${lines.join("\n")}\n${verdict}`,
+    fails, unknowns, partial: unknowns.length > 0 && !fails.length };
+}
 
 
 /** Oldest-files intent (Roman Urdu + English), not newest. */
@@ -432,6 +524,14 @@ function classifyPcTask(request) {
   if (/\b(windows version|windows konsa|build number|os version)\b/.test(t)) return { op: "windows-version", label: "Check Windows version" };
   if (/\b(time kya|waqt kya|date kya|aaj ki date|uptime|kab se on|kitni der se on)\b/.test(t))
     return { op: "date-time", label: "Date, time and uptime" };
+  // Windows 11 readiness names its own requirements (TPM 2.0,
+  // Secure Boot, CPU/RAM/storage) — classify it directly so
+  // the first terminal run is the real check, not a guaranteed
+  // "unknown" fail waiting on backend search (Zain PC 3.20.74:
+  // two failed terminal panels, then generic give-up).
+  if (/\b(windows 11|win ?11)\b/.test(t)
+      && /\b(tayyar|ready|support|upgrade|chalega|chalegi|install|check|compatible|eligib)/.test(t))
+    return { op: "hardware-info", label: "Check Windows 11 readiness" };
   if (/\b(tpm|secure boot|bios version|motherboard|disk health|smart status|dns server)\b/.test(t)) return { op: "hardware-info", label: "Check PC hardware readiness" };
   if (/\b(ram|memory|cpu|processor|system info|computer slow|pc slow)\b/.test(t)) return { op: "system-info", label: "Check system info" };
   if (/\b(konse|kaun se|which|running|chal rahe)\b.*\b(program|apps?|process)\b/.test(t)) return { op: "list-programs", label: "List running programs" };
@@ -960,7 +1060,8 @@ async function runPcTask(request, deps = {}) {
     ? { "gpu-info": "Check graphics card and driver",
         "wifi-info": "Check Wi-Fi signal and channel",
         "ip-info": "Check this PC's IP address",
-        "battery-health": "Check battery health" }[learnedHintOp(deps.recoveryHint)] : null;
+        "battery-health": "Check battery health",
+        "hardware-info": "Check Windows 11 readiness" }[learnedHintOp(deps.recoveryHint)] : null;
   const label = learnedLabel || task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
@@ -1206,16 +1307,27 @@ async function runPcTaskInner(request, deps = {}) {
         break;
       }
       case "hardware-info": {
-        // Read-only hardware readiness (TPM/Secure Boot/BIOS/
-        // disk health/DNS). Fixed script only — search text or
-        // user text never enters the command.
+        // Read-only readiness (TPM/Secure Boot/CPU/RAM/storage).
+        // Fixed scripts only — search/user text never enters a
+        // command. Admin-only reads fall back to standard-user
+        // checks; unreadable items = honest partial with the
+        // facts that did read, never a whole-task fail, and
+        // noRetry so recovery does not spawn duplicate panels.
         if (platform === "win32") {
-          const ps = "$t=Get-Tpm -ErrorAction SilentlyContinue; $sb=$null; try{$sb=Confirm-SecureBootUEFI}catch{}; $b=Get-CimInstance Win32_BIOS; $d=Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object -First 3 FriendlyName,HealthStatus; $dns=Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {$_.ServerAddresses} | Select-Object -First 2 -ExpandProperty ServerAddresses; Write-Output ('TPM present: '+$t.TpmPresent+' ready: '+$t.TpmReady+' version: '+$t.SpecVersion); Write-Output ('Secure Boot: '+$sb); Write-Output ('BIOS: '+$b.Manufacturer+' '+$b.SMBIOSBIOSVersion); $d | ForEach-Object { Write-Output ('Disk: '+$_.FriendlyName+' health: '+$_.HealthStatus) }; Write-Output ('DNS: '+($dns -join ', '))";
-          const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps]);
-          const out = String(r.stdout || "").trim();
-          result = out
-            ? { ok: true, message: out, verification: { verified: true, evidence: "read-only hardware check output read back" } }
-            : { ok: false, message: say("I could not read the hardware readiness on this PC.", "Is PC ki hardware tayyari nahi parh saka."), verification: { verified: false, evidence: "empty hardware check output" } };
+          const hw = await hardwareInfo(platform, home, deps.sysInfo);
+          const read = Object.keys(hw.facts).length;
+          if (!read) {
+            result = { ok: false, noRetry: true,
+              message: say("I could not read this PC's hardware at all, so I won't guess whether it is ready. Open the PC Health Check app for the official answer.",
+                "Is PC ka hardware bilkul nahi parh saka, is liye tayyar hai ya nahi andazay se nahi bataunga. PC Health Check app se official jawab mil jayega."),
+              verification: { verified: false, evidence: hw.via } };
+            break;
+          }
+          const m = hardwareMessage(hw, urdu);
+          result = { ok: !m.partial, partial: m.partial, noRetry: m.partial,
+            message: m.message,
+            verification: { verified: !m.partial,
+              evidence: `${hw.via}; facts=${Object.keys(hw.facts).join(",")}; fails=${m.fails.length}; unknowns=${m.unknowns.join(", ") || "none"}` } };
         } else {
           const cpus = os.cpus();
           result = { ok: true, message: say(`This is not Windows, so TPM/Secure Boot do not apply here. System: ${os.type()} ${os.release()}, CPU: ${cpus[0] ? cpus[0].model.trim() : "?"}, RAM ${humanBytes(os.totalmem())}.`, `Ye Windows nahi hai, is liye TPM/Secure Boot yahan lagu nahi. System: ${os.type()} ${os.release()}, RAM ${humanBytes(os.totalmem())}.`), verification: { verified: true, evidence: "platform read from the system, Windows-only checks honestly skipped" } };
@@ -1344,7 +1456,8 @@ async function runPcTaskInner(request, deps = {}) {
         break;
 
       case "brightness": {
-        if (platform !== "win32") { result={ok:false,message:say("Brightness control is Windows-only in Kelik right now.","Brightness control abhi sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows platform"}}; break; }
+        if (sysInfo && sysInfo.diskBytes) { diskBytes = sysInfo.diskBytes; diskFree = sysInfo.diskFree ?? diskFree; }
+  if (platform !== "win32") { result={ok:false,message:say("Brightness control is Windows-only in Kelik right now.","Brightness control abhi sirf Windows par hai."),verification:{verified:false,evidence:"non-Windows platform"}}; break; }
         const readScript="$b=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1).CurrentBrightness; if($null -eq $b){'BRIGHT none'}else{\"BRIGHT $b\"}";
         const beforeR=await psLines(readScript); const bm=/BRIGHT (\d+)/.exec(beforeR.stdout);
         if(!bm){result={ok:false,message:say("This display does not report brightness to Windows, so I cannot change it safely.","Ye display Windows ko brightness nahi batata, is liye safely change nahi kar sakta."),verification:{verified:false,evidence:"WmiMonitorBrightness unavailable"}};break;}
@@ -1421,4 +1534,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS };

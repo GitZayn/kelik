@@ -33,6 +33,7 @@ const taskRecord = require("./task-record.cjs");
 const agentContract = require("./agent-contract.cjs");
 const verifyInterface = require("./verify-interface.cjs");
 const planner = require("./planner.cjs");
+const outcomePlanner = require("./outcome-planner.cjs");
 let liveModeOn = false;
 const liveOverride = skydive.createOverride();
 const os = require("node:os");
@@ -1237,7 +1238,8 @@ async function executePlanInner(plan, deps = {}) {
         const fallback = { "gpu-info": "graphics card konsa hai aur driver kitna purana hai",
           "wifi-info": "mere Wi-Fi ka signal kitna strong hai aur konsay channel par hai, batao",
           "ip-info": "mera IP address konsa hai",
-          "battery-health": "meri battery ki health aur capacity batao" }[learnedOp]
+          "battery-health": "meri battery ki health aur capacity batao",
+          "hardware-info": "mera PC Windows 11 ke liye tayyar hai check karo" }[learnedOp]
           || (/battery|powercfg/i.test(`${target} ${plan.request || ""}`)
             ? (plan.request || "meri battery ki health aur capacity batao")
             : /wi-?fi|netsh/i.test(`${target} ${plan.request || ""}`)
@@ -1572,7 +1574,7 @@ async function executePlanInner(plan, deps = {}) {
       return { ok: r.ok, message: r.message, verification: r.verification,
         // Partial (e.g. online half missing) must survive to
         // the skill gate — partial never becomes a skill.
-        ...(r.partial ? { partial: true } : {}),
+        ...(r.partial ? { partial: true } : {}), ...(r.noRetry ? { noRetry: true } : {}),
         needsPermission: Boolean(r.needsPermission),
         ...(r.learnedMethod ? { learnedMethod: r.learnedMethod } : {}),
         ...(r.usedLearned ? { usedLearned: true } : {}) };
@@ -2430,10 +2432,10 @@ async function executePlanInner(plan, deps = {}) {
       const words = (exact || parts.slice(1).join("|") || "").trim();
       if (/\b(password|card number|cvv|otp|pin)\b/i.test(words)) return fail("Kelik never types passwords or codes. Nothing was typed.");
       if (!words) return fail(`Tell me exactly what to type in ${app}. Nothing was typed.`);
-      const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, deps);
+      const opened = await executePlan({ kind: "open-app", target: app, request: plan.request }, { ...deps, outcomeLoop: false });
       if (!opened.ok) return opened;
       await new Promise((r) => setTimeout(r, deps.typeDelayMs ?? 900));
-      const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request }, deps);
+      const typed = await executePlan({ kind: "keyboard", target: words, request: plan.request }, { ...deps, outcomeLoop: false });
       if (!typed.ok) return fail(`Opened ${app}, but typing failed: ${typed.message}`);
       let windowText = null;
       try {
@@ -2445,7 +2447,7 @@ async function executePlanInner(plan, deps = {}) {
         : windowText && typeof windowText.text === "string" ? windowText.text : null;
       const squash = (v) => String(v || "").replace(/\s+/g, " ").trim();
       if (seen !== null && (seen.includes(words) || squash(seen).includes(squash(words))))
-        return { ok: true, message: `Opened ${app} and typed "${words}".`,
+        return { ok: true, message: `Opened ${app} and typed that in: "${words}".`,
           verification: { verified: true,
             evidence: `window text read back via UIA contains exact typed text "${words}"` } };
       return { ok: false,
@@ -2810,8 +2812,44 @@ async function executePlanGuarded(plan, deps = {}) {
  * read-only terminal, learning all run exactly as before inside
  * executePlanGuarded. Record failure never blocks the task. */
 let sharedTaskStore = null;
+/** Outcome loop (Zain: pichly step sy aagy kya karna hai guess
+ * nahi kar pata): multi-step goals execute one step, OBSERVE
+ * the real state, infer the next step from goal+observation,
+ * verify, and continue until the outcome is verified, blocked,
+ * needs the user, or the step budget ends. Single-step goals
+ * run exactly as before. Guardrails/Stop apply to every step
+ * because each step goes through executePlanGuarded. */
+async function executeWithOutcome(plan, deps = {}) {
+  const goal = plan.request || plan.target || "";
+  const analysis = outcomePlanner.analyzeGoal(goal);
+  const SELF_CONTAINED = new Set(["pc-terminal","open-and-type","windows-search","terminal","file","assistant","website","research","skills","library","robot","game","reminder"]);
+  if (deps.outcomeLoop === false || !analysis.multiStep || SELF_CONTAINED.has(plan.kind)) return executePlanGuarded(plan, deps);
+  return outcomePlanner.runOutcomeLoop({
+    goal, initialPlan: plan, maxSteps: deps.outcomeMaxSteps || 6,
+    isStopped: () => stoppedNow(plan, deps),
+    execute: (step) => executePlanGuarded({ ...step, request: goal, source: plan.source || "user",
+      destination: plan.destination, clientTaskId: plan.clientTaskId, __task: plan.__task }, deps),
+    observe: async (result) => {
+      let snap = null;
+      if (deps.browserPage && typeof deps.browserPage.snapshot === "function")
+        snap = await deps.browserPage.snapshot().catch(() => null);
+      return { ok: Boolean(result && result.ok),
+        verified: Boolean(result && result.verification && result.verification.verified),
+        message: result && result.message,
+        evidence: result && result.verification && result.verification.evidence,
+        url: (snap && snap.url) || (result && result.url),
+        title: (snap && snap.title) || (result && result.title),
+        text: (snap && (snap.text || snap.visibleText)) || (result && result.text),
+        partial: Boolean(result && result.partial),
+        needsPermission: Boolean(result && result.needsPermission),
+        blocked: Boolean(result && result.blocked),
+        stopped: Boolean(result && result.stopped),
+        answer: result && result.answer, playing: result && result.playing };
+    },
+  });
+}
 async function executePlan(plan, deps = {}) {
-  if (deps.taskRecord === false) return executePlanGuarded(plan, deps);
+  if (deps.taskRecord === false) return executeWithOutcome(plan, deps);
   let store = deps.taskStore || null, record = null;
   try {
     if (!store) {
@@ -2831,7 +2869,7 @@ async function executePlan(plan, deps = {}) {
     store.audit(record, "contract", { ok: contractCheck.ok, errors: contractCheck.errors });
     store.advance(record, "EXECUTING");
   } catch { record = null; }
-  const result = await executePlanGuarded(plan,
+  const result = await executeWithOutcome(plan,
     record ? { ...deps, __parentRecord: record, taskStore: store } : deps);
   if (record && store) {
     try {
@@ -2854,4 +2892,4 @@ async function executePlan(plan, deps = {}) {
   return result;
 }
 
-module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };
+module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, outcomePlanner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse };

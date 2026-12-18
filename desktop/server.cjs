@@ -26,6 +26,7 @@ const { secureCards: defaultSecureCards } = require("./secure-password.cjs");
 const { createRobotHandler } = require("./robot-server.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const errorRecovery = require("./error-recovery.cjs");
+const selfHeal = require("./self-heal.cjs");
 const guardrails = require("./guardrails.cjs");
 // Secret-word workflow functions (set/change/evaluate) live
 // in workflow.cjs; require defensively so an older workflow
@@ -681,6 +682,11 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
         return;
       }
       json(res, 404, { error: "unknown notifications route" }); return;
+    }
+    if (req.method === "GET" && req.url === "/api/self-heal/status") {
+      try { json(res, 200, { ok: true, issues: selfHeal.fileStore().load().issues }); }
+      catch { json(res, 200, { ok: true, issues: {} }); }
+      return;
     }
     if (req.url.startsWith("/api/skills")) {
       try {
@@ -2090,11 +2096,14 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
               // search -> varied retry -> verify. User sees plain
               // progress + result only; raw errors logged.
               if (execution && !execution.ok && !execution.cancelled && !execution.timedOut
+                  && !execution.noRetry
                   && !errorRecovery.isHardStop(execution, executedPlan)) {
                 const recovery = await errorRecovery.recover({
-                  // Workflow max-3 TOTAL: initial (+alternate)
-                  // attempts already spent count against the cap.
-                  maxAttempts: Math.max(1, 3 - (retryInfo && retryInfo.retried ? 2 : 1)),
+                  // Persistent recovery: distinct safe strategies
+                  // (searched methods, alternate, observe-replan,
+                  // keyboard-find, official route, subtask), each
+                  // checkpointed; ask only after exhausting them.
+                  maxAttempts: errorRecovery.MAX_RECOVERY_STRATEGIES,
                   request: originalText, plan: executedPlan, firstResult: execution,
                   library: options.learnedLibrary || skillLibrary,
                   // Learned solutions: local reuse always; central
@@ -2132,6 +2141,26 @@ function createKelikDesktopServer(voice, version, onApproved, options = {}) {
                     }
                     if (strategy === "alternate" && typeof voice.alternatePlanFor === "function") {
                       p = voice.alternatePlanFor(executedPlan) || executedPlan;
+                    }
+                    // Varied recovery routes are genuinely different
+                    // plans, not the same attempt renamed.
+                    if (strategy === "observe-replan"
+                        && ["mouse", "open-app", "open-website", "play-song", "search-web"].includes(executedPlan.kind)) {
+                      p = { ...executedPlan, kind: "mouse",
+                        target: `scroll and search page then ${originalText}`,
+                        request: originalText };
+                    } else if (strategy === "keyboard-find"
+                        && ["mouse", "open-website", "play-song", "search-web"].includes(executedPlan.kind)) {
+                      p = { ...executedPlan, kind: "keyboard",
+                        target: originalText, request: originalText };
+                    } else if (strategy === "official-route"
+                        && ["open-app", "mouse", "unknown"].includes(executedPlan.kind)) {
+                      p = { ...executedPlan, kind: "search-web",
+                        target: originalText, request: originalText };
+                    } else if (strategy === "subtask" && executedPlan.kind === "pc-terminal") {
+                      p = { ...executedPlan,
+                        request: originalText.split(/,|\band then\b|\bphir\b/i)[0].trim() || originalText,
+                        target: originalText.split(/,|\band then\b|\bphir\b/i)[0].trim() || originalText };
                     }
                     // Varied, never identical: a failed PC-terminal
                     // compound retries as its concrete sub-task;

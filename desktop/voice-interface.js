@@ -3825,12 +3825,12 @@ var utteranceDuringSpeech=false,utterancePeakRms=0,loudMs=0,pendingDuringSpeech=
 var livePartialText="",livePartialChunk=-1,utteranceStartAt=0,speechEndAt=0,lastHearingMs=0;
 var awaitingPartial=null,partialSnapChunk=-1;
 // Realtime STT endpoint (Zain 2026-12-18: voice call understanding
-// mein time leta hai): complete command partial sends at 500ms
-// silence, punctuation 550ms, short 650ms, default 850ms, trailing
-// connector (aur/and/to/ka...) still waits 1200ms so a mid-sentence
-// pause never cuts the final words. Transcription starts at 250ms
+// mein time leta hai): complete command partial sends at 400ms
+// silence, punctuation 450ms, short 550ms, default 750ms, trailing
+// connector (aur/and/to/ka...) still waits 1100ms so a mid-sentence
+// pause never cuts the final words. Transcription starts at 150ms
 // silence (pre-transcribe) so Whisper runs inside the wait.
-function endpointMs(){var t=(livePartialText||"").trim().toLowerCase();if(!t)return 850;if(/\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a|bhi|wala|wali)$/.test(t))return 1200;if(/[.!?]$/.test(t))return 550;var w=t.split(/\s+/).filter(Boolean);if(w.length>=2&&provisionalIntent(t).route==="mini")return 500;if(speechMs<1500)return 650;return 850}
+function endpointMs(){var t=(livePartialText||"").trim().toLowerCase();if(!t)return 750;if(/\b(aur|and|to|ka|ki|ke|mein|par|phir|then|with|for|the|a|bhi|wala|wali)$/.test(t))return 1100;if(/[.!?]$/.test(t))return 450;var w=t.split(/\s+/).filter(Boolean);if(w.length>=2&&provisionalIntent(t).route==="mini")return 400;if(speechMs<1500)return 550;return 750}
 function showLivePartial(text){if(!text)return;var t=String(text).trim();if(!t)return;if(livePartialText&&t.length<livePartialText.length&&livePartialText.indexOf(t)===0)return;livePartialText=t;heardEl.textContent="\u25cf Hearing: "+t;statusEl.textContent="\u25cf Hearing you\u2026"}
 var voiceMetrics=window.__kelikVoiceMetrics=window.__kelikVoiceMetrics||[];
 function voiceMark(name,detail){try{voiceMetrics.push({name:name,at:Date.now(),detail:detail||""});if(voiceMetrics.length>200)voiceMetrics.shift()}catch(e){}}
@@ -3882,9 +3882,13 @@ function setEngineLine(text){if(engineLine)engineLine.textContent=text}
 function versionLabel(){var m=/Kelik Voice ([0-9.]+)/.exec(document.title);return m?("Kelik "+m[1]):"Kelik"}
 function encodeWav(chunks,sampleRate){
   var total=0,i;for(i=0;i<chunks.length;i++)total+=chunks[i].length;
-  var ratio=sampleRate/16000,outLen=Math.floor(total/ratio),pcm=new Int16Array(outLen),pos=0;
-  var flat=new Float32Array(total),off=0;for(i=0;i<chunks.length;i++){flat.set(chunks[i],off);off+=chunks[i].length}
-  for(i=0;i<outLen;i++){var v=flat[Math.floor(i*ratio)]||0;v=Math.max(-1,Math.min(1,v));pcm[i]=v<0?v*32768:v*32767}
+  var ratio=sampleRate/16000,outLen=Math.floor(total/ratio),pcm=new Int16Array(outLen);
+  // Anti-aliased downsample: average each output sample's input
+  // window instead of nearest-neighbour picking (48k->16k picking
+  // folded high frequencies into the speech band = wrong words).
+  var ci=0,co=0,base=0;
+  function sampleAt(idx){while(ci<chunks.length&&idx>=base+chunks[ci].length){base+=chunks[ci].length;ci++}return ci<chunks.length?(chunks[ci][idx-base]||0):0}
+  for(i=0;i<outLen;i++){var a=Math.floor(i*ratio),b=Math.max(a+1,Math.floor((i+1)*ratio)),sum=0;for(var j=a;j<b;j++)sum+=sampleAt(j);var v=sum/(b-a);v=Math.max(-1,Math.min(1,v));pcm[i]=v<0?v*32768:v*32767}
   var buf=new ArrayBuffer(44+pcm.length*2),view=new DataView(buf);
   function wstr(o,t){for(var j=0;j<t.length;j++)view.setUint8(o+j,t.charCodeAt(j))}
   wstr(0,"RIFF");view.setUint32(4,36+pcm.length*2,true);wstr(8,"WAVEfmt ");view.setUint32(16,16,true);
@@ -3984,12 +3988,12 @@ function startCapture(){
         // intent only, never executes). Not started once silence
         // is building — the pre-transcribe below owns that window,
         // so a stale partial never blocks the final.
-        if(speechMs>350&&speechMs-partialAt>450&&silenceMs<200)requestPartial(rate);
-        // Pre-transcribe: 250ms of silence and the snapshot is
+        if(speechMs>250&&speechMs-partialAt>350&&silenceMs<150)requestPartial(rate);
+        // Pre-transcribe: 150ms of silence and the snapshot is
         // newer than the last partial — start Whisper NOW, inside
         // the endpoint wait, so understanding is mostly done by
         // the time the endpoint fires.
-        if(silenceMs>=250&&speechMs>300&&livePartialChunk<lastLoudChunk)requestPartial(rate);
+        if(silenceMs>=150&&speechMs>250&&livePartialChunk<lastLoudChunk)requestPartial(rate);
         if((silenceMs>endpointMs()&&speechMs>200)||speechMs>20000){
           // Trim trailing silence chunks: Whisper gets only the
           // spoken part, so it answers sooner.

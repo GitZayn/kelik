@@ -2566,13 +2566,16 @@ if (!gotLock) {
         // Offline Whisper hearing engine (first-run download,
         // cached in userData). Falls back to Windows recognizer
         // in the page if this is missing or fails.
-        engine: whisperMod ? {
-          // Status check = voice page loading: warm the persistent
-          // whisper-server so the model is loaded before first speech.
-          status: () => { if (whisperMod.warmWhisperServer) whisperMod.warmWhisperServer(hearingDir).catch(() => {}); return whisperMod.engineStatus(hearingDir); },
-          install: (onProgress) => whisperMod.installWhisperEngine(hearingDir, { onProgress }),
-          transcribe: (wav, opts) => whisperMod.transcribeWav(hearingDir, wav, opts || {}),
-        } : undefined,
+        engine: whisperMod ? (() => {
+          const spec = () => whisperMod.whisperSpec ? whisperMod.whisperSpec((loadNorm().voice || {}).hearing) : undefined;
+          return {
+            // Status check = voice page loading: warm the persistent
+            // whisper-server so the model is loaded before first speech.
+            status: () => { if (whisperMod.warmWhisperServer) whisperMod.warmWhisperServer(hearingDir, undefined, spec()).catch(() => {}); return whisperMod.engineStatus(hearingDir, undefined, spec()); },
+            install: (onProgress) => whisperMod.installWhisperEngine(hearingDir, { onProgress, spec: spec() }),
+            transcribe: (wav, opts) => whisperMod.transcribeWav(hearingDir, wav, { ...(opts || {}), spec: spec() }),
+          };
+        })() : undefined,
         // Real agent: model brain + screen + mouse/keyboard.
         // No model configured -> handled:false -> shortcuts +
         // an honest note on how to add a free Gemini/Groq key.

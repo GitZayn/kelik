@@ -1,6 +1,6 @@
 {
   "name": "kelik-desktop",
-  "version": "3.20.74",
+  "version": "3.20.75",
   "private": true,
   "type": "module",
   "main": "main.cjs",
@@ -34,6 +34,8 @@
       "click-finder.cjs",
       "error-log.cjs",
       "error-recovery.cjs",
+      "recovery-checkpoint.cjs",
+      "self-heal.cjs",
       "learned-solutions.cjs",
       "overlay.cjs",
       "workflow.cjs",
@@ -114,6 +116,7 @@
       "agent-contract.cjs",
       "verify-interface.cjs",
       "planner.cjs",
+      "outcome-planner.cjs",
       "release-gate.cjs",
       "api-keys.cjs"
     ],

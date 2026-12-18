@@ -25,6 +25,8 @@
 const workflow = require("./workflow.cjs");
 const learnedSolutions = require("./learned-solutions.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
+const recoveryCheckpoint = require("./recovery-checkpoint.cjs");
+const MAX_RECOVERY_STRATEGIES = 8;
 
 const HARD_STOP = /\b(permission|allow once|secure card|password|otp|two-factor|passkey|captcha|payment|pay now|card details|approve|ijazat)\b/i;
 const RISKY_KINDS = new Set(["delete-file", "install-software", "make-payment", "publish", "use-login", "register-account"]);
@@ -44,8 +46,10 @@ function plainProgress(step, urdu) {
     retry: ["Trying another way.", "Dusre tareeke se try kar raha hun."],
     learned: ["Found a fix that worked — saved it for next time.", "Hal mil gaya aur save kar liya, agli dafa foran hoga."],
     usedLearned: ["I used the method I learned last time.", "Seekha hua tareeqa use kiya."],
-    giveup: ["I tried a few ways and it still isn't working. Tell me the exact name/screen and I'll continue from there.",
-             "Kai tareeke try kiye, abhi nahi hua. Sahi naam ya screen bata do, wahin se aage karunga."],
+    checkpoint: ["Saved where I got to — say continue and I will resume from there, not from the start.",
+                 "Jahan tak pahuncha tha save kar liya hai — continue bolo, wahin se aage karunga, shuru se nahi."],
+    giveup: ["I exhausted the safe ways I can try on my own. Tell me the exact name/screen and I'll continue from the checkpoint.",
+             "Jo safe tareeke main khud try kar sakta tha, sab kar liye. Sahi naam ya screen bata do, checkpoint se aage karunga."],
   };
   const pair = lines[step] || lines.retry;
   return urdu ? pair[1] : pair[0];
@@ -108,6 +112,9 @@ function buildSearchQueries(request, plan, result) {
   if (/wifi/i.test(req) && /signal|channel/i.test(req))
     push("how to check wifi signal strength and channel on Windows netsh wlan show interfaces"),
     push("what is netsh wlan show interfaces");
+  if (/windows 11|win ?11/i.test(req))
+    push("how to check Windows 11 readiness TPM 2.0 Secure Boot Get-Tpm Confirm-SecureBootUEFI"),
+    push("Windows 11 system requirements TPM Secure Boot CPU RAM storage");
   if (/\bip address\b/i.test(req))
     push("how to check my IP address on Windows ipconfig"),
     push("what is ipconfig");
@@ -289,7 +296,10 @@ function recordLearnedOutcome(hit, result, plan) {
  */
 async function recover(opts) {
   const { request, plan, firstResult, attempt, search, learnedFile, onProgress, log } = opts;
-  const maxAttempts = Math.min(workflow.MAX_TRIES_PER_STEP, opts.maxAttempts || workflow.MAX_TRIES_PER_STEP);
+  // Persistent recovery (Zain: har man leta hai): up to 8 DISTINCT
+  // safe strategies. The 3-try cap is per identical step, not per
+  // goal — a different route is a different step.
+  const maxAttempts = Math.max(1, Math.min(MAX_RECOVERY_STRATEGIES, opts.maxAttempts || MAX_RECOVERY_STRATEGIES));
   const urdu = /\b(karo|kholo|nahi|mera|meri|hai|chalao)\b/i.test(request || "");
   const progress = [];
   const say = (step) => {
@@ -332,34 +342,60 @@ async function recover(opts) {
   }
 
   say("diagnose");
+  const checkpointStore = opts.checkpointStore || recoveryCheckpoint.createStore(
+    opts.checkpointFile === null ? { file: null, memory: opts.checkpointMemory || {} }
+      : opts.checkpointFile ? { file: opts.checkpointFile } : {});
+  let checkpoint = null;
+  try { checkpoint = checkpointStore.get(request, plan); } catch {}
+  const alreadyTried = new Set(checkpoint ? checkpoint.tried || [] : []);
   let hint = learnedEntry ? learnedEntry.method : "";
-  let findings = "";
-  let queries = [];
+  let findingsList = checkpoint ? [...(checkpoint.findings || [])] : [];
+  let findings = findingsList.join("\n");
+  let queries = checkpoint ? [...(checkpoint.queries || [])] : [];
 
   // Zain's rule: backend internet search FIRST (unless a
   // learned fix already exists) — information first, then
   // the retry applies it. Queries: how to / what is / who is.
-  if (!hint && typeof search === "function") {
+  const searchMore = async (resultForQueries) => {
+    if (typeof search !== "function") return 0;
     say("search");
-    queries = buildSearchQueries(request, plan, firstResult);
-    for (const q of queries) {
+    let added = 0;
+    for (const q of buildSearchQueries(request, plan, resultForQueries)) {
+      if (queries.includes(q)) continue;
+      queries.push(q);
       try {
         const found = usefulAnswer(await search(q));
         rawLog(`recovery search q="${q}" useful=${!!found}`);
-        if (found) { findings = found; hint = found; break; }
+        // Do not stop at the first method: collect distinct
+        // methods so a failed one is followed by another.
+        if (found && !findingsList.includes(found)) {
+          findingsList.push(found); added++;
+          if (findingsList.length >= 4) break;
+        }
       } catch (e) { rawLog(`recovery search failed ${String(e.message || e)}`); }
     }
-  }
+    findings = findingsList.join("\n");
+    if (!hint && findingsList.length) hint = findingsList[0];
+    return added;
+  };
+  if (!hint) await searchMore(firstResult);
 
   // Varied strategies, never the identical attempt twice.
   const strategies = [];
-  if (learnedEntry) strategies.push({ name: "learned", hint: learnedEntry.method });
-  else if (hint) strategies.push({ name: "searched-fix", hint });
-  if (candidateEntry && candidateEntry.method !== hint)
-    strategies.push({ name: "candidate", hint: candidateEntry.method });
-  strategies.push({ name: "alternate", hint });
-  strategies.push({ name: "retry", hint });
-  if (hint && !learnedEntry) strategies.push({ name: "searched-alternate", hint });
+  const addStrategy = (name, strategyHint) => {
+    const sig = `${name}:${String(strategyHint || "").slice(0, 160)}`;
+    if (alreadyTried.has(sig)) return;
+    if (strategies.some((x) => x.sig === sig)) return;
+    strategies.push({ name, hint: strategyHint || "", sig });
+  };
+  if (learnedEntry) addStrategy("learned", learnedEntry.method);
+  findingsList.forEach((f, i) => addStrategy(i === 0 ? "searched-fix" : `searched-fix-${i + 1}`, f));
+  if (candidateEntry) addStrategy("candidate", candidateEntry.method);
+  addStrategy("alternate", hint);
+  addStrategy("observe-replan", hint);
+  addStrategy("keyboard-find", hint);
+  addStrategy("official-route", hint);
+  addStrategy("subtask", hint);
 
   let last = firstResult;
   const seenFailures = new Set([String(firstResult && firstResult.message || "")]);
@@ -368,7 +404,9 @@ async function recover(opts) {
     say("retry");
     try {
       last = await attempt(strategy.name, strategy.hint || hint,
-        { diagnosis, queries, findings });
+        { diagnosis, queries, findings, findingsList, checkpoint,
+          attemptIndex: i, strategy: strategy.name,
+          completedSteps: checkpoint ? checkpoint.completedSteps || [] : [] });
     } catch (e) {
       rawLog(`recovery attempt ${strategy.name} threw ${String(e.message || e)}`);
       last = { ok: false, message: String(e.message || e) };
@@ -399,6 +437,7 @@ async function recover(opts) {
           }
         } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
       }
+      try { checkpointStore.clear(request, plan); } catch {}
       const contributed = await maybeContribute(opts, savedEntry, rawLog);
       say(strategy.name === "learned" ? "usedLearned" : "learned");
       return { result: last, recovered: true, strategy: strategy.name, workflow: wf,
@@ -423,37 +462,47 @@ async function recover(opts) {
     // Identical deterministic failure again: stop spawning
     // repeats (Zain screenshot: four failed terminal panels).
     const sig = String(last && last.message || "");
-    if (sig && seenFailures.has(sig) && plan
-        && ["pc-terminal", "open-app"].includes(plan.kind)) {
-      rawLog("recovery stopped: identical deterministic failure, no more repeats");
-      break;
-    }
+    if (sig && seenFailures.has(sig))
+      rawLog("identical failure shape: that route is dead, moving to a different strategy (not giving up)");
     seenFailures.add(sig);
+    try {
+      checkpoint = checkpointStore.save(request, plan, {
+        tried: [strategy.sig], findings: findingsList, queries,
+        failures: [sig], lastStrategy: strategy.name,
+        completedSteps: last && last.completedSteps ? last.completedSteps : [],
+      });
+    } catch {}
+    // Checkpoint resume across calls: strategies already tried
+    // in an earlier run are skipped via alreadyTried above.
     // New failure shape mid-recovery: one more backend search
     // with the new error before the next varied attempt.
-    if (!findings && typeof search === "function" && i + 1 < strategies.length) {
-      say("search");
-      for (const q of buildSearchQueries(request, plan, last)) {
-        if (queries.includes(q)) continue;
-        queries.push(q);
-        try {
-          const found = usefulAnswer(await search(q));
-          if (found) { findings = found; hint = found; break; }
-        } catch (e) { rawLog(`recovery search failed ${String(e.message || e)}`); }
-      }
-      // New information replaces the failed learned hint on
-      // remaining strategies (candidate keeps its own method
-      // so it is still tested as-is).
+    // New failure shape OR methods running low: search again
+    // with the new error and append any NEW method as its own
+    // strategy — only ask the user after safe options exhaust.
+    if (typeof search === "function" && strategies.length < MAX_RECOVERY_STRATEGIES) {
+      const before = findingsList.length;
+      await searchMore(last);
+      findingsList.slice(before).forEach((f, j) =>
+        addStrategy(`searched-fix-${before + j + 1}`, f));
       if (hint) for (const s of strategies.slice(i + 1))
-        if (s.name !== "candidate") s.hint = hint;
+        if (!s.hint && s.name !== "candidate") s.hint = hint;
     }
   }
 
-  rawLog(`recovery gave up key=${key} raw=${String(last && last.message || "").slice(0, 300)}`);
+  try {
+    checkpoint = checkpointStore.save(request, plan, {
+      findings: findingsList, queries,
+      failures: [String(last && last.message || "")],
+    });
+  } catch {}
+  say("checkpoint");
+  rawLog(`recovery exhausted safe strategies key=${key} tried=${checkpoint ? (checkpoint.tried || []).length : 0}`);
   return {
-    result: { ok: false, message: plainProgress("giveup", urdu),
-      verification: { verified: false, evidence: "recovery loop exhausted; raw error logged, not shown" } },
-    recovered: false, progress,
+    result: { ok: false, askUser: true, checkpointSaved: true,
+      checkpoint: checkpoint ? { tried: checkpoint.tried, lastStrategy: checkpoint.lastStrategy } : null,
+      message: plainProgress("giveup", urdu),
+      verification: { verified: false, evidence: "all safe recovery strategies exhausted; checkpoint saved for resume; raw error logged, not shown" } },
+    recovered: false, exhausted: true, checkpoint, progress,
   };
 }
 
@@ -485,19 +534,65 @@ async function learnUnknown(opts) {
   if (typeof onProgress === "function") {
     try { onProgress(plainProgress("search", urdu), "search"); } catch {}
   }
-  const queries = buildSearchQueries(request, { kind: "unknown" }, null);
-  let hint = "";
+  const checkpointStore = opts.checkpointStore || recoveryCheckpoint.createStore(
+    opts.checkpointFile === null ? { file: null, memory: opts.checkpointMemory || {} }
+      : opts.checkpointFile ? { file: opts.checkpointFile } : {});
+  let checkpoint = null;
+  try { checkpoint = checkpointStore.get(request, plan); } catch {}
+  const alreadyTried = new Set(checkpoint ? checkpoint.tried || [] : []);
+  const queries = [...(checkpoint ? checkpoint.queries || [] : [])];
+  const findingsList = [...(checkpoint ? checkpoint.findings || [] : [])];
   if (typeof search === "function") {
-    for (const q of queries) {
+    for (const q of buildSearchQueries(request, { kind: "unknown" }, null)) {
+      if (queries.includes(q)) continue;
+      queries.push(q);
       try {
         const found = usefulAnswer(await search(q));
-        if (typeof log === "function") { try { log(`learnUnknown q="${q}" useful=${!!found}`); } catch {} }
-        if (found) { hint = found; break; }
-      } catch { /* next query */ }
+        rawLog(`learnUnknown q="${q}" useful=${!!found}`);
+        if (found && !findingsList.includes(found)) findingsList.push(found);
+        if (findingsList.length >= 4) break;
+      } catch { /* next query: one dead search never ends learning */ }
     }
   }
-  const result = await attempt("unknown-learned", hint,
-    { diagnosis: { cause: "unknown-task", kind: "unknown" }, queries, findings: hint });
+  // Every distinct method gets its own attempt, then varied
+  // routes; only exhausting all of them may ask the user.
+  const attempts = [];
+  findingsList.forEach((f, i) => attempts.push({ name: i ? `unknown-learned-${i + 1}` : "unknown-learned", hint: f }));
+  if (!attempts.length) attempts.push({ name: "unknown-learned", hint: "" });
+  attempts.push({ name: "observe-replan", hint: findingsList[0] || "" });
+  attempts.push({ name: "official-route", hint: findingsList[0] || "" });
+  let result = null; let hint = "";
+  for (const a of attempts.slice(0, MAX_RECOVERY_STRATEGIES)) {
+    const sig = `${a.name}:${String(a.hint || "").slice(0, 160)}`;
+    if (alreadyTried.has(sig)) continue;
+    hint = a.hint;
+    try {
+      result = await attempt(a.name, a.hint,
+        { diagnosis: { cause: "unknown-task", kind: "unknown" }, queries,
+          findings: findingsList.join("\n"), findingsList, checkpoint });
+    } catch (e) { result = { ok: false, message: String(e.message || e) }; }
+    if (verifiedOk(result)) break;
+    if (isHardStop(result, plan)) return result;
+    try {
+      checkpoint = checkpointStore.save(request, plan, {
+        tried: [sig], findings: findingsList, queries,
+        failures: [String(result && result.message || "")], lastStrategy: a.name });
+    } catch {}
+    // A new failure shape earns a fresh backend search.
+    if (typeof search === "function" && result && result.message) {
+      for (const q of buildSearchQueries(request, plan, result)) {
+        if (queries.includes(q)) continue;
+        queries.push(q);
+        try {
+          const found = usefulAnswer(await search(q));
+          if (found && !findingsList.includes(found)) {
+            findingsList.push(found);
+            attempts.push({ name: `unknown-learned-${findingsList.length}`, hint: found });
+          }
+        } catch {}
+      }
+    }
+  }
   let learnedSaved = false;
   if (library && hint && verifiedOk(result) && !isHardStop(result, plan)) {
     try {
@@ -509,10 +604,14 @@ async function learnUnknown(opts) {
       else rawLog(`learned save rejected: ${saved.reason}`);
     } catch (e) { rawLog(`learned save failed ${String(e.message || e)}`); }
   }
+  if (verifiedOk(result)) { try { checkpointStore.clear(request, plan); } catch {} }
   return result && typeof result === "object"
-    ? { ...result, learnedMethod: hint || "", learnedSaved } : result;
+    ? { ...result, learnedMethod: hint || "", learnedSaved,
+        ...(verifiedOk(result) ? {} : { askUser: true, checkpointSaved: true, checkpoint }) }
+    : result;
 }
 
 module.exports = { recover, learnUnknown, isHardStop, plainProgress, problemKey,
   diagnose, buildSearchQueries, sanitiseForSearch, verifiedOk, learnedSolutions,
-  planWithLearnedMethod, lookupBeforeTask, recordLearnedOutcome, searchTerms };
+  planWithLearnedMethod, lookupBeforeTask, recordLearnedOutcome, searchTerms,
+  MAX_RECOVERY_STRATEGIES, recoveryCheckpoint };
