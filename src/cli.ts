@@ -1901,7 +1901,7 @@ async function runVoicePlanHere(plan: unknown): Promise<{ ok: boolean; message: 
     const result = await executePlan(plan, {
       // Combined PC + online tasks: backend search answers
       // the online half with a source (non-private query).
-      webSearch: (q: string) => answerFromWeb(q),
+      webSearch: (q: string) => answerFromWeb(q, { compareSearch: true }),
       openExternal: (url: string) => new Promise<void>((resolve, reject) => {
         const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
         const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -1938,7 +1938,7 @@ function agentHostHere(confirmRisky?: AgentHost["confirmRisky"]): AgentHost {
     createAgentHost: (deps: Record<string, unknown>) => AgentHost;
   };
   return createAgentHost({
-    webSearch: (q: string) => answerFromWeb(q),
+    webSearch: (q: string) => answerFromWeb(q, { compareSearch: true }),
     openExternal: (url: string) => new Promise<void>((resolve, reject) => {
       const cmd = process.platform === "win32" ? "cmd.exe" : process.platform === "darwin" ? "open" : "xdg-open";
       const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
@@ -2220,7 +2220,7 @@ async function commandVoiceApp(args: string[]): Promise<number> {
             reply = conversationalReply(String(data.text || turn.plan.request || ""), execution.ok, execution.message, turn.plan.kind);
           }
           if (turn.plan.kind === "unknown" && typeof data.text === "string" && isKnowledgeQuestion(data.text)) {
-            const web = await answerFromWeb(data.text).catch(() => null);
+            const web = await answerFromWeb(data.text, { compareSearch: true }).catch(() => null);
             if (web && web.answer) reply = web.answer;
           } else if (turn.plan.kind === "unknown" && data.noModelMessage) reply = `${reply} For open-ended tasks I need a free model key in Settings; everyday commands work without one.`;
           res.writeHead(200, { "content-type": "application/json" });

@@ -121,6 +121,12 @@ export function settingsHtml(version = ""): string {
   <p class="hint">Choose words that are not normal yes/no words, at least 3 characters each, and different from each other. They are saved only on this computer as a one-way hash — the words themselves are never saved, shown back, logged, put in chat history, or included in a settings backup. This page only ever shows "set" or "not set". Leave the boxes blank to keep the words already set. Secret words can only be set or changed here in Settings, never by chat or voice.</p>
 </section>
 
+<section><h2>Updates</h2>
+  <p class="hint" id="updateStatus" role="status">Checking for updates…</p>
+  <p class="hint">Kelik checks for a new version by itself and downloads it in the background. When it is ready, one tap here updates Kelik — no browser, no manual download. Your settings, login and learning stay exactly as they are.</p>
+  <div class="row"><button type="button" id="updateCheckBtn" class="alt">Check for updates</button><button type="button" id="updateInstallBtn" style="display:none">Update now</button></div>
+</section>
+
 <section><h2>Kelik API keys</h2>
   <p class="hint">Create a key to use Kelik from your own app or script on this computer. The key is shown once — copy it then. Only a one-way hash is saved on this computer. Guarded actions still need your approval in Kelik; an API key can never approve them.</p>
   <label for="kelikKeyName">Key name</label>
@@ -412,9 +418,30 @@ el("kelikKeyCreate").addEventListener("click",function(){
   fetch("/api/keys",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:el("kelikKeyName").value.trim()||"My key",scopes:scopes})})
   .then(function(r){return r.json()}).then(function(d){
     el("kelikKeyOnce").textContent=d.key?("Copy your key now, it will not be shown again: "+d.key):(d.error||"Could not create key.");
-    loadKelikKeys();});
+    loadKelikKeys();
+  });
 });
 loadKelikKeys();
+function showUpdate(u){
+  var out=el("updateStatus"),btn=el("updateInstallBtn");if(!u){out.textContent="Could not check for updates just now.";return}
+  btn.style.display="none";
+  if(u.status==="ready"){out.textContent="Kelik "+u.latestVersion+" is downloaded and ready. Tap Update now — Kelik will close, update itself and open again. Your settings, login and learning stay.";btn.textContent="Update now to "+u.latestVersion;btn.style.display=""}
+  else if(u.status==="downloading"){out.textContent="Downloading Kelik "+u.latestVersion+" in the background… "+(u.progress||0)+"%"}
+  else if(u.status==="available"){out.textContent="Kelik "+u.latestVersion+" is available — downloading it in the background for you."}
+  else if(u.status==="up-to-date"){out.textContent="Kelik is up to date (version "+u.currentVersion+")."}
+  else if(u.status==="installing"){out.textContent="Updating now — Kelik will open again by itself."}
+  else{out.textContent=u.error||"Checking for updates…"}
+}
+function pollUpdate(){fetch("/api/update/status").then(function(r){return r.json()}).then(function(d){showUpdate(d.update);
+  if(d.update&&(d.update.status==="downloading"||d.update.status==="available"||d.update.status==="checking"))setTimeout(pollUpdate,2000)}).catch(function(){})}
+el("updateCheckBtn").addEventListener("click",function(){el("updateStatus").textContent="Checking for updates…";
+  fetch("/api/update/check",{method:"POST",headers:{"content-type":"application/json"},body:"{}"})
+  .then(function(r){return r.json()}).then(function(d){showUpdate(d.update);pollUpdate()}).catch(function(){el("updateStatus").textContent="Could not check for updates just now."})});
+el("updateInstallBtn").addEventListener("click",function(){el("updateInstallBtn").disabled=true;el("updateStatus").textContent="Updating now — Kelik will close and open again by itself.";
+  fetch("/api/update/install",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({approved:true})})
+  .then(function(r){return r.json()}).then(function(d){el("updateStatus").textContent=d.message||d.error||"Updating…";if(!d.ok)el("updateInstallBtn").disabled=false})
+  .catch(function(){el("updateInstallBtn").disabled=false})});
+pollUpdate();
 el("saveBtn").addEventListener("click",function(){save()});
 el("testApiBtn").addEventListener("click",function(){
   if(!S){el("saved").textContent="Settings are still loading — wait a second, then test again. Nothing was changed.";return}
