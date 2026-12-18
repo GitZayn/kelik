@@ -27,7 +27,10 @@ export interface WebAnswer {
  * connects nothing, no MCP needed. Null when the server
  * has no provider configured/answering (caller falls back
  * to the free routes below, honestly). */
-export declare function serverCompareSearch(q: string, fetchImpl?: FetchImpl): Promise<WebAnswer | null>;
+/** Mask recognisable secrets/PII before a question leaves
+ * this PC for any search provider. */
+export declare function maskSearchQuery(raw: string): string;
+export declare function serverCompareSearch(rawQ: string, fetchImpl?: FetchImpl): Promise<WebAnswer | null>;
 type FetchImpl = (url: string, init?: {
     headers?: Record<string, string>;
 }) => Promise<{

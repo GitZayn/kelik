@@ -18,9 +18,11 @@
 import { type LearnedCorrection } from "./learning.js";
 export { alternatePlanFor, applyLearned, applyLearnedRoute, isReplayRequest, learnCorrection, learnedRouteFor, parseCorrection, runWithAlternateRetry, shouldRetryAlternate, workflowToRepeat, type LearnedCorrection, } from "./learning.js";
 export { transferGuidance, transferReply } from "./transfer-learning.js";
+export { conversationUnderstandingGuidance, understandMessage, understoodReply } from "./conversation-understanding.js";
 export { parse2048Command, scoreBoardDetection } from "./game-2048.js";
 import { type RouteDecision } from "./decision-router.js";
 export { routeDecision, routeLogLine, type RouteDecision, type RouteSurface } from "./decision-router.js";
+export { WORK_TABS, WORK_TAB_LABELS, WORK_TAB_HINTS, HEALING_BY_TAB, HEALING_HARD_STOPS, tabForPlan, tabForRequest, tabForSurface, type WorkTab } from "./work-tabs.js";
 export { understandIntent, normalizeIntentText, type UnderstoodIntent, type IntentOutcome } from "./intent-understanding.js";
 export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
 export { parseWordGameCommand } from "./game-words.js";
@@ -214,6 +216,12 @@ export declare function isRomanUrdu(text: string): boolean;
  * The executor message stays the factual core.
  */
 export declare function conversationalReply(userText: string, ok: boolean, message: string, kind?: string): string;
+export declare function composeInAppText(genre: string, topic: string): string;
+export declare function parseWriteInApp(text: string): {
+    app: string;
+    text: string;
+    genre?: string;
+} | null;
 /**
  * Exact text to type (Zain PC 3.20.72): "Open Notepad on my PC
  * and type: Kelik is working" typed "hello" — the colon after
@@ -290,6 +298,11 @@ export declare function solveMath(raw: string): string | null;
 export declare function nextUpdateReply(request: string): string;
 export declare function pcScopeBlockedReply(plan: VoiceActionPlan): string | null;
 export declare function parseVoiceIntent(raw: string): VoiceActionPlan;
+/** Continuous reels watch (Zain PC 3.20.76, TikTok open):
+ *  "now show me reels until i stop you scroll after one video
+ *  ends" became a generic pointer click. Keep in sync with
+ *  desktop/reels-watch.cjs isReelsWatchRequest. */
+export declare function isReelsWatchRequest(text: string): boolean;
 /** Read a spoken yes/no (and for how long) from an answer. */
 export declare function parsePermissionAnswer(raw: string): {
     answer: "allow" | "deny";

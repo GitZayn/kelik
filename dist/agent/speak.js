@@ -261,8 +261,6 @@ export async function listVoices(options = {}) {
 export function azureVoiceFor(language = "en-GB", chosen) {
     if (chosen && /^[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural$/.test(chosen.trim()))
         return chosen.trim();
-    if (/^ur/i.test(language))
-        return "ur-PK-UzmaNeural";
     if (/^en-US/i.test(language))
         return "en-US-AriaNeural";
     if (/^hi/i.test(language))

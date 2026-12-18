@@ -342,7 +342,7 @@ export function transferForProblem(problem, opts = {}) {
 }
 export function describeTransferPlan(plan, lang = "en") {
     const p = plan.suggestion.principle;
-    if (lang === "roman-urdu") {
+    if (false) {
         return [
             `${p.sourceDomain} se seekha hua usool "${p.name}" yahan lag sakta hai (${plan.suggestion.targetDomain} masla, structure: ${p.pattern}).`,
             `Usool: ${p.principle}`,

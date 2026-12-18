@@ -27,6 +27,7 @@ import { causalReasoningReply, isCausalReasoningQuestion } from "./causal-reason
 import { transferReply } from "./transfer-learning.js";
 import { decomposeGoal, describePlan } from "./goal-planner.js";
 export { transferGuidance, transferReply } from "./transfer-learning.js";
+export { conversationUnderstandingGuidance, understandMessage, understoodReply } from "./conversation-understanding.js";
 import { designEditClarification, designEditSummary, parseDesignEditCommand } from "./design-edit.js";
 import { ambiguousNameQuestion, entityAnswer, personName } from "./web-answer.js";
 import { knowledgeDocsRoute, knowledgeRoute, parseRememberCommand, selfKnowledgeRoute } from "./knowledge-routing.js";
@@ -39,6 +40,7 @@ import { parseWordGameCommand } from "./game-words.js";
 import { parseLiveModeCommand } from "./skydive.js";
 import { routeDecision } from "./decision-router.js";
 export { routeDecision, routeLogLine } from "./decision-router.js";
+export { WORK_TABS, WORK_TAB_LABELS, WORK_TAB_HINTS, HEALING_BY_TAB, HEALING_HARD_STOPS, tabForPlan, tabForRequest, tabForSurface } from "./work-tabs.js";
 import { understandIntent } from "./intent-understanding.js";
 export { understandIntent, normalizeIntentText } from "./intent-understanding.js";
 export { parseLiveModeCommand, partialIntentSafe } from "./skydive.js";
@@ -177,6 +179,7 @@ const PC_RULES = [
     [/\b(open|search)\b.+\b(in|on|inside)\s+(my\s+|the\s+)?(chrome|the browser|your browser|kelik browser)\b/i, "search-web", "browser.use"],
     [/\b(open|kholo|khol kar|khol ke|kholkr)\b.*\b(and type|aur likho|type|likho|likh do|likhdo)\b/i, "open-and-type", "pc.keyboard"],
     [/\b(notepad|word|excel|paint|chrome|edge|firefox)\b.*\b(khol kar|khol ke|kholo)\b.*\b(likho|likh do|type)\b/i, "open-and-type", "pc.keyboard"],
+    [/\b(write|compose|create|type)\b.*\b(in|inside|into)\s+(the\s+|my\s+)?(notepad|wordpad|microsoft word|word|text editor)\b/i, "open-and-type", "pc.keyboard"],
     [/\b(notepad|chrome|edge|firefox|spotify|whatsapp|calculator|paint|word|excel)\b.*\b(kholo)\b/i, "open-app", "pc.apps.open"],
     [/\b(gaana|song|music|pasoori)\b.*\b(chalao|lagao|sunao)\b/i, "play-song", "browser.use"],
     [/\b(chalao|lagao)\b.*\b(gaana|song|pasoori)\b/i, "play-song", "browser.use"],
@@ -523,7 +526,7 @@ export function parsePlaceSearchQuery(text) {
 }
 /** Roman Urdu markers — reply in the user's own mix. */
 export function isRomanUrdu(text) {
-    return /\b(karo|kar do|kholo|band|chalao|lagao|likho|mein|main|kya|hai|hain|nahi|nhi|mera|meri|tum|aap|ji|haan|theek|dhundo|batao|sunao|gaana|seekha|par|tumhara|tumhari|kaisa|kesi|din|kal|kis|jeeta|aaj|bore ho|ho raha|raha hun|rahi hai|rang|badlo|bara|chota|neela|laal|gulabi|banao|bana do|chahiye|mujhe|py|pe|yaad rakho|phans|banda|karun|dusra|agla|ke saath)\b/i.test(String(text ?? ""));
+    return false; // English-only replies (Zain 2026-12-18)
 }
 /**
  * Talk like a person, not a template: warm, short, in the
@@ -537,6 +540,103 @@ export function conversationalReply(userText, ok, message, kind = "") {
     return ok ? `${m}${naturalFollowUp(userText, kind)}` : m;
 }
 /**
+ * Write/compose IN an app (Zain PC 3.20.76 screenshot:
+ * "write a poem in notepad" fell into conversation, the brain
+ * composed a poem and typed it into the foreground window —
+ * which was Kelik itself, so every poem line landed in the
+ * Kelik composer, submitted on Enter, and became its own
+ * task with a "Stop: <poem line>" chip). A named editor app
+ * is the DESTINATION: this is one open-and-type plan whose
+ * text is composed here, and the executor focus-verifies the
+ * app window before a single key is pressed (never Kelik).
+ */
+const WRITE_IN_APP = "(notepad|wordpad|microsoft word|word|text editor)";
+export function composeInAppText(genre, topic) {
+    const t = String(topic ?? "").trim().replace(/[.!?]+$/, "").slice(0, 60);
+    const title = t ? t.replace(/^(the|a|an)\s+/i, "") : "";
+    const cap = title ? title.charAt(0).toUpperCase() + title.slice(1) : "";
+    if (genre === "poem" || genre === "song") {
+        const subject = title || "the morning";
+        return [
+            cap || "A New Morning",
+            "",
+            `Whispers of ${subject} drift through the quiet air,`,
+            "soft light resting gently on the meadow green,",
+            "dreams awaken slowly, one by one,",
+            "and every heart beats in a hopeful rhythm.",
+            "",
+            "The world feels new, the road feels kind,",
+            "each small moment shining clear and true,",
+            `so hold this feeling close to your heart —`,
+            `${subject} has a promise, and it begins with you.`,
+        ].join("\n");
+    }
+    if (genre === "story") {
+        const subject = title || "a small village";
+        return [
+            cap || "A Small Story",
+            "",
+            `Once, in ${subject}, there lived a kind-hearted traveller who believed every day held a small miracle. One morning, a stranger knocked and asked for help finding the road home. The traveller shared breakfast, drew a map, and walked with the stranger until the path was clear.`,
+            "",
+            "When they parted, the stranger smiled and said, \"You did not just show me the road. You reminded me that kindness is the shortest way home.\"",
+        ].join("\n");
+    }
+    if (genre === "letter") {
+        return [
+            "Dear friend,",
+            "",
+            t ? `I hope this letter finds you well. I have been thinking about ${title}, and I wanted to share a few words with you.` : "I hope this letter finds you well. I wanted to share a few words with you and wish you a calm, happy day.",
+            "",
+            "Take care, and write back when you can.",
+            "",
+            "With best wishes",
+        ].join("\n");
+    }
+    if (genre === "essay" || genre === "paragraph") {
+        const subject = title || "a good habit";
+        return [
+            cap || "A Good Habit",
+            "",
+            `${cap || "A good habit"} matters more than it first appears. Small, steady effort each day builds confidence, skill and character, while waiting for a perfect moment often means never starting at all.`,
+            "",
+            "In the end, progress belongs to those who begin, keep going, and learn from every step along the way.",
+        ].join("\n");
+    }
+    // note (only composed when a topic was given)
+    return ["Note", "", t ? `Remember: ${title}.` : "Remember to come back to this."].join("\n");
+}
+export function parseWriteInApp(text) {
+    const t = String(text ?? "").trim().replace(/[.!?]+$/, "").trim();
+    if (!t)
+        return null;
+    const cleanTopic = (v) => String(v ?? "").trim()
+        .replace(/\s+please$/i, "").replace(/[.!?]+$/, "").trim().slice(0, 60);
+    const genre = "(poem|story|letter|song|essay|paragraph|note)";
+    let m = new RegExp(`^(?:please\\s+)?(?:write|compose|create|type)\\s+(?:me\\s+)?(?:a|an|the|one)?\\s*${genre}(?:\\s+(?:about|on|for)\\s+(.+?))?\\s+(?:in|inside|into)\\s+(?:the\\s+|my\\s+)?${WRITE_IN_APP}(?:\\s+(?:about|on|for)\\s+(.+))?$`, "i").exec(t)
+        || new RegExp(`^(?:in|inside)\\s+(?:the\\s+|my\\s+)?${WRITE_IN_APP},?\\s+(?:write|compose|create|type)\\s+(?:me\\s+)?(?:a|an|the|one)?\\s*${genre}(?:\\s+(?:about|on|for)\\s+(.+))?$`, "i").exec(t);
+    if (m) {
+        const appFirst = /^(?:in|inside)\b/i.test(t);
+        const app = (appFirst ? m[1] : m[3])?.toLowerCase() ?? "notepad";
+        const kind = (appFirst ? m[2] : m[1])?.toLowerCase() ?? "poem";
+        const topic = cleanTopic(appFirst ? m[3] : (m[2] || m[4]));
+        if (kind === "note" && !topic)
+            return null; // ask what the note says
+        return { app, genre: kind, text: composeInAppText(kind, topic).slice(0, 500) };
+    }
+    // Exact text: "write hello in notepad" / "type hello in notepad"
+    // types hello there — never "hello in Notepad" into Kelik.
+    m = new RegExp(`^(?:please\\s+)?(?:write|type)\\s+(.+?)\\s+(?:in|inside|into)\\s+(?:the\\s+|my\\s+)?${WRITE_IN_APP}$`, "i").exec(t);
+    if (m) {
+        let words = m[1].trim();
+        const q = /^"([\s\S]*)"$/.exec(words) || /^'([\s\S]*)'$/.exec(words);
+        if (q)
+            words = q[1].trim();
+        if (words && !/^(a|an|the)\s+(poem|story|letter|song|essay|paragraph|note)\b/i.test(words))
+            return { app: m[2].toLowerCase(), text: words.slice(0, 500) };
+    }
+    return null;
+}
+/**
  * Exact text to type (Zain PC 3.20.72): "Open Notepad on my PC
  * and type: Kelik is working" typed "hello" — the colon after
  * "type" broke the old regex and the fallback defaulted to
@@ -544,6 +644,9 @@ export function conversationalReply(userText, ok, message, kind = "") {
  * type:/likho:, quotes stripped) and NEVER defaulted.
  */
 export function parseOpenAndType(text) {
+    const inApp = parseWriteInApp(text);
+    if (inApp)
+        return { app: inApp.app, text: inApp.text };
     const t = String(text ?? "").trim();
     const cleanApp = (a) => a.trim().toLowerCase()
         .replace(/^(the|my)\s+/, "")
@@ -663,6 +766,8 @@ export function isExplicitActionCommand(raw) {
         return false;
     if (isWebsiteBuildRequest(t))
         return true;
+    if (parseWriteInApp(t))
+        return true;
     if (parseLibraryCommand(t))
         return true;
     if (/^(remember|yaad rakho|yaad kar lo|note kar lo|note karo)\b/.test(t)
@@ -714,7 +819,7 @@ export function parseLibraryCommand(request) {
     if (!inApp)
         return null;
     return { kind: "library", request, target: "library",
-        summary: isRomanUrdu(request) || /\b(kholo|dikhao|meri|tasveer)\b/i.test(request)
+        summary: false
             ? "Library khol raha hun — bheji aur mili hui tasveerein yahin dikhengi."
             : "Opening Library — your sent and received images are here.",
         reason: "Library command from chat: open Kelik's in-app Library tab, never Chrome or a website." };
@@ -740,7 +845,7 @@ export function robotActionPlan(request, action) {
     };
     const [ur, en] = labels[action] ?? ["action karke dikhayega", "do the action"];
     return { kind: "robot", request, target: action,
-        summary: isRomanUrdu(request) || /\b(ko|kaho|karo|hilao|hilane|banda)\b/i.test(request)
+        summary: false
             ? `Robot Simulator khol raha hun — banda ${ur}.`
             : `Opening Robot Simulator — the avatar will ${en}.`,
         reason: "Robot command from chat: open the simulator and run the action there." };
@@ -1169,11 +1274,44 @@ export function parseVoiceIntent(raw) {
     const blocked = pcScopeBlockedReply(plan);
     return blocked ? { ...plan, summary: blocked } : plan;
 }
+/** Continuous reels watch (Zain PC 3.20.76, TikTok open):
+ *  "now show me reels until i stop you scroll after one video
+ *  ends" became a generic pointer click. Keep in sync with
+ *  desktop/reels-watch.cjs isReelsWatchRequest. */
+export function isReelsWatchRequest(text) {
+    const t = ` ${String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim()} `;
+    if (!/\b(reels?|shorts|tik ?tok|videos?)\b/.test(t))
+        return false;
+    const continuous = /\b(until|till|jab tak|keep|continue|continuously|lagatar|chalate raho|dikhate raho|scroll karte raho|one by one|ek ke baad ek)\b/.test(t)
+        || /\bafter (one|each|every|the) (video|reel|short)\b/.test(t)
+        || /\b(video|reel) (ends|khatam)\b/.test(t)
+        || /\bends?\b[^.]*\b(scroll|next|agla|dusra)\b/.test(t)
+        || /\b(scroll|next|agla)\b[^.]*\b(ends?|khatam)\b/.test(t);
+    const action = /\b(show|watch|play|scroll\w*|chalao|dikhao|dekho|lagao|next|agla)\b/.test(t);
+    if (/\b(how|why|what|kaise|kese|kyun|kya hai)\b/.test(t)
+        && !/\b(until|jab tak|keep|scroll)\b/.test(t))
+        return false;
+    return continuous && action;
+}
 function parseVoiceIntentInner(raw) {
     const request = clean(raw);
     const text = request.toLowerCase();
     if (!request)
         return { kind: "greeting", request: raw, summary: "Hi — what would you like to do?" };
+    // Reels watch loop FIRST: "until i stop you" is the loop's
+    // stop condition, never a pause/stop command, and "scroll
+    // after one video ends" is not a one-off scroll/click.
+    if (!isNegatedCommand(request) && !isHowToQuestion(request)
+        && isReelsWatchRequest(request)) {
+        const site = /\btik ?tok\b/i.test(text) ? "tiktok"
+            : /\binstagram\b|\binsta\b/i.test(text) ? "instagram"
+                : /\byou ?tube\b|\bshorts\b/i.test(text) ? "youtube" : "";
+        return { kind: "mouse", request,
+            target: site ? `reels-watch ${site}` : "reels-watch",
+            scope: "browser.use", risk: SCOPE_RISK["browser.use"],
+            summary: "Showing reels — I will scroll to the next one each time a video ends, until you press Stop.",
+            reason: "Continuous reels watch loop: watch the active video, advance only when it ends, verify the next video, per-task Stop ends it." };
+    }
     // Media + system volume FIRST (Zain PC 2026-12-18): the mute
     // prompt was swallowed by conversation talk. Named tab/song =
     // tab media; PC/system/bare awaz kam-zyada = system volume.
@@ -1197,6 +1335,23 @@ function parseVoiceIntentInner(raw) {
                 reason: "Tab media control: mute/unmute/pause the playing tab, verified state, never reopen." };
         }
     }
+    // Write/compose in a named editor app FIRST (Zain PC
+    // 3.20.76): "write a poem in notepad" is one open-and-type
+    // task in Notepad — never conversation/brain, whose typing
+    // landed in Kelik's own composer line by line.
+    if (!isNegatedCommand(request) && !isHowToQuestion(request)) {
+        const writeInApp = parseWriteInApp(request);
+        if (writeInApp) {
+            const appLabel = writeInApp.app === "notepad" ? "Notepad"
+                : writeInApp.app === "word" || writeInApp.app === "microsoft word" ? "Word"
+                    : writeInApp.app.charAt(0).toUpperCase() + writeInApp.app.slice(1);
+            return { kind: "open-and-type", request,
+                target: `${writeInApp.app}|${writeInApp.text}`,
+                scope: "pc.keyboard", risk: SCOPE_RISK["pc.keyboard"],
+                summary: `Writing that in ${appLabel} — I will focus ${appLabel} first, verify it is the focused window, and only then type.`,
+                reason: "Write-in-app: named editor is the destination; executor focus-verifies the app window before typing so text can never land in Kelik." };
+        }
+    }
     if (isConversationTalk(request) && !isExplicitActionCommand(request))
         return { kind: "conversation", request, summary: conversationReply(request) };
     // Live Mode first: "live mode chalao" must not fall into
@@ -1213,7 +1368,7 @@ function parseVoiceIntentInner(raw) {
             reason: "Live mode command: measured screen loop, annotation overlay, user override pause/resume." };
     }
     if (/\b(what (have|did) you learn|what you have learned|kya seekha|seekha hai|learning list|things learned)\b/i.test(text)) {
-        return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning ki details Settings mein hain — wahan Learning section kholo." : "Learning details live in Settings — open the Learning section there." };
+        return { kind: "greeting", request, summary: isRomanUrdu(request) ? "Learning details are in Settings — open the Learning section there." : "Learning details live in Settings — open the Learning section there." };
     }
     // Negation first: "don't play pasoori" / "payment mat karo"
     // contains the action word but means do NOT do it. Never
@@ -1261,7 +1416,7 @@ function parseVoiceIntentInner(raw) {
     // Urdu script mirrors in Urdu script.
     if (/[\u0600-\u06FF]/.test(request)) {
         if (/تم کون ہو|آپ کون ہیں|کس نے بنایا|تمہیں کس نے/.test(request))
-            return { kind: "greeting", request, summary: "میں Kelik AI ہوں، مجھے Zee Developers نے بنایا ہے۔ میں Kelik Mini پر چلتا ہوں، جو Kelik کا اپنا ماڈل ہے۔" };
+            return { kind: "greeting", request, summary: "I'm Kelik AI, created by Zee Developers. I run on Kelik Mini, Kelik's own model." };
         if (/یوٹیوب/.test(request) && /(چلاؤ|لگاؤ|سناؤ)/.test(request)) {
             const song = request.replace(/یوٹیوب\s*پر/, "").replace(/(گانا|گانا)?\s*(چلاؤ|لگاؤ|سناؤ)\s*$/, "").trim() || "song";
             return { kind: "play-song", request, target: song, scope: "browser.use",
@@ -1525,7 +1680,7 @@ function parseVoiceIntentInner(raw) {
     }
     const workCmd = isExplicitActionCommand(request) ? null : parseWorkCommand(request);
     if (workCmd) {
-        return { kind: "greeting", request, summary: workCmd.romanUrdu
+        return { kind: "greeting", request, summary: false
                 ? "Ye kaam Kelik desktop app mein hota hai — wahan reminder/project isi computer par save hota hai. App khol kar phir kehna."
                 : "That works in the Kelik desktop app, where reminders and projects are saved on this computer. Open the app and ask again." };
     }
@@ -1717,7 +1872,7 @@ function parseVoiceIntentInner(raw) {
         return { kind: "fill-form", request, target: JSON.stringify(details), scope: "browser.use", risk: SCOPE_RISK["browser.use"],
             summary: isRomanUrdu(request)
                 ? (/\bchrome\b/i.test(text)
-                    ? "Chrome mein form bhar raha hun — password ke step par secure card khud aa jayega, wahan likhna, main field mein bhar dunga, store kabhi nahi karunga."
+                    ? "Filling the form in Chrome — at the password step a secure card will appear; type there and I will fill the field, never store it."
                     : "Form bhar raha hun — password ke step par secure card khud aa jayega, wahan likhna, main field mein bhar dunga, store kabhi nahi karunga.")
                 : (/\bchrome\b/i.test(text)
                     ? "Going to your Chrome and filling the form — at the password step the secure card will appear by itself; type it there and I will fill the field, never stored."
@@ -2747,8 +2902,11 @@ export function voiceInterfaceHtml(version = "") {
 <div id="giftPanel" role="dialog" aria-label="Share Kelik"><h2>Share Kelik</h2><p>Send Kelik to a friend. Copy the link and share it anywhere.</p><p id="giftMsg" style="min-height:20px"></p><div class="row"><button id="giftCopy" type="button">Copy link</button><button id="giftClose" type="button">Close</button></div></div>
 <div id="sidebarScrim"></div>
 <aside id="chatSidebar" aria-label="Chat history"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><h2>Kelik</h2><button id="closeSidebar" type="button" aria-label="Close chat history" title="Close">×</button></div><p class="side-note">Saved on this PC only.</p><div class="sideLabel">Tabs</div>
-<button class="sideTab active" id="tabMainChat" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Main chat</button>
+<button class="sideTab active" id="tabMainChat" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Chat</button>
+<button class="sideTab" id="tabTasks" type="button" aria-label="Tasks" title="Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="m8 12 3 3 5-6"/></svg>Tasks</button>
 <button class="sideTab" id="tabBrowser" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Browser</button>
+<button class="sideTab" id="tabCode" type="button" aria-label="Code" title="Code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-5 4 5 4M16 8l5 4-5 4"/></svg>Code</button>
+<button class="sideTab" id="tabChrome" type="button" aria-label="Chrome" title="Chrome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3h8M4 16l4-7M16 16l-4 5"/></svg>Chrome</button>
 <button class="sideTab" id="tabGames" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg>Games</button>
 <a class="sideTab" id="tabRobot" href="/robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg>Robot</a>
 <button class="sideTab" id="tabLibrary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>Library</button>
@@ -2801,10 +2959,20 @@ export function voiceInterfaceHtml(version = "") {
   <div class="sceneHead"><button id="robotBack" type="button">← Back to chat</button><div id="robotTitle">Robot Simulator</div></div>
   <iframe id="robotFrame" title="Kelik Robot Simulator"></iframe>
 </section>
+<section id="workTabScreen" aria-label="Work tab" style="display:none;position:fixed;inset:0;z-index:94;background:#0b0b0c;color:#f5f5f2;flex-direction:column">
+  <div class="sceneHead"><button id="workTabBack" type="button">← Back to chat</button><div id="workTabTitle">Tasks</div></div>
+  <p id="workTabHint" style="margin:14px 16px 4px;color:#c9c9ce;max-width:760px"></p>
+  <p style="margin:4px 16px;color:#8e8e96;max-width:760px">Self-healing is on in every tab. Permission, password, code, captcha and payment always stop for you.</p>
+  <div id="workTabList" aria-live="polite" style="margin:12px 16px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1"></div>
+  <div style="display:flex;gap:10px;margin:0 16px 84px"><input id="workTabInput" placeholder="Type here for this tab" autocomplete="off" style="flex:1;min-width:0;padding:13px 16px;border-radius:999px;border:1px solid #444;background:#232325;color:#fff;font-size:16px"><button id="workTabSend" type="button" style="padding:12px 20px;border-radius:999px;border:0;background:#fff;color:#111;font-weight:700;cursor:pointer">Send</button></div>
+</section>
 
 <nav id="bottomNav" aria-label="Kelik tabs">
 <button id="navChat" class="active" type="button" aria-label="Main chat" title="Main chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></button>
+<button id="navTasks" type="button" aria-label="Tasks" title="Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="m8 12 3 3 5-6"/></svg></button>
 <button id="navBrowser" type="button" aria-label="Kelik Browser" title="Kelik Browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+<button id="navCode" type="button" aria-label="Code" title="Code"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-5 4 5 4M16 8l5 4-5 4"/></svg></button>
+<button id="navChrome" type="button" aria-label="Chrome" title="Chrome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3h8M4 16l4-7M16 16l-4 5"/></svg></button>
 <button id="navGames" type="button" aria-label="Games" title="Games"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v4M5 13h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18.5" cy="14" r=".6" fill="currentColor"/></svg></button>
 <button id="navRobot" type="button" aria-label="Robot" title="Robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M12 9V5M8 5h8"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/></svg></button>
 <button id="navLibrary" type="button" aria-label="Library" title="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></button>
@@ -2829,7 +2997,7 @@ function stopTaskEntry(entry){
   if(entry){entry.userStopped=true;try{entry.controller.abort()}catch(e){}}
   return fetch("/api/task/stop",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(entry?{chatId:entry.chatId,clientTaskId:entry.clientTaskId}:{chatId:currentChatId})})
     .then(function(r){return r.json()})
-    .then(function(d){statusEl.textContent=(d&&d.reply)||"Stopped.";if(!entry)bubble("agent",(d&&d.reply)||"Rok diya.");return d})
+    .then(function(d){statusEl.textContent=(d&&d.reply)||"Stopped.";if(!entry)bubble("agent",(d&&d.reply)||"Stopped.");return d})
     .catch(function(){statusEl.textContent="Could not stop — is the app connected?";return null});
 }
 function stopLatestTask(){stopSpeakingNow();return stopTaskEntry(activeRequests.length?activeRequests[activeRequests.length-1]:null)}
@@ -3114,6 +3282,12 @@ var reminderSeen={};
 function reminderBeep(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var ctx=new C();var o=ctx.createOscillator();var g=ctx.createGain();o.frequency.value=880;g.gain.value=0.12;o.connect(g);g.connect(ctx.destination);o.start();setTimeout(function(){try{o.stop();ctx.close()}catch(e){}},450)}catch(e){}}
 function pollReminders(){fetch("/api/notifications").then(function(r){return r.json()}).then(function(d){var notes=(d&&d.notifications)||[];var ids=[];notes.forEach(function(n){if(reminderSeen[n.id])return;reminderSeen[n.id]=1;ids.push(n.id);bubble("agent",(n.overdue?"Reminder (overdue): ":"Reminder: ")+(n.task||n.text||""),null,false,"reminder:"+n.id);statusEl.textContent="Reminder: "+(n.task||n.text||"");reminderBeep();try{if(window.Notification&&Notification.permission==="granted")new Notification("Kelik reminder",{body:n.task||n.text||""})}catch(e){}});if(ids.length)fetch("/api/notifications/ack",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({ids:ids})}).catch(function(){})}).catch(function(){})}
 setInterval(pollReminders,5000);setTimeout(pollReminders,1500);
+/* Force-update notice (Zain 2026-12-18): required update shows
+   in chat at once, 24h grace, then Kelik installs by itself.
+   English UI; once per version per phase. */
+var updateNoticeSeen={};
+function pollUpdateNotice(){fetch("/api/update/status").then(function(r){return r.json()}).then(function(d){var u=d&&d.update;if(!u||!u.updateAvailable||!u.notice)return;var key=u.latestVersion+"|"+u.status;if(updateNoticeSeen[key])return;updateNoticeSeen[key]=1;bubble("agent",u.notice,null,false,"update:"+key);statusEl.textContent="Kelik "+u.latestVersion+" update required";try{if(window.Notification&&Notification.permission==="granted")new Notification("Kelik update",{body:u.notice})}catch(e){}}).catch(function(){})}
+setInterval(pollUpdateNotice,30000);setTimeout(pollUpdateNotice,2500);
 
 var termSeq=0,termPanels={},termPoll=null,termSeen={},termFetching=false;
 function termPanelFor(ev){
@@ -3231,6 +3405,7 @@ function send(payload,heard,typed){
       if(data.plan&&data.plan.kind==="library"){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",data.reply,null,false,turnId?turnId+":agent":null);if(window.kelikOpenLibrary)window.kelikOpenLibrary();heardEl.textContent="";statusEl.textContent="Library is open.";return typed?Promise.resolve():speak(data.reply)}
       if(data.plan&&data.plan.kind==="robot"){bubble("user",heard,null,false,turnId?turnId+":user":null);bubble("agent",data.reply,null,false,turnId?turnId+":agent":null);showRobotScreen(data.plan.target,heard);heardEl.textContent="";statusEl.textContent="Robot Simulator is open.";return typed?Promise.resolve():speak(data.reply)}
       if(data.plan&&data.plan.kind==="game")closeGameScreen();
+      if(data.workTab&&window.kelikNoteWorkTab)window.kelikNoteWorkTab(data.workTab,heard,data.execution?(data.execution.ok?"done":"failed"):"replied");
       show(heard,data.reply,data.imageDataUrl||null,turnId,data.fileDownload||null);
       if(awaitingPermission){cardText.textContent=data.card;card.style.display="block"}else{card.style.display="none"}
       var scr=data.secureCardRequest||(data.execution&&data.execution.secureCardRequest);if(scr&&scr.nonce&&scr.origin){window.secureCardRequest=scr;var so=document.getElementById("secureOrigin");if(so)so.textContent="For: "+(scr.service?scr.service+" — ":"")+scr.origin+" ("+(scr.destination==="chrome"?"your Chrome":"Kelik Browser")+")"+(scr.submit?" — login will be pressed":" — login will not be pressed");var sc=document.getElementById("secureCard");sc.style.display="block";document.body.classList.add("card-open");setTimeout(function(){var l=document.getElementById("log");if(l&&l.lastElementChild)l.lastElementChild.scrollIntoView({behavior:"smooth",block:"end"});window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"})},350);document.getElementById("secureInput").focus()}
@@ -3255,7 +3430,7 @@ function sendPdf(att,question){
   return fetchTimeout("/api/file-summary",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:att.name,base64:att.base64,chatId:sentChatId})},60000,true)
     .then(function(r){return r.json()})
     .then(function(data){if(currentChatId!==sentChatId){statusEl.textContent="Reply saved in the other chat.";return}if(data.chatId)currentChatId=data.chatId;bubble("agent",data.reply||"That PDF could not be read.");statusEl.textContent="Ready"})
-    .catch(function(e){if(e&&e.kelikStopped){statusEl.textContent="Rok diya.";return}bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
+    .catch(function(e){if(e&&e.kelikStopped){statusEl.textContent="Stopped.";return}bubble("agent","That PDF could not be read here. Start the Kelik desktop app and try again.")})
     .then(function(){busy=false;setState("Ready")});
 }
 ${PAINTING_CLIENT_JS}
@@ -3576,7 +3751,7 @@ function sendImage(att,question,speakReply,displayText,hideImage){
       if(speakReply)return speak(data.reply);
     })
     .catch(function(e){
-      if(e&&e.kelikStopped){statusEl.textContent="Rok diya.";return}
+      if(e&&e.kelikStopped){statusEl.textContent="Stopped.";return}
       var msg="I could not read that image — the local Kelik app is not connected. Start Kelik Voice on your PC and try again.";
       bubble("agent",msg);statusEl.textContent=msg;
       if(speakReply)return speak(msg);
@@ -3690,7 +3865,7 @@ function liveUtterance(text){
   // Snapshot ONLY for visual questions. Knowledge/maths/general
   // ("what is psl") answer normally — no snapshot, no vision error.
   if(!isVisualQuestion(text))return ask(text,false);
-  var prompt="Live camera conversation. The user just said: \\\""+text+"\\\". The attached image was taken from the camera at this moment. Reply naturally, warmly and briefly (1-3 sentences), like a friend sitting opposite. Reply in English unless the user spoke Urdu (Roman Urdu or Urdu script), in which case reply in Urdu. Mention what is visible only when it is relevant; do not describe the image in every reply. Never identify a person by name.";
+  var prompt="Live camera conversation. The user just said: \\\""+text+"\\\". The attached image was taken from the camera at this moment. Reply naturally, warmly and briefly (1-3 sentences), like a friend sitting opposite. Reply in English only. Mention what is visible only when it is relevant; do not describe the image in every reply. Never identify a person by name.";
   return cameraSnapshot(prompt,true,text,true);
 }
 function handleCameraCommand(text,speakReply){
@@ -4380,6 +4555,61 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape")document.get
 })();
 </script>
 
+
+<script>
+/* Separate work tabs (Zain 2026-12-18): Chat / Tasks / Browser /
+   Code / Chrome are rooms over one shared core. Work asked in
+   Chat is noted in its own tab; chat itself never gets stuck.
+   Self-healing stays on in every tab. */
+(function(){
+  var LABELS={chat:"Chat",tasks:"Tasks",browser:"Browser",code:"Code",chrome:"Chrome"};
+  var HINTS={chat:"Talk and questions only. Work you ask for here runs in its own tab.",
+    tasks:"PC work: files, apps, Notepad, Windows checks. Each task has its own Stop.",
+    browser:"Websites, YouTube and TikTok in Kelik Browser, with Kelik's own cursor.",
+    code:"Websites and code: create, edit, terminal panel and deploy with your approval.",
+    chrome:"Your real Chrome through the extension, in the one Kelik tab group."};
+  var entries={chat:[],tasks:[],browser:[],code:[],chrome:[]};
+  var current="chat";
+  function $(id){return document.getElementById(id)}
+  function render(){var list=$("workTabList");if(!list)return;list.innerHTML="";
+    var rows=entries[current]||[];
+    if(!rows.length){var p=document.createElement("p");p.textContent="Nothing here yet. Type below, or ask in Chat and the work will appear in this tab.";p.style.color="#8e8e96";list.appendChild(p);return}
+    rows.slice().reverse().forEach(function(r){var d=document.createElement("div");
+      d.style.cssText="background:#1c1c1f;border:1px solid #2a2a2c;border-radius:14px;padding:12px 14px;overflow-wrap:anywhere";
+      d.textContent=r.label+" — "+r.status;list.appendChild(d)});}
+  function setActive(tab){["tabMainChat","tabTasks","tabBrowser","tabCode","tabChrome"].forEach(function(id){var b=$(id);if(b)b.classList.toggle("active",id==="tab"+LABELS[tab]||(tab==="chat"&&id==="tabMainChat"))});
+    ["navChat","navTasks","navBrowser","navCode","navChrome"].forEach(function(id){var b=$(id);if(b)b.classList.toggle("active",id==="nav"+LABELS[tab]||(tab==="chat"&&id==="navChat"))});}
+  window.kelikNoteWorkTab=function(tab,label,status){if(!entries[tab])return;
+    entries[tab].push({label:String(label||"").slice(0,120),status:status||"running"});
+    if(entries[tab].length>30)entries[tab].shift();
+    if(tab!=="chat"&&typeof step==="function")step("Running in the "+LABELS[tab]+" tab");
+    if(current===tab)render();};
+  window.kelikOpenWorkTab=function(tab){current=LABELS[tab]?tab:"chat";setActive(current);
+    document.body.classList.remove("sidebar-open");
+    var scr=$("workTabScreen");
+    if(current==="chat"){if(scr)scr.style.display="none";var box=$("typeBox");if(box)box.focus();return}
+    if(current==="browser"){if(scr)scr.style.display="none";ask("open browser");return}
+    if($("workTabTitle"))$("workTabTitle").textContent=LABELS[current];
+    if($("workTabHint"))$("workTabHint").textContent=HINTS[current];
+    if(scr){scr.style.display="flex"}render();
+    var inp=$("workTabInput");if(inp)inp.focus();};
+  function bind(id,tab){var b=$(id);if(b)b.addEventListener("click",function(){window.kelikOpenWorkTab(tab)})}
+  bind("tabMainChat","chat");bind("navChat","chat");
+  bind("tabTasks","tasks");bind("navTasks","tasks");
+  bind("tabCode","code");bind("navCode","code");
+  bind("tabChrome","chrome");bind("navChrome","chrome");
+  /* Browser keeps its existing open-browser behaviour. */
+  var back=$("workTabBack");if(back)back.addEventListener("click",function(){window.kelikOpenWorkTab("chat")});
+  function sendFromTab(){var inp=$("workTabInput");if(!inp||!inp.value.trim())return;
+    var text=inp.value.trim();inp.value="";
+    window.kelikNoteWorkTab(current,text,"running");
+    if(current==="chrome"&&!/chrome/i.test(text))text=text+" in Chrome";
+    ask(text);}
+  var send=$("workTabSend");if(send)send.addEventListener("click",sendFromTab);
+  var inp=$("workTabInput");if(inp)inp.addEventListener("keydown",function(e){if(e.key==="Enter")sendFromTab()});
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&current!=="chat")window.kelikOpenWorkTab("chat")});
+})();
+</script>
 </body>
 </html>`;
 }

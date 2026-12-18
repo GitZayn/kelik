@@ -111,7 +111,7 @@ export function normalizeSettings(input) {
     return {
         version: 1,
         voice: {
-            language: typeof v.language === "string" && v.language ? v.language : d.voice.language,
+            language: "en-GB",
             rate: clamp(v.rate, 0.5, 2, 0.96), pitch: clamp(v.pitch, 0.5, 2, 1),
             speakReplies: v.speakReplies !== false, microphone: v.microphone !== false,
             // Listening starts only from the call button; there is no
@@ -131,7 +131,7 @@ export function normalizeSettings(input) {
             askEveryTime: p.askEveryTime !== false,
             deniedScopes: Array.isArray(p.deniedScopes) ? p.deniedScopes.filter((x) => PC_SCOPES.includes(x)) : [],
         },
-        language: typeof s.language === "string" && s.language ? s.language : "en",
+        language: "en",
         theme: ["dark", "light", "system"].includes(s.theme) ? s.theme : "dark",
         model: {
             provider: typeof m.provider === "string" ? m.provider : "",
@@ -216,6 +216,7 @@ export function exportSettings(s) {
     // Chat-sharing consent is given on this device only: a
     // backup must never switch it on somewhere else.
     clean.learning.shareChats = false;
+    clean.learning.shareSignals = false;
     clean.learning.robotSync = false;
     delete clean.model.apiKey; // a backup may be shared; the key never travels
     delete clean.voice.azureKey;
@@ -329,6 +330,7 @@ export function importSettings(json) {
     // Restoring a backup is not consent: chat sharing stays off
     // until the user turns it on themselves in Settings.
     restored.learning.shareChats = false;
+    restored.learning.shareSignals = false;
     restored.learning.robotSync = false;
     // A backup never carries secret words (export deletes
     // them); a crafted backup cannot plant hashes either.
