@@ -527,7 +527,19 @@ export class LocalStore implements EditorStore {
 
   async setAuth(record: AuthRecord): Promise<void> {
     mkdirSync(path.dirname(this.authPath()), { recursive: true });
-    writeFileSync(this.authPath(), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    // Owner-only permissions: auth.json holds password hashes /
+    // TOTP secrets, same as database.json and studio-logins.json.
+    // mode covers creation; chmod also tightens a pre-existing
+    // world-readable file (writeFileSync mode is ignored then).
+    writeFileSync(this.authPath(), `${JSON.stringify(record, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    try {
+      chmodSync(this.authPath(), 0o600);
+    } catch {
+      /* Windows: file ACLs differ; the folder is editor-private */
+    }
   }
 
   private localStudioLoginsPath(): string {

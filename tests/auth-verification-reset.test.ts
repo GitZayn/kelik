@@ -19,7 +19,7 @@ function mockDb() {
           if (sql.includes("FROM verification_codes") || sql.includes("FROM reset_codes"))
             return codes[tableOf(sql)].find((c) => c.email === args[0]) ?? null;
           if (sql.includes("FROM sessions")) {
-            const s = sessions.find((x) => x.token_hash === args[0] && x.expires_at > args[1]);
+            const s = sessions.find((x) => x.token_hash === args[0] && x.expires_at > args[1] && x.created_at != null);
             if (!s) return null;
             const u = users.find((x) => x.id === s.user_id);
             return { id: u.id, email: u.email, display_name: u.display_name };
@@ -30,7 +30,7 @@ function mockDb() {
           if (sql.startsWith("INSERT INTO users"))
             users.push({ id: args[0], email: args[1], display_name: args[2], password_hash: args[3], password_salt: args[4], created_at: args[5], email_verified: args[6] });
           else if (sql.startsWith("INSERT INTO sessions"))
-            sessions.push({ token_hash: args[0], user_id: args[1], expires_at: args[2] });
+            sessions.push({ token_hash: args[0], user_id: args[1], expires_at: args[2], created_at: args[3] ?? null });
           else if (sql.includes("INSERT OR REPLACE INTO verification_codes") || sql.includes("INSERT OR REPLACE INTO reset_codes")) {
             const t = codes[tableOf(sql)]; const i = t.findIndex((c) => c.email === args[0]);
             const row = { email: args[0], code_hash: args[1], expires_at: args[2], attempts: 0, created_at: args[3] };
@@ -49,8 +49,12 @@ function mockDb() {
             const u = users.find((x) => x.id === args[2]);
             if (u) { u.password_hash = args[0]; u.password_salt = args[1]; if (sql.includes("email_verified")) u.email_verified = 1; }
           }
-          else if (sql.startsWith("DELETE FROM sessions WHERE user_id"))
+          else if (sql.startsWith("DELETE FROM sessions WHERE created_at IS NULL")) {
+            for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i].created_at == null) sessions.splice(i, 1);
+          }
+          else if (sql.startsWith("DELETE FROM sessions WHERE user_id")) {
             for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i].user_id === args[0]) sessions.splice(i, 1);
+          }
           else if (sql.startsWith("DELETE FROM sessions WHERE token_hash")) {
             const i = sessions.findIndex((s) => s.token_hash === args[0]); if (i >= 0) sessions.splice(i, 1);
           }
@@ -134,6 +138,21 @@ describe("register verification + forgot password (Zain 15 Dec)", () => {
     expect((await handle(req("/reset", { email: "x@example.com", code: resetMail.code, newPassword: "another password 7" }), env)).status).toBe(400);
   });
 
+  it("SECURITY: /verify never issues a session for an already-verified account", async () => {
+    const DB = mockDb(); const { env, sent } = mailEnv(DB);
+    await handle(req("/signup", { email: "v@example.com", password: "correct horse battery" }), env);
+    const ok = await handle(req("/verify", { email: "v@example.com", code: sent[0].code }), env);
+    expect(ok.status).toBe(200);
+    const sessionsBefore = DB.sessions.length;
+    // Attacker knows only the email: any code must be refused, no token.
+    for (const code of ["000000", sent[0].code, ""]) {
+      const r = await handle(req("/verify", { email: "v@example.com", code }), env);
+      expect(r.status).toBe(400);
+      expect((await r.json()).token).toBeUndefined();
+    }
+    expect(DB.sessions.length).toBe(sessionsBefore);
+  });
+
   it("expired reset code is refused with a clean message", async () => {
     const DB = mockDb(); const { env, sent } = mailEnv(DB);
     await handle(req("/signup", { email: "w@example.com", password: "correct horse battery" }), env);
@@ -142,5 +161,21 @@ describe("register verification + forgot password (Zain 15 Dec)", () => {
     const r = await handle(req("/reset", { email: "w@example.com", code: sent[sent.length - 1].code, newPassword: "new password 456" }), env);
     expect(r.status).toBe(400);
     expect((await r.json()).error).toContain("expired");
+  });
+
+  it("SECURITY: pre-fix legacy sessions are revoked, fresh login works", async () => {
+    const DB = mockDb(); const { env, sent } = mailEnv(DB);
+    await handle(req("/signup", { email: "legacy@example.com", password: "correct horse battery" }), env);
+    await handle(req("/verify", { email: "legacy@example.com", code: sent[0].code }), env);
+    // Simulate a session issued before the fix (no created_at).
+    const legacyToken = "legacy-token-value";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(legacyToken));
+    const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    DB.sessions.push({ token_hash: hash, user_id: DB.users[0].id, expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: null });
+    expect((await handle(req("/me", undefined, legacyToken), env)).status).toBe(401);
+    const login = await handle(req("/login", { email: "legacy@example.com", password: "correct horse battery" }), env);
+    expect(login.status).toBe(200);
+    const { token } = await login.json();
+    expect((await handle(req("/me", undefined, token), env)).status).toBe(200);
   });
 });

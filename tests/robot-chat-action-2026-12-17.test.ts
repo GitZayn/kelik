@@ -10,7 +10,7 @@ describe("robot wave from chat opens simulator and does action", () => {
     const plan = parseVoiceIntent("Robot ko hath hilane ko kaho");
     expect(plan.kind).toBe("robot");
     expect(plan.target).toBe("wave");
-    expect(plan.summary).toMatch(/Robot Simulator khol raha hun/);
+    expect(plan.summary).toMatch(/Opening Robot Simulator/);
     expect(plan.summary).not.toMatch(/sidebar/i);
   });
   it("english + bare body + mini routes", () => {

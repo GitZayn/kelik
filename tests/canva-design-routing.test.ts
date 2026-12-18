@@ -36,8 +36,8 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
   it("not connected: honest, no random image substitute", async () => {
     const r = await canvaDesignAnswer([], ASK);
     expect(r.ok).toBe(false);
-    expect(r.reply).toContain("connected nahi");
-    expect(r.reply).toContain("random tasveer bhi nahi");
+    expect(r.reply).toContain("Canva is not connected");
+    expect(r.reply).toContain("did not substitute a random image");
   });
 
   it("connected but create-design not approved: names the tools to approve", async () => {
@@ -57,7 +57,7 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
     expect(r.ok).toBe(false);
     expect(r.reply).toContain("get-create-design-async-job");
     expect(r.reply).toContain("get-design-pages");
-    expect(r.reply).toContain("chat mein");
+    expect(r.reply).toContain("right here in chat");
   });
 
   it("approved: create -> poll till completed -> thumbnail+link for chat", async () => {
@@ -123,7 +123,7 @@ describe("Canva poster routing (Zain PC 2026-12-17)", () => {
     expect(r.editUrl).toBe("https://www.canva.com/d/DAF123");
     expect(r.thumbnailUrl).toBe("https://media.canva.com/THUMB123");
     expect(r.reply).toContain("https://www.canva.com/d/DAF123");
-    expect(r.reply).toContain("chat mein");
+    expect(r.reply).toContain("right here in chat");
     expect(r.verifiedText).toBe(true);
     expect(r.verifiedMascot).toBe(true);
     expect(calls.some((c) => c.params?.name === "generate-image")).toBe(false);

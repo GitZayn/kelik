@@ -8,8 +8,8 @@ describe("conversation replies (natural, own reply per feeling)", () => {
       expect(parseVoiceIntent(t).kind, t).toBe("conversation");
     }
     expect(parseVoiceIntent("koi joke sunao").summary.length).toBeGreaterThan(30);
-    expect(conversationReply("shukriya yar")).toContain("Koi baat nahi");
-    expect(conversationReply("tumhara din kaisa tha")).toContain("tumhara din");
+    expect(conversationReply("shukriya yar")).toContain("Anytime");
+    expect(conversationReply("tumhara din kaisa tha")).toContain("How has your day been?");
   });
 });
 

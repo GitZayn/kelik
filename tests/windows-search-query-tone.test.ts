@@ -55,13 +55,13 @@ describe("search only what he said, never the whole prompt", () => {
 });
 
 describe("talks like a person", () => {
-  it("warm, short, matches Roman Urdu, follow-up, no templates", () => {
+  it("warm, short, English reply to Roman Urdu, follow-up, no templates", () => {
     const ok = conversationalReply("chrome kholo", true, "Opening Chrome.", "open-app");
-    expect(ok).toContain("khol diya hai");
+    expect(ok).toContain("Chrome is open");
     expect(ok).not.toMatch(/^Done\./);
-    const bad = conversationalReply("sign in button click karo", false, "Sign in nahi mila.", "mouse");
+    const bad = conversationalReply("sign in button click karo", false, "Sign in was not found.", "mouse");
     expect(bad).not.toContain("I could not do that");
-    expect(bad).toContain("Naam bata do");
+    expect(bad).toContain("Sign in was not found");
     expect(conversationalReply("open Chrome", true, "Opening Chrome.", "open-app")).not.toMatch(/^Opening/);
     expect(parseVoiceIntent("hello").summary).toContain("What would you like to do?"); // English greeting by default
     expect(parseVoiceIntent("hello").summary).not.toContain("bolo");

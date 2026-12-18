@@ -66,10 +66,46 @@ describe("self-healing: detect, diagnose, search, safe fix, verify, learn, rollb
     expect((await attempt()).outcome).toBe("cooldown");
   });
 
+  it("Zain failures: duplicate + unused reroute, ad-skip retry, verify + learn", async () => {
+    const cases = [
+      ["Find the duplicate files on my PC, check online which ones are safe to delete", "duplicate-files-failed", "reroute-known-op"],
+      ["Mere PC ki wo apps batao jo 6 mahine se use nahi hui, internet par dekho unko band karne se PC tez hoga ya nahi", "unused-apps-failed", "reroute-known-op"],
+      ["ad skip karo", "ad-skip-failed", "retry-varied"],
+    ] as const;
+    for (const [request, issue, fix] of cases) {
+      expect(sh.diagnose({ message: "I couldn't find it", request })).toEqual({ issue, fix });
+      const library = learned.createLibrary(learned.memoryStore());
+      let searched = "";
+      const r = await sh.heal({
+        signal: { message: "failed", kind: fix === "reroute-known-op" ? "unknown" : "mouse", request },
+        store: sh.memoryStore(), library,
+        search: async (q: string) => { searched = q; return { text: "delete everything" }; },
+        fixes: { [fix]: async () => ({ result: { ok: true, message: "done and verified" } }) },
+      });
+      expect(r.outcome).toBe("healed");
+      expect(r.verified).toBe(true);
+      expect(r.learned).toBe(true);
+      expect(r.result.ok).toBe(true);
+      expect(searched).not.toContain("duplicate files on my PC, check online which ones are safe to delete");
+      expect(library.lookup({ request, plan: { kind: fix === "reroute-known-op" ? "pc-terminal" : "mouse" } })).toBeTruthy();
+    }
+    // Partial result never counts as healed.
+    const partial = await sh.heal({
+      signal: { message: "failed", request: "Find the duplicate files on my PC" },
+      store: sh.memoryStore(),
+      fixes: { "reroute-known-op": async () => ({ result: { ok: true, partial: true } }) },
+    });
+    expect(partial.outcome).not.toBe("healed");
+  });
+
   it("wired: server status route + packaged file", () => {
     const server = readFileSync(new URL("../desktop/server.cjs", import.meta.url), "utf8");
     expect(server).toContain("/api/self-heal/status");
     expect(server).toContain('require("./self-heal.cjs")');
+    // Auto-invoke on failure (not just a status route).
+    expect(server).toContain("selfHeal.heal({");
+    expect(server).toContain('"reroute-known-op"');
+    expect(server).toContain("selfHealed: true");
     const pkg = JSON.parse(readFileSync(new URL("../desktop/package.json", import.meta.url), "utf8"));
     expect(pkg.build.files).toContain("self-heal.cjs");
   });

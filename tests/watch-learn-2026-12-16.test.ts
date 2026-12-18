@@ -138,15 +138,15 @@ describe("watch → learn → show realtime (Zain 2026-12-16)", () => {
 
   it("Roman Urdu narration + stop gives the full list at once", () => {
     const { session, event } = startWatching({ consent: true, lang: "roman-urdu", at: 0 });
-    expect(event.narration).toMatch(/Dekh raha hun/);
+    expect(event.narration).toMatch(/Watching now/);
     ingestFrame(session, yt(0));
     const stopped = stopWatching(session, 5000);
     expect(stopped.type).toBe("stopped");
-    expect(stopped.narration).toMatch(/Kul 1 step seekhe/);
+    expect(stopped.narration).toMatch(/I learned 1 step/);
     expect(stopped.learnedSoFar).toHaveLength(1);
     // After stop, frames teach nothing.
     expect(ingestFrame(session, yt(6000, { title: "Other" }))).toEqual([]);
-    expect(describeLearned(session)).toMatch(/Ye seekha tha:/);
+    expect(describeLearned(session)).toMatch(/What I learned:/);
   });
 
   it("command detection + honest limits (not nanosecond, no raw storage)", () => {

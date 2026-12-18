@@ -82,7 +82,7 @@ describe("CLIXML never reaches the user", () => {
     const ur = await executePlan(
       { kind: "run-command", request: "command chala kar chrome kholo", target: "start chrome" }, d);
     expect(ur.ok).toBe(true);
-    expect(ur.message).toMatch(/Chrome khul gaya|Chrome khol diya|Chrome samne hai/);
+    expect(ur.message).toMatch(/Chrome is open/);
     expect(ur.message).not.toMatch(/CLIXML|Objs|Command finished/);
     expect(d.dialogs).toEqual([]);
     expect(d.ran.join(" ")).toContain("start");
@@ -130,7 +130,7 @@ describe("form-fill routing: Chrome mention is not just 'open Chrome'", () => {
     expect(parseVoiceIntent("run command start chrome").target).toBe("start Chrome");
   });
 
-  it("executor fill-form: fresh browser still attempts fill, Urdu reply, secrets stripped", async () => {
+  it("executor fill-form: fresh browser still attempts fill, English reply, secrets stripped", async () => {
     let seenDetails: any = null;
     const r = await executePlan(
       { kind: "fill-form", request: "Chrome mein jao aur form bhar do",
@@ -146,9 +146,9 @@ describe("form-fill routing: Chrome mention is not just 'open Chrome'", () => {
         } });
     expect(r.ok).toBe(true);
     expect(seenDetails).toEqual({ name: "Zain", email: "zain@example.com" });
-    expect(r.message).toContain("Form bhar diya hai");
-    expect(r.message).toContain("password neeche secure card mein");
-    expect(r.message).toContain("store kabhi nahi");
+    expect(r.message).toContain("Filled your email");
+    expect(r.message).toContain("secure card below");
+    expect(r.message).toContain("never store it");
     expect(r.message).not.toContain("hunter2");
   });
 
@@ -167,7 +167,7 @@ describe("form-fill routing: Chrome mention is not just 'open Chrome'", () => {
     expect(sent[0].type).toBe("fill-form");
     expect(sent[0].details).toEqual({ name: "Zain", email: "zain@example.com" });
     expect(r.ok).toBe(true);
-    expect(r.message).toContain("Tumhare Chrome mein form bhar diya hai");
+    expect(r.message).toContain("Filled email in your Chrome");
     expect(r.message).toContain("password");
     // Explicit Kelik Browser stays in Kelik Browser (no extension route).
     const local = await bridge.routePlan(

@@ -60,7 +60,7 @@ describe("no repeated replies — desktop", () => {
 
   it("greeting does not literally repeat itself", () => {
     const plan = planFromMini("tum kaun ho", "greeting_help", {});
-    expect(plan?.summary).toBe("Ji, main Kelik hun. Bolo, kya karna hai?");
+    expect(plan?.summary).toBe("Hey, I'm Kelik. What shall we do?");
   });
 });
 

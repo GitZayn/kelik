@@ -12,7 +12,7 @@ import serverMod from "../desktop/server.cjs";
 describe("durable long-term memory", () => {
   it("name told once is recalled in a new session (state round-trip)", () => {
     const told = durableMemoryReply(defaultLongMemory(), "mera naam Zain hai", 1000);
-    expect(told.reply).toContain("Yaad kar liya");
+    expect(told.reply).toContain("Remembered: your name, Zain");
     expect(told.nextState?.consent).toBe(true);
     // One week later, brand-new chat: only the saved local state survives.
     const restored = normalizeLongMemory(JSON.parse(JSON.stringify(told.nextState)));
@@ -49,7 +49,7 @@ describe("durable long-term memory", () => {
     expect(durableMemoryReply(a.state, "kya yaad hai").reply).toContain("Zain");
     const gone = durableMemoryReply(a.state, "mera naam bhool jao");
     expect(gone.nextState?.items).toHaveLength(0);
-    expect(durableMemoryReply(gone.nextState!, "mera naam kya hai").reply).toContain("bataya nahi");
+    expect(durableMemoryReply(gone.nextState!, "mera naam kya hai").reply).toContain("You have not told me your name yet");
   });
 
   it("desktop server: tell name, new chat recalls, delete works", async () => {
@@ -63,7 +63,7 @@ describe("durable long-term memory", () => {
     })).json();
     try {
       const told = await post("mera naam Zain hai");
-      expect(told.reply).toContain("Yaad kar liya");
+      expect(told.reply).toContain("Remembered: your name, Zain");
       expect(current.longMemory.items[0].text).toContain("Zain");
       const asked = await post("mera naam kya hai"); // no chatId: new chat
       expect(asked.reply).toContain("Zain");

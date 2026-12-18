@@ -52,6 +52,7 @@ describe("open-and-type exact text (Zain PC 3.20.72)", () => {
       const script = decodeScript(a);
       scripts.push(script);
       cb(null, script.includes("SendKeys") ? "KELIK_TYPED"
+        : script.includes("GetForegroundWindow") ? "KELIK_FOREGROUND|Untitled - Notepad"
         : (f + " " + a.join(" ")).includes("tasklist") ? "notepad.exe 1234 Console 1 14,348 K" : "", "");
     };
     const r = await execute.executePlan(
@@ -73,6 +74,7 @@ describe("open-and-type exact text (Zain PC 3.20.72)", () => {
     const execFile = (f: string, a: string[], _o: unknown,
       cb: (e: null, o: string, s: string) => void) => {
       cb(null, decodeScript(a).includes("SendKeys") ? "KELIK_TYPED"
+        : decodeScript(a).includes("GetForegroundWindow") ? "KELIK_FOREGROUND|Untitled - Notepad"
         : (f + " " + a.join(" ")).includes("tasklist") ? "notepad.exe 1234 Console 1 14,348 K" : "", "");
     };
     const wrong = await execute.executePlan(

@@ -407,7 +407,7 @@ describe("local learning (this PC only)", () => {
     session = first.session;
     const second = handleVoiceUtterance(session, "nahi, mera matlab open Notepad");
     expect(second.learnedCorrection).toEqual({ heard: "Kelik, open Nolan", meant: "open Notepad" });
-    expect(second.reply).toContain("seekh liya hai"); // Roman Urdu user -> Roman Urdu reply
+    expect(second.reply).toContain("Got it — I learned that."); // English reply to Roman Urdu correction
     expect(second.plan.kind).toBe("open-app");
   });
   it("settings shows learning toggle + honest wording", () => {

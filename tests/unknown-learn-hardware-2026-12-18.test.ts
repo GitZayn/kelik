@@ -42,7 +42,7 @@ describe("Windows 11 readiness on real Windows (Zain PC 3.20.74: terminal failed
     const r = await pc.runPcTask(PROMPT, { platform: "win32", execFile, home: "C:\\Users\\zee", sysInfo: SYS });
     expect(r.ok).toBe(true);
     expect(r.partial).toBeFalsy();
-    expect(r.message).toContain("tayyar hai");
+    expect(r.message).toContain("ready for Windows 11");
     expect(r.message).toContain("TPM: present True");
     expect(r.verification.verified).toBe(true);
     expect(r.terminalLabel).toBe("Check Windows 11 readiness");
@@ -57,16 +57,16 @@ describe("Windows 11 readiness on real Windows (Zain PC 3.20.74: terminal failed
     expect(r.noRetry).toBe(true);
     expect(r.message).toContain("Trusted Platform Module 2.0");
     expect(r.message).toContain("Secure Boot: on");
-    expect(r.message).toMatch(/confirm nahi ho saka/);
-    expect(r.message).not.toMatch(/saari checks pass/);
+    expect(r.message).toMatch(/could not confirm/);
+    expect(r.message).not.toMatch(/every check passes/);
   });
   it("known failure is a verdict, not a task fail", async () => {
     const execFile = mockWin({ Win32_OperatingSystem: CORE,
       "Get-Tpm": "TPM=True|True|1.2", "Confirm-SecureBootUEFI": "SECUREBOOT=False" });
     const r = await pc.runPcTask(PROMPT, { platform: "win32", execFile, home: "C:\\Users\\zee", sysInfo: SYS });
     expect(r.ok).toBe(true);
-    expect(r.message).toMatch(/tayyar nahi/);
-    expect(r.message).toMatch(/TPM 1\.2/);
+    expect(r.message).toMatch(/Not ready for Windows 11/);
+    expect(r.message).toMatch(/TPM is 1\.2/);
   });
   it("nothing readable -> honest fail, noRetry, no invented verdict", async () => {
     const execFile = mockWin({});

@@ -24,7 +24,7 @@ describe("Library kholo opens Kelik's in-app tab, never Chrome/a site", () => {
     expect(plan.target).toBe("library");
     expect(plan.scope).toBeUndefined();
     expect(plan.destination).toBeUndefined();
-    expect(plan.summary).toMatch(/Library khol raha hun/);
+    expect(plan.summary).toMatch(/Opening Library/);
     expect(plan.route?.surface).toBe("chat");
     expect(isEverydayCommand("Library kholo")).toBe(true);
     expect(isExplicitActionCommand("Library kholo")).toBe(true);
@@ -79,7 +79,7 @@ describe("Library kholo opens Kelik's in-app tab, never Chrome/a site", () => {
     const legacy = await executePlan(
       { kind: "open-app", request: "Library kholo", target: "library" }, deps);
     expect(legacy.ok).toBe(true);
-    expect(legacy.message).toMatch(/Library khol raha hun/);
+    expect(legacy.message).toMatch(/Library — your sent and received images/);
     const direct = await executePlan(
       { kind: "library", request: "Library kholo", target: "library" }, deps);
     expect(direct.ok).toBe(true);

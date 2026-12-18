@@ -40,7 +40,7 @@ describe("reminders English + Roman Urdu", () => {
   it("store: add/list/cancel/due fires once, daily rolls", () => {
     const s = store();
     const reply = runWorkCommand(s, parseWorkCommand("kal 10 baje yaad dilana Ali ko call karni hai", NOW)!, NOW);
-    expect(reply).toContain("yaad dila dunga");
+    expect(reply).toContain("I'll remind you");
     expect(s.listReminders()).toHaveLength(1);
     expect(runWorkCommand(s, parseWorkCommand("mere reminders batao", NOW)!, NOW)).toContain("Ali");
     expect(s.dueReminders(NOW)).toHaveLength(0);
@@ -51,7 +51,7 @@ describe("reminders English + Roman Urdu", () => {
     const dailyDue = s.listReminders()[0].dueAt;
     expect(s.dueReminders(dailyDue + 1000)).toHaveLength(1);
     expect(s.listReminders()[0].dueAt).toBeGreaterThan(dailyDue); // rolled to next day
-    expect(runWorkCommand(s, parseWorkCommand("reminder exercise hata do", NOW)!, NOW)).toContain("hata diya");
+    expect(runWorkCommand(s, parseWorkCommand("reminder exercise hata do", NOW)!, NOW)).toContain("Reminder cancelled");
     expect(s.listReminders()).toHaveLength(0);
   });
   it("persists on disk (PC-only file) and reloads", () => {
@@ -91,7 +91,7 @@ describe("file summaries (local)", () => {
   it("json structure", () => {
     expect(summarizeFileText("a.json", JSON.stringify([{ name: "x", age: 3 }])))
       .toContain("1 items");
-    expect(summarizeFileText("bad.json", "{nope")).toContain("parse nahi hui");
+    expect(summarizeFileText("bad.json", "{nope")).toContain("did not parse correctly");
   });
   it("log errors", () => {
     const out = summarizeFileText("app.log", "INFO start\nERROR disk full\nWARN slow\nERROR timeout\n");

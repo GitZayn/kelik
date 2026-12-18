@@ -9,7 +9,7 @@
  * without a real GitHub repo/token. Production uses GitHubStore.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseProjectJson, type KelikProject } from "../project.js";
 import type { FileProvider } from "./model.js";
@@ -305,7 +305,8 @@ export class MockGitHubStore implements EditorStore {
   async setAuth(record: AuthRecord): Promise<void> {
     const file = path.join(this.repoDir, ".kelik-editor", "auth.json");
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(file, 0o600); } catch { /* Windows ACLs differ */ }
   }
 
   siteRoot(): string {

@@ -29,8 +29,8 @@ describe("Kelik emotions + natural conversation", () => {
     expect(goalWithContext("usko kholo", [{ role: "user", text: "youtube kholo" }] as never)).toMatch(/Earlier in this same conversation/);
   });
   it("offline replies empathetic, varied, follow-up question", () => {
-    expect(conversationReply("gussa aa raha hai bakwas")).toMatch(/Sorry yar/);
-    expect(conversationReply("zabardast kamal")).toMatch(/Zabardast/);
-    expect(conversationReply("udaas hun")).toMatch(/sun raha hun/);
+    expect(conversationReply("gussa aa raha hai bakwas")).toMatch(/sorry — my mistake/);
+    expect(conversationReply("zabardast kamal")).toMatch(/Brilliant/);
+    expect(conversationReply("udaas hun")).toMatch(/I'm listening/);
   });
 });

@@ -29,8 +29,11 @@ describe("song title verify (step-by-step result click)", () => {
 
 describe("browser panel dock", () => {
   it("panel never covers settings/chat, reflows on navigation", () => {
-    expect(main).toContain("Math.min(browserPanelWidth, 0.42)");
-    expect(main).toContain("w - 420");
+    // Stable size: one fraction on every page (Settings no
+    // longer shrinks the panel), chat keeps >=360px.
+    expect(main).toContain("Math.min(browserPanelWidth, 0.58)");
+    expect(main).toContain("w - 360");
+    expect(main).not.toContain("0.42)");
     expect(main).toContain('webContents.on("did-finish-load", () => layoutBrowserPanel())');
     expect(main).toContain("--kelik-panel-w");
   });

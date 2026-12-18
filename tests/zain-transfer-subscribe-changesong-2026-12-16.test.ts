@@ -51,7 +51,7 @@ describe("goal plan routing", () => {
   it("clients plan = leads plan steps, not a song, not a plan-banao step", () => {
     const plan = parseVoiceIntent("mujhe clients chahiye, plan banao");
     expect(plan.kind).toBe("greeting");
-    expect(plan.summary).toContain("Plan tayyar hai");
+    expect(plan.summary).toContain("Here is the plan");
     expect(plan.summary).toContain("lead");
     expect(plan.summary).not.toMatch(/\d\. plan banao/);
     expect(isEverydayCommand("mujhe clients chahiye, plan banao")).toBe(true);
@@ -132,7 +132,7 @@ describe("subscribe click", () => {
     expect(bg).toContain("Current-page follow-up");
     expect(bg).toContain("bindTaskTab(command.taskId, existing.id)");
     expect(bg).toContain("freshTaskTab(command, createUrl)"); // open-first isolation kept
-    expect(read("../extension/manifest.json")).toContain('"version": "1.6.9"');
+    expect(read("../extension/manifest.json")).toContain('"version": "1.6.13"');
   });
   it("click-finder refuses Subscribed/Unsubscribe for subscribe", () => {
     expect(read("../desktop/click-finder.cjs")).toContain("subscribed|unsubscribe");

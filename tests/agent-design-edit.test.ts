@@ -102,7 +102,7 @@ function expectCompiles(dir: string): void {
 
 describe("design-edit command parsing (English + Roman Urdu)", () => {
   it("understands every command in both languages", () => {
-    expect(parseDesignEditCommand("hero bara karo")).toMatchObject({ kind: "hero-size", direction: 1, urdu: true });
+    expect(parseDesignEditCommand("hero bara karo")).toMatchObject({ kind: "hero-size", direction: 1, urdu: false });
     expect(parseDesignEditCommand("make the hero bigger")).toMatchObject({ kind: "hero-size", direction: 1 });
     expect(parseDesignEditCommand("hero chota karo")).toMatchObject({ kind: "hero-size", direction: -1 });
     expect(parseDesignEditCommand("rang badlo, neela kar do")).toMatchObject({ kind: "colour", slot: "brand", colour: { name: "neela" } });
@@ -140,7 +140,7 @@ describe("design-edit command parsing (English + Roman Urdu)", () => {
     expect(turn.readyToRun).toBe(true);
     const ask = handleVoiceUtterance(createVoiceSession(), "rang badlo");
     expect(ask.readyToRun).toBe(false);
-    expect(ask.reply).toContain("Konsa rang");
+    expect(ask.reply).toContain("Which colour?");
     expect(parseVoiceIntent("create a website for my bakery").kind).toBe("create-website");
   });
 });
@@ -288,7 +288,7 @@ describe("design edits on a fixture project (content preserved)", () => {
     dirs.push(emptyHome);
     const none = applyDesignEditCommand("dark karo", { home: emptyHome, cwd: emptyHome });
     expect(none.ok).toBe(false);
-    expect(none.message).toContain("koi website project nahi mila");
+    expect(none.message).toContain("I could not find an existing website project");
     expect(none.changedFiles).toEqual([]);
   });
 });

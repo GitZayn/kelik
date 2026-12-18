@@ -107,6 +107,6 @@ describe("final audit: long-term memory guards", () => {
   it("forget it + action is not a memory delete", () => {
     const s = { consent: true, items: [{ id: "a", kind: "fact" as const, text: "User's name is Zain", at: 1, key: "name" }] };
     expect(recallDurableMemory(s, "forget it, open youtube")).toBeNull();
-    expect(recallDurableMemory(defaultLongMemory(), "mera naam kya hai")).toBeNull();
+    expect(recallDurableMemory(defaultLongMemory(), "mera naam kya hai")?.reply).toContain("You have not told me your name yet");
   });
 });

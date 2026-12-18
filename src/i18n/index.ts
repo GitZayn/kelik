@@ -21,10 +21,9 @@
 import type { Diagnostic } from "../diagnostics.js";
 import { ERROR_CODES } from "../grammar.js";
 import { en } from "./en.js";
-import { ur } from "./ur.js";
 
 /** Locales the compiler ships, in catalogue order. */
-export const AVAILABLE_LANGS: readonly string[] = ["en", "ur"];
+export const AVAILABLE_LANGS: readonly string[] = ["en"];
 
 /** The fallback locale; also the default when no --lang is given. */
 export const DEFAULT_LANG = "en";
@@ -37,7 +36,6 @@ const enCatalog: Record<string, string> = {
 
 const catalogs: Record<string, Record<string, string>> = {
   en: enCatalog,
-  ur,
 };
 
 /** True when `lang` names a shipped locale. */

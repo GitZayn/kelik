@@ -88,8 +88,8 @@ describe("plan adjustment on failure", () => {
     expect(goalProgress(plan).complete).toBe(false);
   });
 
-  it("describePlan speaks Roman Urdu for Roman Urdu goals", () => {
+  it("describePlan is English even for Roman Urdu goals", () => {
     const plan = decomposeGoal("mujhe website bana do");
-    expect(describePlan(plan)).toMatch(/Plan tayyar hai/);
+    expect(describePlan(plan)).toMatch(/Here is the plan/);
   });
 });

@@ -16,7 +16,7 @@ const URDU_UI = [
   "Painting tayyar hai", "Secure card expire ho gaya", "Rok diya —",
 ];
 
-describe("English UI, Urdu only in reply to Urdu", () => {
+describe("English UI and English replies", () => {
   it("desktop page UI is English", () => {
     const page = voiceInterfaceHtml("test");
     for (const s of URDU_UI) expect(page, s).not.toContain(s);
@@ -43,13 +43,13 @@ describe("English UI, Urdu only in reply to Urdu", () => {
     expect(web).toContain("Video call is off for now — voice call only");
   });
 
-  it("English user gets English replies; Urdu user gets Urdu", () => {
+  it("English and Urdu users both get English replies", () => {
     expect(parseVoiceIntent("hello").summary).toMatch(/Hello/);
     expect(parseVoiceIntent("search in your browser").summary)
       .toMatch(/What should I search for/);
     expect(conversationReply("thank you so much")).toMatch(/Anytime/);
-    expect(conversationReply("shukriya yar")).toMatch(/Koi baat nahi/);
-    expect(conversationReply("koi joke sunao")).not.toMatch(/computer go to the doctor/);
+    expect(conversationReply("shukriya yar")).toMatch(/Anytime/);
+    expect(conversationReply("koi joke sunao")).toMatch(/doctor|dark mode/); // English joke even to Roman Urdu ask
     expect(NO_IMAGE_GEN_MESSAGE).toMatch(/can't make an image/);
     expect(NO_VISION_MESSAGE).toMatch(/couldn't read that image/);
   });

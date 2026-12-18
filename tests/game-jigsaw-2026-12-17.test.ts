@@ -189,7 +189,7 @@ describe("step-by-step player with verification", () => {
     };
     const result = await jigsaw.playJigsawStepByStep(adapter, { cols: 4, rows: 4, delayMs: 0 });
     expect(result.ok).toBe(false);
-    expect(result.message).toMatch(/parh nahi saka/);
+    expect(result.message).toMatch(/cannot read the pieces clearly/);
   });
 });
 

@@ -37,7 +37,7 @@ describe("exact Zain biryani brief", () => {
     const plan = parseVoiceIntent(EXACT);
     expect(plan.kind).toBe("create-website");
     expect(plan.target).toContain("Karachi Biryani House");
-    expect(plan.summary).toMatch(/Studio nahi khulega/);
+    expect(plan.summary).toMatch(/no Studio will open/);
     // Everyday + explicit: desktop server must not send it to
     // the model brain first (that asked for Notepad).
     expect(isEverydayCommand(EXACT)).toBe(true);

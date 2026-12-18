@@ -75,7 +75,7 @@ describe("wifi signal/channel netsh terminal (Zain PC)", () => {
     const r = await pcTerminal.runPcTask(PROMPT, { platform: "win32", execFile });
     expect(r.ok).toBe(true);
     expect(r.message).toContain("ZainHome");
-    expect(r.message).toMatch(/signal aur channel nahi parh saka/);
+    expect(r.message).toMatch(/could not read its signal or channel/);
     expect(r.verification.verified).toBe(false);
   });
 
@@ -86,7 +86,7 @@ describe("wifi signal/channel netsh terminal (Zain PC)", () => {
     }));
     const r = await pcTerminal.runPcTask(PROMPT, { platform: "win32", execFile });
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/connected nahi hai/);
+    expect(r.message).toMatch(/Wi-Fi is not connected/);
     expect(r.message).not.toMatch(/\d+%/);
   });
 

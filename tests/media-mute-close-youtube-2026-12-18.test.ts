@@ -130,7 +130,7 @@ describe("extension code carries the verified paths", () => {
   });
   it("close-tab verifies tab gone; extension bumped for reload", () => {
     expect(bg).toContain("stillThere");
-    expect(manifest.version).toBe("1.6.9");
+    expect(manifest.version).toBe("1.6.13");
   });
 });
 

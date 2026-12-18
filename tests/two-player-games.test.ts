@@ -51,7 +51,7 @@ describe("two-player games", () => {
     let s = G.freshState();
     let r = G.handleCommand("dice race khelo mere sath", s); s = r.state;
     r = G.handleCommand("roll", s); s = r.state;
-    expect(r.reply).toMatch(/rolled|paasa/);
+    expect(r.reply).toMatch(/rolled/);
     expect(r.boardHtml).toContain("Roll dice");
   });
   it("number guessing: hints, win, score", () => {
@@ -60,7 +60,7 @@ describe("two-player games", () => {
     const secret = s.game.secret;
     const wrong = secret === 50 ? 51 : 50;
     r = G.handleCommand(String(wrong), s); s = r.state;
-    expect(r.reply).toMatch(/low|high|Chhota|Bara/);
+    expect(r.reply).toMatch(/Too low|Too high/);
     r = G.handleCommand(String(secret), s); s = r.state;
     expect(r.reply).toContain("Score");
     expect(s.score.guess.user).toBe(1);
@@ -233,13 +233,13 @@ describe("mobile menu + English UI (Zain 2026-12-17)", () => {
     for (const s of URDU_UI) expect(r.boardHtml, s).not.toContain(s);
     expect(r.boardHtml).toContain("You are X, Kelik is O");
   });
-  it("every game board UI is English; Urdu only in chat reply to Urdu", () => {
+  it("every game board UI and chat reply is English, even to Urdu input", () => {
     for (const t of ["ttt","chess","dice","guess","ludo","connect4","word","memory","snake","car","quiz","rps"]) {
       const r = G.handleCommand("start:" + t, G.freshState());
       for (const s of URDU_UI) expect(r.boardHtml, t + " " + s).not.toContain(s);
     }
     const ur = G.handleCommand("ludo khelo mere sath", G.freshState());
-    expect(ur.reply).toMatch(/shuru/); // chat reply mirrors Urdu user
+    expect(ur.reply).toMatch(/started/); // English reply even to Roman Urdu input
     const en = G.handleCommand("play ludo with me", G.freshState());
     expect(en.reply).toMatch(/started/);
   });

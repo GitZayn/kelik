@@ -310,7 +310,7 @@ describe("owner questions: direct answer, never a headline", () => {
     for (const q of ["what is time complexity", "what's the time limit", "what time does it open", "time is money"])
       expect(isTimeQuestion(q), q).toBe(false);
     expect((await answerFromWeb("What is the capital of Pakistan?", { fetchImpl: fetchImpl as any })).answer).toContain("Islamabad is the nation's capital");
-    expect((await answerFromWeb("Suraj mashriq se kyun nikalta hai?", { fetchImpl: fetchImpl as any })).answer).toContain("Zameen apne mehwar");
+    expect((await answerFromWeb("Suraj mashriq se kyun nikalta hai?", { fetchImpl: fetchImpl as any })).answer).toContain("Earth rotates from west to east");
     const trend = await answerFromWeb("Why is 232cr trending?", { fetchImpl: fetchImpl as any });
     expect(trend.answer).toContain("PKR 232 crore");
     expect(trend.answer).toContain("Source:");

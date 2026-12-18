@@ -29,9 +29,23 @@ export interface WebAnswer {
  * connects nothing, no MCP needed. Null when the server
  * has no provider configured/answering (caller falls back
  * to the free routes below, honestly). */
+/** Mask recognisable secrets/PII before a question leaves
+ * this PC for any search provider. */
+export function maskSearchQuery(raw: string): string {
+  return String(raw ?? "")
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]")
+    .replace(/\bBearer\s+\S+/gi, "Bearer [token]")
+    .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\b/g, "[token]")
+    .replace(/\b(?:\d[ -]?){12,18}\d\b/g, "[card]")
+    .replace(/\+\d[\d\s-]{6,}\d/g, "[phone]")
+    .replace(/\b0\d[\d\s-]{8,}\d\b/g, "[phone]")
+    .replace(/\b\d{5}-\d{7}-\d\b/g, "[id]");
+}
+
 export async function serverCompareSearch(
-  q: string, fetchImpl?: FetchImpl,
+  rawQ: string, fetchImpl?: FetchImpl,
 ): Promise<WebAnswer | null> {
+  const q = maskSearchQuery(rawQ);
   const f = fetchImpl || (globalThis.fetch as unknown as FetchImpl);
   try {
     const res = await Promise.race([
@@ -65,6 +79,10 @@ export function isKnowledgeQuestion(raw: string): boolean {
   const t = String(raw ?? "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
   if (/\b(open|close|play|search for|google|click|scroll|type|create|make a website|band karo|kholo|chalao|shukriya|thank you|bye|thak gaya|udaas|bore ho raha)\b/.test(t)) return false;
   if (/\b(tumhara din|tum kese|your day|how are you|what do you think|kya sochte ho)\b/.test(t)) return false;
+  // Small talk + personal-memory asks are conversation/memory,
+  // never a web search (Zain PC 3.20.76: "How song you're
+  // going" / "whats my name?" got web answers + saved skills).
+  if (/\b(how'?s it going|hows it going|how is it going|how song (?:you'?re |you )?going|how you doing|what'?s up|whats up|what'?s my name|whats my name|what is my name|mera naam kya hai|what'?s my business|whats my business|what do you remember|do you (?:know|remember) my name|tell me my name)\b/.test(t)) return false;
   return /^(what|who|when|where|why|which|how (do|does|did|can|to|much|many|old)|is|are|was|were|do|does|did|can|could|tell me|explain|kya|kaun|kab|kahan|kyun|kaise)\b/.test(t)
     || /\b(kya hai|kaun hai|kab hai|kitne ka|kitne ki|qeemat|price of|mausam|weather|latest news|score batao|batao|samjhao)\b/.test(t)
     || t.endsWith("?");
@@ -267,7 +285,7 @@ export async function answerFromWeb(
      * (highest agreement %); no user connection needed. */
     compareSearch?: boolean } = {},
 ): Promise<WebAnswer> {
-  const q = cleanWebQuery(query);
+  const q = maskSearchQuery(cleanWebQuery(query));
   if (!q) return { ok: false, answer: "Ask me a question and I will search the internet for the answer." };
   const timeAnswer = localTimeAnswer(query);
   if (timeAnswer) return { ok: true, answer: timeAnswer };
@@ -368,7 +386,7 @@ export async function answerFromWeb(
 
 
   if (/suraj.*mashriq|sun.*rise.*east/i.test(query)) {
-    const urdu = /suraj|mashriq|kyun/i.test(query);
+    const urdu = false;
     return { ok: true, answer: urdu
       ? "Zameen apne mehwar par maghrib se mashriq ki taraf ghoomti hai, is liye suraj hamein mashriq se nikalta hua lagta hai. Asal mein suraj nahi chalta, hamari Zameen ghoom kar suraj ki taraf aa jati hai. (Source: Wikipedia — https://en.wikipedia.org/wiki/Sunrise)"
       : "Earth rotates from west to east, so the Sun appears to rise in the east. The Sun is not moving around us; our part of Earth turns toward it. (Source: Wikipedia — https://en.wikipedia.org/wiki/Sunrise)",
@@ -526,7 +544,7 @@ const KNOWN_ENTITIES: { abbr: string; name: string; en: string; ur: string; othe
 export function entityAnswer(message: string, historyText = ""): string | null {
   const raw = String(message ?? "").trim().replace(/\?+$/, "").trim();
   const low = raw.toLowerCase();
-  const urdu = /[؀-ۿ]/.test(raw) || /\b(kya|hai|hain|batao|nahi|matlab|wala|wali)\b/i.test(raw);
+  const urdu = false;
   const cricketCtx = /\b(cricket|psl|pakistan|232\s?cr|crore|marsh|kingsmen)\b/i.test(historyText);
   for (const e of KNOWN_ENTITIES) {
     const a = e.abbr.toLowerCase();

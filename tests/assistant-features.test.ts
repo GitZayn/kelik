@@ -32,9 +32,9 @@ describe("assistant features", () => {
     const clock = assistant.parseSchedule("roz subah 9 baje khabar batao", now);
     expect(clock).toMatchObject({ repeat: "daily", hour: 9, minute: 0 });
     expect(clock.dueAt).toBeUndefined();
-    // Reply says "2 minute baad", not "once 02:00".
+    // Reply says "in 2 minutes", not "once 02:00".
     const r = await assistant.handleCommand("2 minute baad yaad dilao ke paani peena hai");
-    expect(r.reply).toContain("2 minute baad");
+    expect(r.reply).toContain("in 2 minutes");
     expect(r.reply).toContain("paani peena hai");
     expect(r.reply).not.toContain("02:00");
     const saved = assistant.load().schedules.filter((x: any) => x.task === "paani peena hai");
@@ -43,7 +43,7 @@ describe("assistant features", () => {
   });
   it("schedule command saves + lists + due notifies", async () => {
     const r = await assistant.handleCommand("roz subah 9 baje khabar batao");
-    expect(r.reply).toContain("Ho gaya");
+    expect(r.reply).toContain("Done — daily at 09:00");
     const list = await assistant.handleCommand("mere schedule batao");
     expect(list.reply).toContain("khabar");
     const due = assistant.dueSchedules(Date.now() + 3 * 86400e3);
@@ -68,7 +68,7 @@ describe("assistant features", () => {
     expect(r.reply).toContain(path.basename(r.file));
     expect(r.reply).not.toContain(path.dirname(r.file));
     expect(r.reply).not.toMatch(/[A-Za-z]:\\/);
-    expect(r.reply).toContain("chat se download");
+    expect(r.reply).toContain("Download it right here in chat");
     // Download payload is the real xlsx bytes.
     expect(r.download.name).toBe(path.basename(r.file));
     expect(r.download.mime).toContain("spreadsheetml");
@@ -85,14 +85,14 @@ describe("assistant features", () => {
   });
   it("email honest without connection, draft with approval note", async () => {
     const inbox = await assistant.handleCommand("meri email batao");
-    expect(inbox.reply).toMatch(/connected nahi|not connected/i);
+    expect(inbox.reply).toMatch(/not connected/i);
     const draft = await assistant.handleCommand("email likho: client ko price bhejo");
     expect(fs.existsSync(draft.file)).toBe(true);
-    expect(draft.reply).toMatch(/ijazat|approval/i);
+    expect(draft.reply).toMatch(/approval/i);
   });
   it("calendar honest + ics event", async () => {
     const cal = await assistant.handleCommand("calendar batao");
-    expect(cal.reply).toMatch(/connected nahi|not connected/i);
+    expect(cal.reply).toMatch(/not connected/i);
     const ev = await assistant.handleCommand("meeting add karo: client call");
     expect(ev.file.endsWith(".ics")).toBe(true);
   });

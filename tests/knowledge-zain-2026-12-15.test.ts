@@ -61,10 +61,10 @@ describe("Zain test 1: PAGE vs HEAD", () => {
     );
   });
 
-  it("explains the difference in Roman Urdu, not as a PC command", () => {
+  it("explains the difference in English to a Roman Urdu ask, not as a PC command", () => {
     const plan = parseVoiceIntent("PAGE aur HEAD mein kya farq hai?");
     expect(plan.kind).toBe("greeting");
-    expect(plan.summary).toContain("Farq ye hai");
+    expect(plan.summary).toContain("PAGE is the whole page");
     expect(plan.summary).toContain("metadata");
     expect(plan.summary).toContain("BODY");
     expect(plan.summary).toContain(`corpus v${pkg.version}`);
@@ -122,7 +122,7 @@ describe("Zain test 3: IMAGE SOURCE missing, Roman Urdu", () => {
     expect(plan.kind).not.toBe("conversation");
     expect(plan.summary).toContain("KL3002");
     expect(plan.summary).toContain('SOURCE "image.jpg"');
-    expect(plan.summary).toContain("pehli line");
+    expect(plan.summary).toContain("first line");
     expect(plan.summary).toContain(
       `Source: docs/AGENTS.md — Applying fixes, corpus v${pkg.version}`,
     );

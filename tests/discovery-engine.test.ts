@@ -33,7 +33,7 @@ describe("Mini Discovery Engine in Kelik", () => {
   });
   it("chat commands EN + Roman Urdu", () => {
     expect(discovery.handleResearchCommand("open research").action).toBe("open");
-    expect(discovery.handleResearchCommand("research kholo").reply).toMatch(/Research khol/);
+    expect(discovery.handleResearchCommand("research kholo").reply).toMatch(/Opening Research/);
     expect(discovery.handleResearchCommand("research pattern dikhao").action).toBe("patterns");
     expect(discovery.handleResearchCommand("hello kese ho")).toBeNull();
   });

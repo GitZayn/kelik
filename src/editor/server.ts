@@ -19,7 +19,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EditorApi, type ApiRequest } from "./api.js";
@@ -87,7 +87,11 @@ class WorkspaceAuth {
   }
   async setAuth(record: AuthRecord): Promise<void> {
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(path.join(this.dir, "auth.json"), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+    // Owner-only (0600): password hashes / TOTP secrets, and
+    // chmod tightens a pre-existing loose file too.
+    const file = path.join(this.dir, "auth.json");
+    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(file, 0o600); } catch { /* Windows ACLs differ */ }
   }
   async audit(event: AuditEvent): Promise<void> {
     mkdirSync(this.dir, { recursive: true });

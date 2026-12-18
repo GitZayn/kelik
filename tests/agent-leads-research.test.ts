@@ -23,7 +23,7 @@ describe("leads command parsing", () => {
     expect(parseLeadsCommand("find me 4 driving school leads in Leeds with no website"))
       .toMatchObject({ count: 4, area: "leeds", lane: "whatsapp" });
     expect(parseLeadsCommand("Leeds mein driving schools ke leads dhundo, website na ho"))
-      .toMatchObject({ area: "leeds", lane: "whatsapp", language: "roman-urdu" });
+      .toMatchObject({ area: "leeds", lane: "whatsapp", language: "en" });
     expect(parseLeadsCommand("research cafes in York whose websites are broken"))
       .toMatchObject({ area: "york", lane: "flaws" });
     expect(parseLeadsCommand("play pasoori song")).toBeNull();

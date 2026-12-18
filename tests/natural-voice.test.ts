@@ -62,7 +62,7 @@ describe("natural voice (Zain: robotic voice hai)", () => {
 
   it("Azure neural voice defaults by language and uses the user's key only to Azure", async () => {
     expect(azureVoiceFor("en-GB")).toBe("en-GB-SoniaNeural");
-    expect(azureVoiceFor("ur-PK")).toBe("ur-PK-UzmaNeural");
+    expect(azureVoiceFor("ur-PK")).toBe("en-GB-SoniaNeural"); // English only (Zain 2026-12-18)
     expect(azureVoiceFor("en-GB", "en-US-JennyNeural")).toBe("en-US-JennyNeural");
     let seenUrl = ""; let seenKey = ""; let seenBody = "";
     const result = await azureSynthesize("Hello there. How are you?", {

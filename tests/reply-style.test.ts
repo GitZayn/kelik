@@ -11,18 +11,18 @@ describe("natural reply style — commands ki tarah bat na kary", () => {
     expect(r).not.toContain("Done.");
   });
 
-  it("Roman Urdu command gets Roman Urdu back", () => {
+  it("Roman Urdu command gets English back", () => {
     const r = conversationalReply("chrome kholo yar", true, "Opening Chrome.", "open-app");
-    expect(r).toMatch(/khol|khul|samne/);
+    expect(r).toMatch(/Chrome is open/);
     expect(r).not.toMatch(/^Opening/);
   });
 
-  it("search, click, scroll, song are natural in both languages", () => {
+  it("search, click, scroll, song are natural English to Roman Urdu too", () => {
     expect(naturalReply("search hotels", true, "Searching for hotels in Kelik Browser.", "search-web")).not.toMatch(/^Searching/);
-    expect(naturalReply("hotel dhundo", true, "Searching for hotels in Kelik Browser.", "search-web")).toMatch(/results|dhund/);
+    expect(naturalReply("hotel dhundo", true, "Searching for hotels in Kelik Browser.", "search-web")).toMatch(/came up for hotels/);
     expect(naturalReply("click sign in", true, "Kelik's cursor glided to the sign in in Kelik Browser and clicked it.", "mouse")).toContain("clicked");
-    expect(naturalReply("neeche karo", true, "Scrolled down.", "mouse")).toContain("Neeche");
-    expect(naturalReply("pasoori chalao", true, "Playing Pasoori on YouTube now.", "play-song")).toMatch(/chala|baj/);
+    expect(naturalReply("neeche karo", true, "Scrolled down.", "mouse")).toContain("Scrolled down");
+    expect(naturalReply("pasoori chalao", true, "Playing Pasoori on YouTube now.", "play-song")).toMatch(/Pasoori is playing/);
   });
 
   it("command-log tails are stripped", () => {
@@ -37,15 +37,15 @@ describe("natural reply style — commands ki tarah bat na kary", () => {
     expect(r.userMessage).toContain("couldn't confirm");
     expect(r.userMessage).not.toContain("Nothing is being claimed");
     const ur = naturalReply("sign in click karo", false, r.userMessage, "mouse");
-    expect(ur).toMatch(/confirm nahi|jhoot nahi/);
+    expect(ur).toMatch(/couldn't confirm/);
   });
 
   it("failures keep the reason, lose the robot opener", () => {
     const r = naturalReply("open Paint", false, "I could not open Paint. It may not be installed on this PC. Nothing was opened.", "open-app");
     expect(r).toContain("couldn't open Paint");
     expect(r).not.toContain("Nothing was");
-    const ur = naturalReply("paint kholo", false, "Paint nahi mila.", "open-app");
-    expect(ur).toContain("Naam bata do");
+    const ur = naturalReply("paint kholo", false, "Paint was not found.", "open-app");
+    expect(ur).toContain("Paint was not found");
   });
 
   it("wording varies between turns instead of one template", () => {

@@ -40,7 +40,7 @@ describe("transfer learning: one field's knowledge, brand-new field's problem (Z
     expect(plan!.breaksWhere.join(" ")).toMatch(/People are not water/);
     expect(plan!.verdict).toBe("try");
     expect(plan!.verify).toMatch(/small test first/i);
-    expect(describeTransferPlan(plan!, "roman-urdu")).toMatch(/analogy hai, saboot nahi/);
+    expect(describeTransferPlan(plan!, "roman-urdu")).toMatch(/may transfer/);
   });
 
   it("software caching transfers to teaching; business compounding to learning a skill", () => {

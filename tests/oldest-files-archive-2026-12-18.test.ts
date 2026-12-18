@@ -56,13 +56,13 @@ describe("oldest files + archive advice (Zain PC 3.20.73)", () => {
     ]);
     expect(r.message).not.toContain("newest-installer.exe");
     expect(r.message).not.toContain("Sab se nayi");
-    expect(r.message).toContain("Sab se purani 5 files, kul 7 mein se");
+    expect(r.message).toContain("Oldest 5 of 7 files");
     // Dates + per-file keep/archive advice.
     expect(r.message).toContain("2019-05-01");
-    expect(r.message).toMatch(/rakho \+ backup karo/);
+    expect(r.message).toMatch(/keep \+ back up/);
     expect(r.message).toMatch(/delete candidate/);
     expect(r.message).toMatch(/verified archive copy/);
-    expect(r.message).toContain("kuch move ya delete nahi kiya");
+    expect(r.message).toContain("nothing moved or deleted");
     // Backend search ran, generic query only (no file names),
     // sourced answer in the reply.
     expect(queries.length).toBe(1);
@@ -81,7 +81,7 @@ describe("oldest files + archive advice (Zain PC 3.20.73)", () => {
     expect(r.partial).toBe(true);
     expect(r.verification.verified).toBe(false);
     expect(r.message).toContain("photo-family.jpg");
-    expect(r.message).toMatch(/online wala hissa nahi ho saka/);
+    expect(r.message).toMatch(/online part could not be done/);
   });
 
   it("plain oldest list needs no search and honours the count", async () => {

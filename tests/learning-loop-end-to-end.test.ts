@@ -84,7 +84,7 @@ describe("backend-search learning loop, end to end", () => {
         expect(calls).toHaveLength(1); // first failure never repeated
         expect(calls[0].kind).toBe("pc-terminal");
         expect(calls[0].hint).toMatch(/dxdiag/i);
-        expect(second.reply).toContain("Seekha hua tareeqa use kiya");
+        expect(second.reply).toContain("I used the method I learned last time");
         const after = library.list().find((e: any) => /dxdiag/i.test(e.method));
         expect(after.successCount).toBeGreaterThanOrEqual(2);
       },
@@ -119,7 +119,7 @@ describe("backend-search learning loop, end to end", () => {
         expect(calls).toHaveLength(1); // learned first, no failed first attempt
         expect(calls[0].hint).toMatch(/dxdiag/i);
         expect(searches).toBe(0);
-        expect(r.reply).toContain("Seekha hua tareeqa use kiya");
+        expect(r.reply).toContain("I used the method I learned last time");
         expect(library.list()[0].successCount).toBeGreaterThanOrEqual(2);
       },
     );

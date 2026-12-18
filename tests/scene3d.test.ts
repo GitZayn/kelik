@@ -37,7 +37,7 @@ describe("school/classroom + follow-ups (Zain screenshot 2026-12-17)", () => {
       const r = S.handleCommand(t);
       expect(r, t).not.toBeNull();
       expect(r.scene.template).toBe("school");
-      expect(r.reply).toContain("Bana di hai yar");
+      expect(r.reply).toContain("Your 3D scene is ready");
       expect(r.reply).not.toMatch(/aapke|pasand hai|chahte hain/i);
     }
   });

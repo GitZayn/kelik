@@ -192,7 +192,7 @@ export class WorkMemoryStore {
   private save(): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = this.file + ".tmp";
-    writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+    writeFileSync(tmp, JSON.stringify(this.state, null, 2), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
 
@@ -364,7 +364,7 @@ export function parseWorkCommand(raw: string, now: number = Date.now()): WorkCom
 export function runWorkCommand(
   store: WorkMemoryStore, cmd: WorkCommand, now: number = Date.now(),
 ): string {
-  const ru = cmd.romanUrdu;
+  const ru = false;
   switch (cmd.type) {
     case "reminder-add": {
       const r = store.addReminder(cmd.reminder, now);
@@ -506,7 +506,7 @@ export function summarizeFileText(name: string, content: string): string {
       }
       return `"${name}" — JSON value: ${String(data).slice(0, 200)}`;
     } catch {
-      return `"${name}" JSON lagti hai lekin sahi parse nahi hui — file mein ghalti ho sakti hai. Pehli lines:\n${text.split(/\r?\n/).slice(0, 5).join("\n").slice(0, 500)}`;
+      return `"${name}" looks like JSON but did not parse correctly — the file may have an error. First lines:\n${text.split(/\r?\n/).slice(0, 5).join("\n").slice(0, 500)}`;
     }
   }
 

@@ -46,7 +46,7 @@ describe("gpu/driver dxdiag terminal (Zain PC)", () => {
     expect(r.ok).toBe(true);
     expect(r.message).toContain("NVIDIA GeForce GTX 1650");
     expect(r.message).toContain("31.0.15.3623");
-    expect(r.message).toMatch(/2024-01-15.*purana/);
+    expect(r.message).toMatch(/2024-01-15.*old/);
     expect(r.message).toContain("Intel UHD Graphics 630");
     expect(r.verification.verified).toBe(true);
     expect(ran.join(" ")).toContain("Win32_VideoController");
@@ -65,7 +65,7 @@ describe("gpu/driver dxdiag terminal (Zain PC)", () => {
     const r = await pcTerminal.runPcTask(PROMPT, { platform: "win32", execFile, now: NOW });
     expect(r.ok).toBe(true);
     expect(r.message).toContain("AMD Radeon RX 580");
-    expect(r.message).toMatch(/2025-03-14.*purana/);
+    expect(r.message).toMatch(/2025-03-14.*old/);
     expect(r.verification.evidence).toContain("dxdiag");
     expect(ran.some((c) => c.startsWith("dxdiag.exe"))).toBe(true);
   });

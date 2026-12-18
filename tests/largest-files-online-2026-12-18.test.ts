@@ -55,14 +55,14 @@ describe("largest files + internet (Zain PC 3.20.73)", () => {
     expect(r.files.map((f: { name: string }) => f.name)).toEqual([
       "video.zip", "setup.exe", "photo.jpg", "notes.pdf", "small.txt",
     ]);
-    expect(r.message).toContain("sab se bari 5 files");
+    expect(r.message).toContain("Largest 5 files");
     expect(queries.length).toBe(1);
     expect(queries[0]).toMatch(/large files/);
     // File names never leave the PC in the search query.
     expect(queries[0]).not.toContain("video.zip");
     expect(queries[0]).not.toContain("setup.exe");
     expect(r.message).toContain("example.com");
-    expect(r.message).toMatch(/Online dekh kar/);
+    expect(r.message).toMatch(/Online check:/);
     expect(r.verification.evidence).toMatch(/size descending verified/);
   });
 
@@ -75,7 +75,7 @@ describe("largest files + internet (Zain PC 3.20.73)", () => {
     expect(r.partial).toBe(true);
     expect(r.verification.verified).toBe(false);
     expect(r.message).toContain("video.zip");
-    expect(r.message).toMatch(/online wala hissa nahi ho saka/);
+    expect(r.message).toMatch(/online part could not be done/);
   });
 
   it("no backend search wired = partial, not done", async () => {

@@ -29,16 +29,16 @@ const root = join(import.meta.dirname, "..");
 const INTERNAL = /Unknown Kelik command|fill-form|search-web|play-song|create-website|__brief|stack trace|TypeError|undefined is not|Groq|Gemini|OpenAI|Claude|GPT-/i;
 const turn = (p: string) => handleVoiceUtterance(createVoiceSession(), p);
 
-describe("reply language mirrors user, no internal names", () => {
+describe("English replies to every language, no internal names", () => {
   const cases: [string, RegExp][] = [
     ["play pasoori song", /Opening YouTube/],
-    ["youtube par jhol song chalao", /khol raha hun/],
-    ["main thak gaya hun, kaam nahi ho raha", /araam kar lo/],
-    ["mera favourite colour green hai, yaad rakho", /Yaad rakh sakta hun/],
-    ["capital of France kya hai?", /internet par/],
+    ["youtube par jhol song chalao", /Opening YouTube/],
+    ["main thak gaya hun, kaam nahi ho raha", /Rest a bit/],
+    ["mera favourite colour green hai, yaad rakho", /I can remember that/],
+    ["capital of France kya hai?", /internet/],
     ["what is the capital of France?", /internet/],
-    ["تم کون ہو؟", /[\u0600-\u06FF]/],
-    ["website banao", /Studio nahi khulega/],
+    ["تم کون ہو؟", /Kelik AI/],
+    ["website banao", /no Studio will open/],
     ["create a website", /no Studio will open/],
   ];
   for (const [prompt, replyRe] of cases) {
@@ -82,7 +82,7 @@ describe("chat vs browser, command vs question, mis-heard", () => {
       expect(t.reply, p).not.toMatch(INTERNAL);
     }
     expect(turn("orders queue mein phans rahe hain, ek banda slow hai, kya karun?").reply).toMatch(/narrow pipe|bottleneck|usool/i);
-    expect(turn("mujhe clients chahiye, plan banao").reply).toMatch(/Plan tayyar/);
+    expect(turn("mujhe clients chahiye, plan banao").reply).toMatch(/Here is the plan/);
     expect(turn("mujhe clients chahiye, plan banao").plan.kind).not.toBe("play-song");
   });
   it("subscribe / change-song / skip add / Jhol py / unsubscribe", () => {

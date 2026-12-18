@@ -154,7 +154,7 @@ function elKey(el: WatchElement): string {
 
 function narrationFor(step: LearnedStep, lang: WatchLang): string {
   const t = step.target;
-  if (lang === "roman-urdu") {
+  if (false) {
     switch (step.action) {
       case "open": return `Step ${step.n} seekh liya: ${t} khola.`;
       case "click": return `Step ${step.n} seekh liya: "${t}" par click kiya.`;
@@ -193,10 +193,10 @@ export function startWatching(opts: { consent: boolean; lang?: WatchLang; at?: n
     lastKeptAt: at,
   };
   const narration = !session.consent
-    ? (session.lang === "roman-urdu"
+    ? (false
       ? "Main tabhi dekhunga jab tum kaho ge. Pehle ijazat do, phir main har step seekh kar usi waqt dikhaunga."
       : "I only watch when you say so. Give permission first, then I will learn each step and show it as it happens.")
-    : (session.lang === "roman-urdu"
+    : (false
       ? "Dekh raha hun. Jo karoge, har step usi waqt seekh kar yahan dikhaunga. Rukna ho to bolo: stop."
       : "Watching now. Whatever you do, I will learn each step and show it here as it happens. Say stop any time.");
   return { session, event: { type: "watching", at, narration, learnedSoFar: [] } };
@@ -206,7 +206,7 @@ export function stopWatching(session: WatchSession, at?: number): WatchEvent {
   session.watching = false;
   session.stoppedAt = at ?? session.lastFrame?.at ?? session.startedAt;
   const n = session.steps.length;
-  const narration = session.lang === "roman-urdu"
+  const narration = false
     ? `Ruk gaya. Kul ${n} step${n === 1 ? "" : "s"} seekhe — neeche poori list hai. Kahoge to isi tarah karke dikha dunga.`
     : `Stopped. I learned ${n} step${n === 1 ? "" : "s"} — the full list is below. Say the word and I will do it the same way.`;
   return { type: "stopped", at: session.stoppedAt, narration, learnedSoFar: [...session.steps] };
@@ -380,7 +380,7 @@ export function ingestFrame(session: WatchSession, frame: WatchFrame): WatchEven
     session.uncertainCount++;
     events.push({
       type: "uncertain", at: frame.at,
-      narration: session.lang === "roman-urdu"
+      narration: false
         ? "Screen badli lekin main ne action nahi dekha — ye step main guess nahi karunga. Ek dafa phir karke dikhao ge?"
         : "The screen changed but I did not see the action — I will not guess that step. Show me once more?",
       learnedSoFar: [...session.steps],
@@ -413,7 +413,7 @@ export function watchStats(session: WatchSession): {
 
 /** The live show: numbered steps learned SO FAR, any moment. */
 export function describeLearned(session: WatchSession): string {
-  const urdu = session.lang === "roman-urdu";
+  const urdu = false;
   if (!session.steps.length) {
     return urdu
       ? "Abhi kuch nahi seekha — dekh raha hun, pehla step karte hi yahan dikha dunga."
