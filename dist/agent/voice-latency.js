@@ -2,18 +2,18 @@
 export const VOICE_LATENCY = {
     frameMs: 21,
     preRollFrames: 8,
-    firstPartialMs: 350,
-    partialEveryMs: 450,
-    minNewLoudMs: 250,
+    firstPartialMs: 250,
+    partialEveryMs: 350,
+    minNewLoudMs: 180,
     // Silence this long starts transcribing the snapshot already, so
     // Whisper runs INSIDE the endpoint wait instead of after it
     // (Zain 2026-12-18: voice call understanding mein time leta hai).
-    preTranscribeSilenceMs: 250,
-    endpointCompleteMs: 550,
-    endpointCommandMs: 500,
-    endpointShortMs: 650,
-    endpointDefaultMs: 850,
-    endpointConnectorMs: 1200,
+    preTranscribeSilenceMs: 150,
+    endpointCompleteMs: 450,
+    endpointCommandMs: 400,
+    endpointShortMs: 550,
+    endpointDefaultMs: 750,
+    endpointConnectorMs: 1100,
     firstTtsChunkChars: 120,
     ttsChunkChars: 220,
 };

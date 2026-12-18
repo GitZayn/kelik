@@ -44,6 +44,39 @@ export const WHISPER_ENGINE = {
     modelSha256: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
 };
 export const WHISPER_DOWNLOAD_MB = Math.round((WHISPER_ENGINE.binaryBytes + WHISPER_ENGINE.modelBytes) / 1_000_000);
+export const WHISPER_MODELS = {
+    fast: {
+        ...WHISPER_ENGINE,
+        name: "Whisper tiny.en — fast hearing (offline, on this PC)",
+        modelUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        modelFile: "ggml-tiny.en-q5_1.bin",
+        modelBytes: 32_166_155,
+        modelSha256: "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
+    },
+    balanced: WHISPER_ENGINE,
+    accurate: {
+        ...WHISPER_ENGINE,
+        name: "Whisper small.en — accurate hearing (offline, on this PC)",
+        modelUrl: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
+        modelFile: "ggml-small.en-q5_1.bin",
+        modelBytes: 190_098_681,
+        modelSha256: "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
+    },
+};
+export function whisperSpec(speed) {
+    return WHISPER_MODELS[speed] ?? WHISPER_ENGINE;
+}
+/**
+ * Encoder context for one utterance. Whisper's default audio_ctx
+ * is 1500 (30 s) even for a 1 s command — the encoder runs over
+ * 30 s of mostly padding, which was the biggest single slice of
+ * "understanding mein time". 50 ctx frames = 1 s of audio; cover
+ * the utterance plus 1 s margin, rounded up, min 256, max 1500.
+ */
+export function audioCtxForWav(wav) {
+    const seconds = Math.max(0, (wav.length - 44) / 32_000);
+    return Math.min(1500, Math.max(256, Math.ceil(((seconds + 1) * 50) / 64) * 64));
+}
 /**
  * Initial prompt: biases Whisper towards the words Kelik
  * commands actually contain, so "Kelik" and "Pasoori" are
@@ -54,14 +87,18 @@ export const WHISPER_PROMPT = "Kelik, close Chrome, open Chrome, play Pasoori, p
     "move the mouse, settings, help, stop listening, Chrome band karo, Pasoori chalao, "
     + "Vercel kholo, kelik project kholo, gana chalao, gana badlo, website banao, "
     + "mujhe batao, kya haal hai, shukriya, ruk jao, phir se bolo, awaz band karo.";
-export function whisperPaths(dir) {
+/** Shorter bias prompt for interim partials: fewer decoder
+ *  prompt tokens on every partial, core command words kept. */
+export const WHISPER_PROMPT_PARTIAL = "Kelik, open Chrome, close Chrome, play Pasoori, YouTube, website banao, " +
+    "Pasoori chalao, Chrome band karo, awaz band karo, ruk jao, shukriya.";
+export function whisperPaths(dir, spec = WHISPER_ENGINE) {
     const engineDir = join(dir, "engine");
     return {
         dir,
         engineDir,
         exe: join(engineDir, "Release", "whisper-cli.exe"),
         serverExe: join(engineDir, "Release", "whisper-server.exe"),
-        model: join(dir, WHISPER_ENGINE.modelFile),
+        model: join(dir, spec.modelFile),
         zip: join(dir, "whisper-bin-x64.zip"),
     };
 }
@@ -76,7 +113,7 @@ export function engineStatus(dir, platform = process.platform, spec = WHISPER_EN
             detail: "The offline Whisper hearing engine is Windows-only for now.",
         };
     }
-    const paths = whisperPaths(dir);
+    const paths = whisperPaths(dir, spec);
     const installed = existsSync(paths.exe) &&
         existsSync(paths.model) &&
         statSync(paths.model).size === spec.modelBytes;
@@ -84,11 +121,11 @@ export function engineStatus(dir, platform = process.platform, spec = WHISPER_EN
         available: true,
         installed,
         engine: "whisper",
-        label: WHISPER_ENGINE.name,
-        downloadMb: WHISPER_DOWNLOAD_MB,
+        label: spec.name,
+        downloadMb: Math.round((spec.binaryBytes + spec.modelBytes) / 1_000_000),
         detail: installed
             ? "Whisper is installed on this PC and listens offline."
-            : `First run downloads about ${WHISPER_DOWNLOAD_MB} MB once, then Kelik hears offline.`,
+            : `First run downloads about ${Math.round((spec.binaryBytes + spec.modelBytes) / 1_000_000)} MB once, then Kelik hears offline.`,
     };
 }
 const defaultExec = (file, args, options, callback) => {
@@ -145,7 +182,7 @@ export async function installWhisperEngine(dir, options = {}) {
     const run = options.execImpl ?? defaultExec;
     const progress = options.onProgress ?? (() => undefined);
     const total = spec.binaryBytes + spec.modelBytes;
-    const paths = whisperPaths(dir);
+    const paths = whisperPaths(dir, spec);
     mkdirSync(dir, { recursive: true });
     progress({ phase: "binary", percent: 0, message: "Downloading Kelik hearing engine…" });
     const zip = await download(spec.binaryUrl, spec.binaryBytes, spec.binarySha256, fetchImpl, (received) => progress({
@@ -233,13 +270,20 @@ async function waitReady(port, child, fetchImpl) {
     }
     return false;
 }
-function startServer(dir, spawnImpl, fetchImpl) {
-    if (running && running.dir === dir && running.child.exitCode === null) {
+function startServer(dir, spawnImpl, fetchImpl, spec = WHISPER_ENGINE) {
+    if (running && running.dir === dir && running.modelFile === spec.modelFile && running.child.exitCode === null) {
         return running.ready.then((ok) => (ok ? running : null));
     }
     if (Date.now() < serverBrokenUntil)
         return Promise.resolve(null);
-    const paths = whisperPaths(dir);
+    if (running && running.child.exitCode === null) {
+        try {
+            running.child.kill();
+        }
+        catch { /* switch model */ }
+        running = null;
+    }
+    const paths = whisperPaths(dir, spec);
     if (!existsSync(paths.serverExe))
         return Promise.resolve(null);
     return freePort().then((port) => {
@@ -249,10 +293,10 @@ function startServer(dir, spawnImpl, fetchImpl) {
             "--port", String(port),
             "-l", "en",
             "-t", String(Math.max(2, Math.min(8, (cpus()?.length || 4) - 1))),
-            "-bs", "1", "-bo", "1", "-nf",
+            "-bs", "1", "-bo", "1", "-nf", "-sns",
             "--prompt", WHISPER_PROMPT,
         ], { windowsHide: true, stdio: "ignore" });
-        const server = { dir, port, child, ready: Promise.resolve(false) };
+        const server = { dir, modelFile: spec.modelFile, port, child, ready: Promise.resolve(false) };
         server.ready = waitReady(port, child, fetchImpl).then((ok) => {
             if (!ok) {
                 serverBrokenUntil = Date.now() + 60_000;
@@ -275,13 +319,13 @@ function startServer(dir, spawnImpl, fetchImpl) {
     });
 }
 /** Warm the persistent server (call when a voice call starts). */
-export async function warmWhisperServer(dir, platform = process.platform) {
+export async function warmWhisperServer(dir, platform = process.platform, spec = WHISPER_ENGINE) {
     if (platform !== "win32")
         return false;
-    const status = engineStatus(dir, platform);
+    const status = engineStatus(dir, platform, spec);
     if (!status.installed)
         return false;
-    const server = await startServer(dir, spawn, fetch);
+    const server = await startServer(dir, spawn, fetch, spec);
     return server !== null;
 }
 /** Stop the persistent server (app shutdown / tests). */
@@ -295,7 +339,7 @@ export function stopWhisperServer() {
     }
     serverBrokenUntil = 0;
 }
-function inferenceBody(wav) {
+function inferenceBody(wav, partial = false) {
     const boundary = `kelik-${randomBytes(12).toString("hex")}`;
     const field = (name, value) => Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
     const body = Buffer.concat([
@@ -309,16 +353,21 @@ function inferenceBody(wav) {
         field("beam_size", "1"),
         field("best_of", "1"),
         field("language", "en"),
-        field("prompt", WHISPER_PROMPT),
+        field("audio_ctx", String(audioCtxForWav(wav))),
+        field("token_timestamps", "false"),
+        field("no_timestamps", "true"),
+        field("suppress_nst", "true"),
+        field("max_context", "0"),
+        field("prompt", partial ? WHISPER_PROMPT_PARTIAL : WHISPER_PROMPT),
         Buffer.from(`--${boundary}--\r\n`),
     ]);
     return { body, contentType: `multipart/form-data; boundary=${boundary}` };
 }
-async function transcribeViaServer(dir, wav, timeoutMs, spawnImpl, fetchImpl) {
-    const server = await startServer(dir, spawnImpl, fetchImpl);
+async function transcribeViaServer(dir, wav, timeoutMs, spawnImpl, fetchImpl, spec = WHISPER_ENGINE, partial = false) {
+    const server = await startServer(dir, spawnImpl, fetchImpl, spec);
     if (!server)
         return null;
-    const { body, contentType } = inferenceBody(wav);
+    const { body, contentType } = inferenceBody(wav, partial);
     try {
         const res = await fetchImpl(`http://127.0.0.1:${server.port}/inference`, {
             method: "POST",
@@ -351,13 +400,14 @@ async function transcribeViaServer(dir, wav, timeoutMs, spawnImpl, fetchImpl) {
  */
 export async function transcribeWav(dir, wav, options = {}) {
     const platform = options.platform ?? process.platform;
-    const status = engineStatus(dir, platform);
+    const spec = options.spec ?? WHISPER_ENGINE;
+    const status = engineStatus(dir, platform, spec);
     const usableWav = wav && wav.length >= 44 && wav.toString("ascii", 0, 4) === "RIFF";
     // Injected execImpl (tests) or forceCli keeps the exact old path.
     if (status.installed && usableWav && !options.execImpl && !options.forceCli) {
         const startedAt = Date.now();
         // Serialize: one model, one utterance at a time, in order.
-        const run = () => transcribeViaServer(dir, wav, options.timeoutMs ?? 30_000, options.spawnImpl ?? spawn, options.serverFetchImpl ?? fetch);
+        const run = () => transcribeViaServer(dir, wav, options.timeoutMs ?? 30_000, options.spawnImpl ?? spawn, options.serverFetchImpl ?? fetch, spec, !!options.partial);
         if (options.partial && queueBusy) {
             return { ok: false, engine: "whisper", via: "server", error: "partial skipped (busy)", ms: 0 };
         }
@@ -382,7 +432,8 @@ export async function transcribeWav(dir, wav, options = {}) {
 /** One-shot whisper-cli: spawns a process and reloads the model. */
 function transcribeViaCli(dir, wav, options = {}) {
     const platform = options.platform ?? process.platform;
-    const status = engineStatus(dir, platform);
+    const spec = options.spec ?? WHISPER_ENGINE;
+    const status = engineStatus(dir, platform, spec);
     if (!status.available || !status.installed) {
         return Promise.resolve({
             ok: false,
@@ -394,7 +445,7 @@ function transcribeViaCli(dir, wav, options = {}) {
     if (!wav || wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF") {
         return Promise.resolve({ ok: false, engine: "whisper", error: "That audio could not be read. Speak again." });
     }
-    const paths = whisperPaths(dir);
+    const paths = whisperPaths(dir, spec);
     const tmpDir = join(dir, "tmp");
     mkdirSync(tmpDir, { recursive: true });
     const wavPath = join(tmpDir, `utterance-${randomBytes(6).toString("hex")}.wav`);
@@ -411,9 +462,10 @@ function transcribeViaCli(dir, wav, options = {}) {
             // hai"): greedy decode instead of beam search, no
             // temperature-fallback retries, use the PC's cores.
             // Same base.en model and accuracy class, much sooner.
-            "-bs", "1", "-bo", "1", "-nf",
+            "-bs", "1", "-bo", "1", "-nf", "-sns",
+            "-ac", String(audioCtxForWav(wav)),
             "-t", String(Math.max(2, Math.min(8, (cpus()?.length || 4) - 1))),
-            "--prompt", WHISPER_PROMPT,
+            "--prompt", options.partial ? WHISPER_PROMPT_PARTIAL : WHISPER_PROMPT,
         ], { timeout: options.timeoutMs ?? 30_000, windowsHide: true }, (error, stdout) => {
             try {
                 rmSync(wavPath, { force: true });

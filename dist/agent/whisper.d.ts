@@ -39,11 +39,34 @@ export declare const WHISPER_ENGINE: {
 };
 export declare const WHISPER_DOWNLOAD_MB: number;
 /**
+ * Hearing speed options (Zain 2026-12-18: "listening sahi nhi
+ * howi, boht time ly raha hai"). Same engine, three pinned
+ * models — sizes/hashes verified against the official
+ * ggerganov/whisper.cpp Hugging Face repo 2026-12-18.
+ * fast = tiny.en (about half the compute of base, rougher
+ * Roman Urdu), balanced = base.en (default), accurate =
+ * small.en (best words, slowest, ~190 MB model).
+ */
+export type HearingSpeed = "fast" | "balanced" | "accurate";
+export declare const WHISPER_MODELS: Record<HearingSpeed, WhisperSpec>;
+export declare function whisperSpec(speed?: string): WhisperSpec;
+/**
+ * Encoder context for one utterance. Whisper's default audio_ctx
+ * is 1500 (30 s) even for a 1 s command — the encoder runs over
+ * 30 s of mostly padding, which was the biggest single slice of
+ * "understanding mein time". 50 ctx frames = 1 s of audio; cover
+ * the utterance plus 1 s margin, rounded up, min 256, max 1500.
+ */
+export declare function audioCtxForWav(wav: Buffer): number;
+/**
  * Initial prompt: biases Whisper towards the words Kelik
  * commands actually contain, so "Kelik" and "Pasoori" are
  * heard as themselves instead of near-miss English.
  */
 export declare const WHISPER_PROMPT: string;
+/** Shorter bias prompt for interim partials: fewer decoder
+ *  prompt tokens on every partial, core command words kept. */
+export declare const WHISPER_PROMPT_PARTIAL: string;
 export interface WhisperPaths {
     dir: string;
     engineDir: string;
@@ -53,7 +76,7 @@ export interface WhisperPaths {
     model: string;
     zip: string;
 }
-export declare function whisperPaths(dir: string): WhisperPaths;
+export declare function whisperPaths(dir: string, spec?: WhisperSpec): WhisperPaths;
 export interface EngineStatus {
     /** True when this PC can use the Whisper engine at all. */
     available: boolean;
@@ -63,7 +86,17 @@ export interface EngineStatus {
     downloadMb: number;
     detail: string;
 }
-export type WhisperSpec = typeof WHISPER_ENGINE;
+export interface WhisperSpec {
+    name: string;
+    build: string;
+    binaryUrl: string;
+    binaryBytes: number;
+    binarySha256: string;
+    modelUrl: string;
+    modelFile: string;
+    modelBytes: number;
+    modelSha256: string;
+}
 export declare function engineStatus(dir: string, platform?: string, spec?: WhisperSpec): EngineStatus;
 type FetchImpl = (url: string) => Promise<{
     ok: boolean;
@@ -130,7 +163,7 @@ type ServerFetchImpl = (url: string, init?: {
     text(): Promise<string>;
 }>;
 /** Warm the persistent server (call when a voice call starts). */
-export declare function warmWhisperServer(dir: string, platform?: string): Promise<boolean>;
+export declare function warmWhisperServer(dir: string, platform?: string, spec?: WhisperSpec): Promise<boolean>;
 /** Stop the persistent server (app shutdown / tests). */
 export declare function stopWhisperServer(): void;
 export interface TranscribeOptions {
@@ -145,6 +178,8 @@ export interface TranscribeOptions {
     /** Interim partial: dropped instantly if the model is busy,
      *  so a partial can never delay the final transcript. */
     partial?: boolean;
+    /** Hearing speed model (fast tiny / balanced base / accurate small). */
+    spec?: WhisperSpec;
 }
 /**
  * Transcribe one 16 kHz mono WAV utterance, fully offline.
