@@ -27,6 +27,11 @@ const learnedSolutions = require("./learned-solutions.cjs");
 const pcTerminal = require("./pc-terminal.cjs");
 const recoveryCheckpoint = require("./recovery-checkpoint.cjs");
 const MAX_RECOVERY_STRATEGIES = 8;
+/** Checkpoints store only the redacted form (P0.2), so every
+ * dedupe comparison against checkpoint data — tried sigs,
+ * queries, findings — must compare redacted-to-redacted, or
+ * resume would repeat strategies already tried. */
+const redactCp = recoveryCheckpoint.redact;
 
 const HARD_STOP = /\b(permission|allow once|secure card|password|otp|two-factor|passkey|captcha|payment|pay now|card details|approve|ijazat)\b/i;
 const RISKY_KINDS = new Set(["delete-file", "install-software", "make-payment", "publish", "use-login", "register-account"]);
@@ -50,6 +55,8 @@ function plainProgress(step, urdu) {
                  "Jahan tak pahuncha tha save kar liya hai — continue bolo, wahin se aage karunga, shuru se nahi."],
     giveup: ["I exhausted the safe ways I can try on my own. Tell me the exact name/screen and I'll continue from the checkpoint.",
              "Jo safe tareeke main khud try kar sakta tha, sab kar liye. Sahi naam ya screen bata do, checkpoint se aage karunga."],
+    giveupNoCheckpoint: ["I exhausted the safe ways I can try on my own, and I could not save a checkpoint, so a resume may restart. Tell me the exact name/screen and I'll try again.",
+             "Jo safe tareeke main khud try kar sakta tha, sab kar liye, aur checkpoint save nahi ho saka. Sahi naam ya screen bata do, dobara try karunga."],
   };
   const pair = lines[step] || lines.retry;
   return urdu ? pair[1] : pair[0];
@@ -353,11 +360,13 @@ async function recover(opts) {
       : opts.checkpointFile ? { file: opts.checkpointFile } : {});
   let checkpoint = null;
   try { checkpoint = checkpointStore.get(request, plan); } catch {}
-  const alreadyTried = new Set(checkpoint ? checkpoint.tried || [] : []);
+  const alreadyTried = new Set((checkpoint ? checkpoint.tried || [] : []).map(redactCp));
+  let checkpointSaved = false;
   let hint = learnedEntry ? learnedEntry.method : "";
   let findingsList = checkpoint ? [...(checkpoint.findings || [])] : [];
   let findings = findingsList.join("\n");
   let queries = checkpoint ? [...(checkpoint.queries || [])] : [];
+  const seenQueries = new Set(queries.map(redactCp));
 
   // Zain's rule: backend internet search FIRST (unless a
   // learned fix already exists) — information first, then
@@ -367,14 +376,15 @@ async function recover(opts) {
     say("search");
     let added = 0;
     for (const q of buildSearchQueries(request, plan, resultForQueries)) {
-      if (queries.includes(q)) continue;
+      if (seenQueries.has(redactCp(q))) continue;
+      seenQueries.add(redactCp(q));
       queries.push(q);
       try {
         const found = usefulAnswer(await search(q));
         rawLog(`recovery search q="${q}" useful=${!!found}`);
         // Do not stop at the first method: collect distinct
         // methods so a failed one is followed by another.
-        if (found && !findingsList.includes(found)) {
+        if (found && !findingsList.some((f) => redactCp(f) === redactCp(found))) {
           findingsList.push(found); added++;
           if (findingsList.length >= 4) break;
         }
@@ -390,8 +400,8 @@ async function recover(opts) {
   const strategies = [];
   const addStrategy = (name, strategyHint) => {
     const sig = `${name}:${String(strategyHint || "").slice(0, 160)}`;
-    if (alreadyTried.has(sig)) return;
-    if (strategies.some((x) => x.sig === sig)) return;
+    if (alreadyTried.has(redactCp(sig))) return;
+    if (strategies.some((x) => redactCp(x.sig) === redactCp(sig))) return;
     strategies.push({ name, hint: strategyHint || "", sig });
   };
   if (learnedEntry) addStrategy("learned", learnedEntry.method);
@@ -474,10 +484,12 @@ async function recover(opts) {
     try {
       checkpoint = checkpointStore.save(request, plan, {
         tried: [strategy.sig], findings: findingsList, queries,
-        failures: [sig], lastStrategy: strategy.name,
+        failures: [sig], lastStrategy: strategy.name, attempt: true,
         completedSteps: last && last.completedSteps ? last.completedSteps : [],
       });
-    } catch {}
+      checkpointSaved = checkpoint.checkpointSaved === true;
+      if (!checkpointSaved) rawLog(`checkpoint save failed: ${checkpoint.checkpointError || "unknown"}`);
+    } catch { checkpointSaved = false; }
     // Checkpoint resume across calls: strategies already tried
     // in an earlier run are skipped via alreadyTried above.
     // New failure shape mid-recovery: one more backend search
@@ -497,18 +509,25 @@ async function recover(opts) {
 
   try {
     checkpoint = checkpointStore.save(request, plan, {
-      findings: findingsList, queries,
+      findings: findingsList, queries, exhausted: true,
       failures: [String(last && last.message || "")],
     });
-  } catch {}
-  say("checkpoint");
-  rawLog(`recovery exhausted safe strategies key=${key} tried=${checkpoint ? (checkpoint.tried || []).length : 0}`);
+    checkpointSaved = checkpoint.checkpointSaved === true;
+    if (!checkpointSaved) rawLog(`checkpoint save failed: ${checkpoint.checkpointError || "unknown"}`);
+  } catch { checkpointSaved = false; }
+  if (checkpointSaved) say("checkpoint");
+  rawLog(`recovery exhausted safe strategies key=${key} tried=${checkpoint ? (checkpoint.tried || []).length : 0} checkpointSaved=${checkpointSaved}`);
   return {
-    result: { ok: false, askUser: true, checkpointSaved: true,
-      checkpoint: checkpoint ? { tried: checkpoint.tried, lastStrategy: checkpoint.lastStrategy } : null,
-      message: plainProgress("giveup", urdu),
-      verification: { verified: false, evidence: "all safe recovery strategies exhausted; checkpoint saved for resume; raw error logged, not shown" } },
-    recovered: false, exhausted: true, checkpoint, progress,
+    result: { ok: false, askUser: true, checkpointSaved,
+      checkpoint: checkpointSaved && checkpoint
+        ? { tried: checkpoint.tried, lastStrategy: checkpoint.lastStrategy,
+            attempts: checkpoint.attempts, exhausted: checkpoint.exhausted }
+        : null,
+      message: plainProgress(checkpointSaved ? "giveup" : "giveupNoCheckpoint", urdu),
+      verification: { verified: false, evidence: checkpointSaved
+        ? "all safe recovery strategies exhausted; checkpoint saved for resume; raw error logged, not shown"
+        : "all safe recovery strategies exhausted; checkpoint could NOT be saved, resume may restart; raw error logged, not shown" } },
+    recovered: false, exhausted: true, checkpointSaved, checkpoint, progress,
   };
 }
 
@@ -524,13 +543,36 @@ function isUnknownTaskRequest(text) {
   if (!t) return false;
   if (/^(hi|hello|hey|salam|assalam|thanks|thank you|shukriya|bye|ok|okay|yes|no|haan|nahi)\b/.test(t)) return false;
   if (/what'?s my name|what is my name|how are you|how'?s it going|mera naam/.test(t)) return false;
-  // How-to + an action = a task to perform, not just explain.
-  if (/^how (to|do i|can i)\b/.test(t)
-      && /\b(turn|switch|enable|disable|check|find|open|close|clean|delete|remove|fix|update|change|set|stop|start|free|speed|make|get|see|show|list)\b/.test(t))
-    return true;
+  // Entertainment/knowledge asks are conversation, never a
+  // PC task to search-learn-perform (out-of-box 2026-12-18:
+  // "tell me a joke" and "how do I make biryani" passed the
+  // gate on tell/make alone).
+  if (/\b(joke|story|poem|song|shayari|kahani)\b/.test(t)
+      && !/\b(pc|computer|windows|file|folder|download|save|write|type|notepad)\b/.test(t))
+    return false;
+  const techObject = /\b(pc|computer|laptop|windows|chrome|browser|app|apps|program|software|settings|bluetooth|wifi|wi-fi|internet|disk|drive|storage|file|files|folder|download|downloads|printer|screen|monitor|display|keyboard|mouse|camera|webcam|microphone|mic|speaker|headphones|battery|usb|pdf|photo|photos|email|taskbar|startup|usb drive)\b/.test(t);
+  // How-to + a tech action/object = a task to perform, not
+  // just explain. A food/life how-to with no tech object is
+  // a question to answer, not a task to perform on the PC.
+  if (/^how (to|do i|can i)\b/.test(t)) {
+    if (techObject) return true;
+    if (/\b(turn|switch|enable|disable|check|free|speed|fix|update|uninstall|install)\b/.test(t)
+        && !/\b(cook|bake|make|prepare)\b/.test(t)) return true;
+    return false;
+  }
   if (/^(what|who|why|when|where|which|kya|kaun|kyun|kab|kahan)\b/.test(t)) return false;
-  if (/\b(check|find|show|list|open|close|run|start|stop|turn|switch|enable|disable|clean|clear|free|fix|repair|update|upgrade|change|set|make|speed|remove|delete|move|copy|rename|compress|convert|download|install|uninstall|print|scan|search|look|tell|batao|dikhao|kholo|chalao|karo|dhundo|lagao|band|theek)\b/.test(t))
+  // Problem statements are tasks even with no command verb:
+  // "the screen keeps flickering, sort it out", "the taskbar
+  // disappeared, bring it back", "my camera is not working",
+  // "the PDF is too big for email", "she cannot read the
+  // small text" (out-of-box 2026-12-18 — all missed before,
+  // so no hidden search, no learning, no attempt).
+  if (/\b(not working|isn'?t working|stopped working|not detected|disappeared|flickering|keeps? (disconnecting|dropping|crashing|freezing|restarting)|double clicks? by itself|sort it out|bring it back|get it working|make it work|speed that up|too big for|too small to|cannot read|can'?t read|sounds muffled|fan is (very )?loud|clock .*always wrong|help (her|him|me|us))\b/.test(t))
     return true;
+  if (/\b(check|find|show|list|open|close|run|start|stop|turn|switch|enable|disable|clean|clear|free|fix|repair|update|upgrade|change|set|make|speed|remove|delete|move|copy|rename|compress|convert|download|install|uninstall|print|scan|search|look|batao|dikhao|kholo|chalao|karo|dhundo|lagao|band|theek)\b/.test(t))
+    return true;
+  // "tell me ..." only earns a task search with a tech object.
+  if (/\btell\b/.test(t) && techObject) return true;
   // PC-object ask with no verb we know still earns a search.
   return /\b(my pc|mera pc|my computer|windows|chrome|downloads folder|startup|bluetooth|wifi|wi-fi|battery|disk space|duplicate files)\b/.test(t);
 }
@@ -568,17 +610,20 @@ async function learnUnknown(opts) {
       : opts.checkpointFile ? { file: opts.checkpointFile } : {});
   let checkpoint = null;
   try { checkpoint = checkpointStore.get(request, plan); } catch {}
-  const alreadyTried = new Set(checkpoint ? checkpoint.tried || [] : []);
+  const alreadyTried = new Set((checkpoint ? checkpoint.tried || [] : []).map(redactCp));
+  let checkpointSaved = false;
   const queries = [...(checkpoint ? checkpoint.queries || [] : [])];
+  const seenQueries = new Set(queries.map(redactCp));
   const findingsList = [...(checkpoint ? checkpoint.findings || [] : [])];
   if (typeof search === "function") {
     for (const q of buildSearchQueries(request, { kind: "unknown" }, null)) {
-      if (queries.includes(q)) continue;
+      if (seenQueries.has(redactCp(q))) continue;
+      seenQueries.add(redactCp(q));
       queries.push(q);
       try {
         const found = usefulAnswer(await search(q));
         rawLog(`learnUnknown q="${q}" useful=${!!found}`);
-        if (found && !findingsList.includes(found)) findingsList.push(found);
+        if (found && !findingsList.some((f) => redactCp(f) === redactCp(found))) findingsList.push(found);
         if (findingsList.length >= 4) break;
       } catch { /* next query: one dead search never ends learning */ }
     }
@@ -594,10 +639,10 @@ async function learnUnknown(opts) {
   const seenHints = new Set();
   for (const a of attempts.slice(0, MAX_RECOVERY_STRATEGIES)) {
     const sig = `${a.name}:${String(a.hint || "").slice(0, 160)}`;
-    if (alreadyTried.has(sig)) continue;
+    if (alreadyTried.has(redactCp(sig))) continue;
     // Same hint under a new strategy name performs the same
     // plan again — panels repeat, nothing new is learned.
-    const hintKey = String(a.hint || "").slice(0, 200);
+    const hintKey = redactCp(String(a.hint || "").slice(0, 200));
     if (hintKey && seenHints.has(hintKey)) continue;
     seenHints.add(hintKey);
     hint = a.hint;
@@ -610,23 +655,35 @@ async function learnUnknown(opts) {
     if (isHardStop(result, plan)) return result;
     try {
       checkpoint = checkpointStore.save(request, plan, {
-        tried: [sig], findings: findingsList, queries,
+        tried: [sig], findings: findingsList, queries, attempt: true,
         failures: [String(result && result.message || "")], lastStrategy: a.name });
-    } catch {}
+      checkpointSaved = checkpoint.checkpointSaved === true;
+      if (!checkpointSaved) rawLog(`checkpoint save failed: ${checkpoint.checkpointError || "unknown"}`);
+    } catch { checkpointSaved = false; }
     // A new failure shape earns a fresh backend search.
     if (typeof search === "function" && result && result.message) {
       for (const q of buildSearchQueries(request, plan, result)) {
-        if (queries.includes(q)) continue;
+        if (seenQueries.has(redactCp(q))) continue;
+        seenQueries.add(redactCp(q));
         queries.push(q);
         try {
           const found = usefulAnswer(await search(q));
-          if (found && !findingsList.includes(found)) {
+          if (found && !findingsList.some((f) => redactCp(f) === redactCp(found))) {
             findingsList.push(found);
             attempts.push({ name: `unknown-learned-${findingsList.length}`, hint: found });
           }
         } catch {}
       }
     }
+  }
+  if (!verifiedOk(result)) {
+    try {
+      checkpoint = checkpointStore.save(request, plan, {
+        findings: findingsList, queries, exhausted: true,
+        failures: [String((result && result.message) || "")] });
+      checkpointSaved = checkpoint.checkpointSaved === true;
+      if (!checkpointSaved) rawLog(`checkpoint save failed: ${checkpoint.checkpointError || "unknown"}`);
+    } catch { checkpointSaved = false; }
   }
   let learnedSaved = false;
   if (library && hint && verifiedOk(result) && !isHardStop(result, plan)) {
@@ -642,7 +699,8 @@ async function learnUnknown(opts) {
   if (verifiedOk(result)) { try { checkpointStore.clear(request, plan); } catch {} }
   return result && typeof result === "object"
     ? { ...result, learnedMethod: hint || "", learnedSaved,
-        ...(verifiedOk(result) ? {} : { askUser: true, checkpointSaved: true, checkpoint }) }
+        ...(verifiedOk(result) ? {} : { askUser: true, checkpointSaved,
+          checkpoint: checkpointSaved ? checkpoint : null }) }
     : result;
 }
 

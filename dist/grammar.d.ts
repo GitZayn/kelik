@@ -18,7 +18,7 @@
 /** Language spec version implemented by this compiler. */
 export declare const SPEC_VERSION = "3.20";
 /** Compiler version (semantic versioning; 3.0.0 implements spec 3.0). */
-export declare const COMPILER_VERSION = "3.20.80";
+export declare const COMPILER_VERSION = "3.20.81";
 /** Output targets a page may declare with HEAD TARGET (spec 2.0). */
 export declare const TARGETS: string[];
 /** Target used when neither --target nor HEAD TARGET is given (spec 2.0). */

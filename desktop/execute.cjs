@@ -34,6 +34,7 @@ const agentContract = require("./agent-contract.cjs");
 const verifyInterface = require("./verify-interface.cjs");
 const planner = require("./planner.cjs");
 const outcomePlanner = require("./outcome-planner.cjs");
+const recoveryCheckpoint = require("./recovery-checkpoint.cjs");
 const reelsWatch = require("./reels-watch.cjs");
 const clickFinder = require("./click-finder.cjs");
 let liveModeOn = false;
@@ -1239,7 +1240,7 @@ async function executePlanInner(plan, deps = {}) {
       const url = stepBrowser.namedSiteUrl(target);
       if (!url) return fail(`I could not tell which website \u201c${target}\u201d is. Say the full address, like youtube.com.`);
       const opened = await openUrl(openExternal, url);
-      return opened.ok ? done(`Opening ${url} in ${plan.destination === "chrome" ? "Kelik Browser" : "your browser"}.${chromeFallbackNote(plan)}`) : fail(`I could not open ${url} (${opened.error}).`);
+      return opened.ok ? { ...done(`Opening ${url} in ${plan.destination === "chrome" ? "Kelik Browser" : "your browser"}.${chromeFallbackNote(plan)}`), url } : fail(`I could not open ${url} (${opened.error}).`);
     }
     case "search-web": {
       const searchOpen = /^search\s+(vercel|github|gitlab|chatgpt|claude|canva|youtube|facebook|instagram|gmail|tiktok|netflix|linkedin)\s+(?:and|aur)\s+(?:open|kholo)\s+\1\b/i.exec(String(plan.request || ""));
@@ -1247,7 +1248,7 @@ async function executePlanInner(plan, deps = {}) {
         const siteUrl = namedSiteFromRequest(`open ${searchOpen[1]}`);
         if (siteUrl) {
           const opened2 = await openUrl(openExternal, siteUrl);
-          return opened2.ok ? done(`Opening ${searchOpen[1]}.`) : fail(`I could not open ${searchOpen[1]} (${opened2.error}).`);
+          return opened2.ok ? { ...done(`Opening ${searchOpen[1]}.`), url: siteUrl } : fail(`I could not open ${searchOpen[1]} (${opened2.error}).`);
         }
       }
       // Step-by-step search: named site home (Google, or
@@ -1609,6 +1610,11 @@ async function executePlanInner(plan, deps = {}) {
       // until deps.approved (host only) is set.
       const r = await pcTerminal.runPcTask(plan.request || target,
         { platform, home, spawn: deps.spawn, execFile: deps.execFile, recoveryHint: plan.recoveryHint || "", approved: Boolean(deps.approved) /* host permission flow only; plan.approved ignored */,
+          // Separate overwrite approval (batch 3.20.81): the
+          // ordinary approval never overwrites an existing
+          // destination; only the host's distinct overwrite
+          // card sets deps.overwriteApproved (plan flag ignored).
+          overwriteApproved: Boolean(deps.overwriteApproved),
           // Combined PC + online tasks: host backend search
           // (hidden) answers the online half with a source.
           webSearch: typeof deps.webSearch === "function" ? deps.webSearch
@@ -1624,6 +1630,9 @@ async function executePlanInner(plan, deps = {}) {
         // the skill gate — partial never becomes a skill.
         ...(r.partial ? { partial: true } : {}), ...(r.noRetry ? { noRetry: true } : {}),
         needsPermission: Boolean(r.needsPermission),
+        ...(r.needsOverwriteApproval
+          ? { needsOverwriteApproval: true, askUser: true } : {}),
+        ...(r.askUser ? { askUser: true } : {}),
         ...(r.learnedMethod ? { learnedMethod: r.learnedMethod } : {}),
         ...(r.usedLearned ? { usedLearned: true } : {}) };
     }
@@ -1860,7 +1869,10 @@ async function executePlanInner(plan, deps = {}) {
       let indexBytes = 0;
       try { indexBytes = fs.statSync(file).size; } catch {}
       if (build.ok && indexBytes > 0)
-        return { ok: true, message: details,
+        return { ok: true, message: details, created: true, file,
+          qa: { pages: build.pages.length,
+            compiled: build.pages.filter((pg) => pg.result && pg.result.html).length,
+            proof: build.pages.filter((pg) => pg.result && pg.result.proof).length },
           verification: { verified: true, evidence: `index.html on disk (${indexBytes} bytes), ${build.pages.length} pages compiled with proof`, attempts: 1 } };
       return fail(details + "\n" + pageLines.join("\n"));
     }
@@ -2081,6 +2093,7 @@ async function executePlanInner(plan, deps = {}) {
         ? ` Ab ${sensitive[0]} tum khud likhoge — field highlight kar diya hai.`
         : ` Now the ${sensitive[0]} is yours to type — I highlighted it.`;
       return { ok: true, ...secureFields, authForm: r.authForm || "unknown",
+        filledFields: filled,
         message: message + chromeFallbackNote(plan), verification: { verified: true,
         evidence: `field values verified in DOM: ${filled.join(", ")}${r.cursorVisible ? "; cursor glided field to field" : ""}` } };
     }
@@ -3013,6 +3026,134 @@ async function executePlanGuarded(plan, deps = {}) {
  * read-only terminal, learning all run exactly as before inside
  * executePlanGuarded. Record failure never blocks the task. */
 let sharedTaskStore = null;
+/** P0 audit item 4 (2026-12-18): the outcome planner's
+ * unknown-app UI learning needs obs.buttons, but observe()
+ * never supplied them outside tests. Normalise clickable
+ * controls from every real source — browser snapshot
+ * elements, a result's own buttons/elements, and (desktop
+ * steps on Windows) UIA window controls — into
+ * [{label, role, source}] for chooseNextStep. Labels only:
+ * never element values, never password/text fields (typing
+ * targets are not buttons), disabled/offscreen dropped,
+ * deduped, capped. Guarded labels (Send/Delete/Pay) stay
+ * visible as observation; clicking one still goes through
+ * guardrails + the pc-mouse element gate for exact approval. */
+const OBS_BUTTON_CAP = 60;
+function normalizeObsButtons(list, source, out, seen) {
+  for (const el of Array.isArray(list) ? list : []) {
+    if (out.length >= OBS_BUTTON_CAP) return;
+    const isObj = el && typeof el === "object";
+    const label = String(isObj
+      ? (el.label || el.name || el.text || el.title || "")
+      : (el || "")).replace(/\s+/g, " ").trim().slice(0, 80);
+    if (label.length < 2) continue;
+    if (isObj) {
+      const role = String(el.role || el.controlType || "").toLowerCase();
+      const tag = String(el.tag || "").toLowerCase();
+      const type = String(el.type || "").toLowerCase();
+      if (type === "password" || role === "textbox" || role === "searchbox") continue;
+      if (["input", "textarea", "select"].includes(tag)
+        && !["button", "submit", "checkbox", "radio"].includes(type)) continue;
+      const st = el.state;
+      if (el.disabled === true || el.enabled === false || el.isEnabled === false
+        || el.offscreen === true || el.isOffscreen === true
+        || (st && typeof st === "object" && st.disabled === true)
+        || (typeof st === "string" && /\bdisabled\b/i.test(st))) continue;
+    }
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const role = isObj ? String(el.role || el.controlType || "").toLowerCase() : "";
+    out.push({ label, ...(role ? { role } : {}),
+      source: (isObj && el.source) || source });
+  }
+}
+function buttonsFromObservation(snap, result) {
+  const out = [], seen = new Set();
+  normalizeObsButtons(snap && snap.buttons, "browser", out, seen);
+  normalizeObsButtons(snap && snap.elements, "browser", out, seen);
+  normalizeObsButtons(result && result.buttons, "result", out, seen);
+  normalizeObsButtons(result && result.elements, "result", out, seen);
+  normalizeObsButtons(result && result.snapshot && result.snapshot.buttons, "result", out, seen);
+  normalizeObsButtons(result && result.snapshot && result.snapshot.elements, "result", out, seen);
+  return out;
+}
+/** UIA: named, enabled, on-screen clickable controls of the
+ * foreground window (the app just opened/clicked). Read-only.
+ * Names travel base64 so pipes/newlines in a label survive. */
+function uiaControlsScript() {
+  return [
+    "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes",
+    "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class KelikFgWin { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); }'",
+    "$win = $null; try { $win = [System.Windows.Automation.AutomationElement]::FromHandle([KelikFgWin]::GetForegroundWindow()) } catch {}",
+    "if (-not $win) { Write-Output 'KELIK_CONTROLS_NONE'; exit 0 }",
+    "$want = @('ControlType.Button','ControlType.MenuItem','ControlType.TabItem','ControlType.Hyperlink','ControlType.ListItem','ControlType.CheckBox','ControlType.RadioButton','ControlType.SplitButton')",
+    "$count = 0; $els = @(); try { $els = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch {}",
+    `foreach ($el in $els) { if ($count -ge ${OBS_BUTTON_CAP}) { break }; try { $ct = $el.Current.ControlType.ProgrammaticName; if ($want -notcontains $ct) { continue }; $n = [string]$el.Current.Name; if (-not $n -or -not $n.Trim()) { continue }; if (-not $el.Current.IsEnabled -or $el.Current.IsOffscreen) { continue }; $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($n.Trim())); Write-Output ('KELIK_CONTROL|' + $b64 + '|' + $ct.Replace('ControlType.','')); $count++ } catch {} }`,
+    "if ($count -eq 0) { Write-Output 'KELIK_CONTROLS_NONE' }",
+  ].join("; ");
+}
+function parseUiaControls(stdout) {
+  const raw = [];
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const m = /^KELIK_CONTROL\|([A-Za-z0-9+/=]+)\|([A-Za-z]+)$/.exec(line.trim());
+    if (!m) continue;
+    try {
+      raw.push({ label: Buffer.from(m[1], "base64").toString("utf8"),
+        role: m[2].toLowerCase(), source: "uia" });
+    } catch {}
+  }
+  const out = [], seen = new Set();
+  normalizeObsButtons(raw, "uia", out, seen);
+  return out;
+}
+/** UIA buttons only when the browser gave none and the step
+ * just acted on a desktop app — a web step must not read
+ * whatever window happens to be foreground. A host seam
+ * (deps.uiaControls / deps.windowControls, or a future
+ * pcMouse.listWindowControls) wins over the built-in read. */
+async function uiaWindowButtons(stepPlan, deps = {}) {
+  const seam = typeof deps.uiaControls === "function" ? deps.uiaControls
+    : typeof deps.windowControls === "function" ? deps.windowControls : null;
+  if (seam) {
+    const raw = await seam(stepPlan).catch(() => null);
+    const out = [], seen = new Set();
+    normalizeObsButtons(raw, "uia", out, seen);
+    return out;
+  }
+  if (deps.uiaControls === false || deps.pcMouse === false) return [];
+  if ((deps.platform || process.platform) !== "win32") return [];
+  if (!["open-app", "mouse", "keyboard", "close-app"].includes(stepPlan && stepPlan.kind)) return [];
+  if (stoppedNow(stepPlan, deps)) return [];
+  if (typeof pcMouse.listWindowControls === "function") {
+    const raw = await pcMouse.listWindowControls(pcDepsFor(stepPlan, deps)).catch(() => null);
+    const out = [], seen = new Set();
+    normalizeObsButtons(raw, "uia", out, seen);
+    return out;
+  }
+  const r = await runPowerShell(deps.execFile || defaultExecFile,
+    uiaControlsScript(), deps.uiaTimeoutMs || 5000);
+  // Partial stdout on timeout still names real controls.
+  return parseUiaControls(r && r.stdout);
+}
+/** Outcome trail -> recovery checkpoint (audit P1 item 6),
+ * existing store API only. Same default file error-recovery
+ * reads, so resume sees finished steps and never repeats
+ * them. deps.checkpointStore / checkpointFile / home inject
+ * the store; deps.checkpoint === false disables. */
+function outcomeCheckpointStore(deps = {}) {
+  if (deps.checkpoint === false || deps.outcomeCheckpoint === false) return null;
+  if (deps.checkpointStore) return deps.checkpointStore;
+  try {
+    if (deps.checkpointFile !== undefined)
+      return recoveryCheckpoint.createStore({ file: deps.checkpointFile });
+    if (deps.home)
+      return recoveryCheckpoint.createStore({
+        file: path.join(deps.home, ".kelik", "recovery-checkpoints.json") });
+    return recoveryCheckpoint.createStore({});
+  } catch { return null; }
+}
+
 /** Outcome loop (Zain: pichly step sy aagy kya karna hai guess
  * nahi kar pata): multi-step goals execute one step, OBSERVE
  * the real state, infer the next step from goal+observation,
@@ -3030,15 +3171,53 @@ async function executeWithOutcome(plan, deps = {}) {
     || reelsWatch.isReelsWatchRequest(plan.request))
     return executePlanGuarded(plan, deps);
   if (deps.outcomeLoop === false || !analysis.multiStep || SELF_CONTAINED.has(plan.kind)) return executePlanGuarded(plan, deps);
-  return outcomePlanner.runOutcomeLoop({
+  // Persist each finished step as it completes (crash-safe:
+  // a restart mid-goal resumes after them, never repeats).
+  // completedSteps/findings are redacted here too — the store
+  // redacts request/target/findings but not completedSteps.
+  const store = outcomeCheckpointStore(deps);
+  const trail = [];
+  let checkpointSaved = false;
+  const persistStep = (step, result, threw) => {
+    trail.push({ kind: step.kind, target: step.target || "",
+      ok: Boolean(result && result.ok), threw: Boolean(threw) });
+    if (!store) return;
+    try {
+      const redact = typeof recoveryCheckpoint.redact === "function"
+        ? recoveryCheckpoint.redact : (s) => String(s || "");
+      store.save(goal, plan, {
+        completedSteps: trail.filter((t) => t.ok)
+          .map((t) => redact(`${t.kind}:${t.target}`)),
+        findings: [`outcome-loop step ${trail.length}: `
+          + `${redact(`${step.kind}:${step.target || ""}`)} `
+          + (threw ? "threw" : result && result.ok ? "ok" : "not ok")],
+      });
+      checkpointSaved = true;
+    } catch {}
+  };
+  const result = await outcomePlanner.runOutcomeLoop({
     goal, initialPlan: plan, maxSteps: deps.outcomeMaxSteps || 6,
     isStopped: () => stoppedNow(plan, deps),
-    execute: (step) => executePlanGuarded({ ...step, request: goal, source: plan.source || "user",
-      destination: plan.destination, clientTaskId: plan.clientTaskId, __task: plan.__task }, deps),
-    observe: async (result) => {
+    execute: async (step) => {
+      try {
+        const r = await executePlanGuarded({ ...step, request: goal, source: plan.source || "user",
+          destination: plan.destination, clientTaskId: plan.clientTaskId, __task: plan.__task }, deps);
+        persistStep(step, r, false);
+        return r;
+      } catch (e) { persistStep(step, null, true); throw e; }
+    },
+    observe: async (result, stepPlan) => {
       let snap = null;
       if (deps.browserPage && typeof deps.browserPage.snapshot === "function")
         snap = await deps.browserPage.snapshot().catch(() => null);
+      // P0 item 4: real controls reach the planner — browser
+      // snapshot elements first, UIA window controls when the
+      // step acted on a desktop app and no DOM buttons exist.
+      const buttons = buttonsFromObservation(snap, result);
+      if (!buttons.length) {
+        try { buttons.push(...await uiaWindowButtons(stepPlan || plan, deps)); }
+        catch {}
+      }
       return { ok: Boolean(result && result.ok),
         verified: Boolean(result && result.verification && result.verification.verified),
         message: result && result.message,
@@ -3046,13 +3225,51 @@ async function executeWithOutcome(plan, deps = {}) {
         url: (snap && snap.url) || (result && result.url),
         title: (snap && snap.title) || (result && result.title),
         text: (snap && (snap.text || snap.visibleText)) || (result && result.text),
+        buttons,
         partial: Boolean(result && result.partial),
         needsPermission: Boolean(result && result.needsPermission),
         blocked: Boolean(result && result.blocked),
         stopped: Boolean(result && result.stopped),
-        answer: result && result.answer, playing: result && result.playing };
+        answer: result && result.answer,
+        // Structured evidence passthrough (batch 3.20.81): the
+        // outcome planner's typed criteria need the real fields
+        // (file/qa/created/filledFields/...), not result prose.
+        file: result && result.file, qa: result && result.qa,
+        created: result && result.created,
+        typedText: result && result.typedText,
+        fieldValue: result && result.fieldValue,
+        filledFields: result && result.filledFields,
+        clicked: result && result.clicked,
+        screenChanged: result && result.screenChanged,
+        exported: result && result.exported,
+        effectsApplied: result && result.effectsApplied,
+        previewVerified: result && result.previewVerified,
+        app: (snap && snap.app) || (result && result.app),
+        windowTitle: (snap && snap.windowTitle) || (result && result.windowTitle),
+        sent: result && result.sent,
+        confirmation: result && result.confirmation,
+        sources: result && result.sources,
+        deploymentStatus: result && result.deploymentStatus,
+        project: result && result.project,
+        currentTime: result && result.currentTime,
+        // Snapshot video state is the typed playback evidence;
+        // without it a verified play step never reads as playing.
+        playing: result && result.playing !== undefined ? result.playing
+          : snap && snap.video ? !snap.video.paused : undefined,
+        paused: snap && snap.video ? Boolean(snap.video.paused) : undefined };
     },
   });
+  // Goal verified complete: the checkpoint has served its
+  // purpose — clear it so the same request later starts
+  // fresh instead of "resuming" finished steps. Any other
+  // exit (partial/blocked/ask/stopped) keeps it for resume.
+  if (store && result && result.outcomeComplete) {
+    try {
+      store.clear(goal, plan);
+      return { ...result, checkpointSaved: false, checkpointCleared: true };
+    } catch {}
+  }
+  return { ...result, checkpointSaved };
 }
 async function executePlan(plan, deps = {}) {
   if (deps.taskRecord === false) return executeWithOutcome(plan, deps);
@@ -3098,4 +3315,4 @@ async function executePlan(plan, deps = {}) {
   return result;
 }
 
-module.exports = { executePlan, executePlanGuarded, taskRecord, agentContract, verifyInterface, planner, outcomePlanner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, containedWebsitePath, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse, reelsWatch };
+module.exports = { executePlan, executePlanGuarded, executeWithOutcome, buttonsFromObservation, parseUiaControls, uiaControlsScript, uiaWindowButtons, taskRecord, agentContract, verifyInterface, planner, outcomePlanner, extractExactTypeText, findFile, APPS, CLOSE_NAMES, psEncoded, cleanQuery, combinedPlayQuery, combinedActionPlan, wantsDeploymentStatus, extractDeploymentStatus, projectPageVerified, wantsLatestRelease, extractReleaseInfo, repoPageVerified, releasePageVerified, namedSiteFromRequest, clickOutcome, cleanCommandOutput, appLaunchFromCommand, chromeFallbackNote, pcScopeBlockedReply, nextUpdateReply, kelikBrowserAdapter, containedWebsitePath, sameSiteHost, openSiteFirst, stoppedNow, pcDepsFor, keyContextFor, appAliases, workflow, pcMouse, reelsWatch };

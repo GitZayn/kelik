@@ -80,7 +80,7 @@ const MISHEARD = [
     [/\b(whatsapp|whats app|watsapp)\b/gi, "WhatsApp"],
     [/\b(open|close|shut|quit) (the )?(google )?chrome\b/gi, "$1 Chrome"],
     // Zain's real 3.20.42 transcript: "Open Nolan" meant Notepad.
-    [/\b(open|close|shut|quit|launch|start) (nolan|no land|note land|notepad app)\b/gi, "$1 Notepad"],
+    [/\b(open|close|shut|quit|launch|start) (nolan|no land|note land|notepad app)(?!\.[a-z])\b/gi, "$1 Notepad"],
     [/\bpaint (three d|3 d|three dee)\b/gi, "Paint 3D"],
     [/\btest (the )?mouth\b/gi, "test mouse"],
     [/\bmic (test|check) karo\b/gi, "test my microphone"],
@@ -122,7 +122,11 @@ const PROTECTED = new Set(["pasoori", "youtube", "chrome", "notepad", "whatsapp"
     "love", "miss", "pyar", "pyaar", "mohabbat", "udaas", "sad", "happy", "khush", "tired", "thak", "bore", "bored", "lonely", "akela", "tension", "pareshan", "page", "head", "body", "form", "image", "source", "alt", "title", "block", "style", "button", "link", "input", "video", "section", "header", "footer", "kelik", "compiler", "studio", "builder", "error", "missing", "diagnostic",
     // Business-name words are facts, not mis-hearings: "Karachi
     // Biryani House" fuzzy-corrected House -> Mouse (Zain PC).
-    "house", "biryani", "karachi", "london", "dhaba", "chai", "gym", "salon", "bakery", "cafe", "restaurant", "school", "academy", "clinic", "shop", "store"]);
+    "house", "biryani", "karachi", "london", "dhaba", "chai", "gym", "salon", "bakery", "cafe", "restaurant", "school", "academy", "clinic", "shop", "store",
+    // "mode" is one edit from "move": dark/airplane mode must
+    // never fuzzy-correct into a mouse move (QA matrix 3.20.80).
+    // Personal-fact words are meaning too, not mis-hearings.
+    "mode", "modes", "airplane", "favourite", "favorite", "colour", "color", "window", "windows", "minimize", "maximize", "morning", "rough"]);
 /**
  * Phonetic/fuzzy correction (3.20.42): a near-miss command word
  * ("cloze crome", "place pasoori", "mouth centre") becomes the

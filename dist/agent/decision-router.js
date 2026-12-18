@@ -52,6 +52,32 @@ export function routeDecision(raw, context = {}) {
     if (has(/\b(gym|bakery|salon|restaurant|clinic|shop|driving school)\b/) && has(/\b(website|pages?|hero|pricing|timetable)\b/)
         && has(/\b(banao|bana|create|build|make|hon|ho)\b/))
         return R("website-build", 0.9, "business website brief with pages/sections");
+    // Windows file create + Defender/Update status (batch
+    // 3.20.81 routing hook): pc-terminal owns these ops (create
+    // is permission-gated there, Defender/Windows Update status
+    // is read-only, scan/install gated) — route them there
+    // instead of chat/search/website-build guesses. How-to and
+    // negated asks stay chat; "update settings kholo" stays a
+    // settings page; write-in-editor stays pc-mouse below.
+    if (!has(/\b(how do|how can|how to|kaise|kese|kya hai|what is)\b/)
+        && !has(/\b(mat|don't|do not|never)\b[^.]*\b(banao|create|make|scan|check)\b/)) {
+        if (((has(/\b(create|make|new|banao|bana do|bana dein)\b/)
+            && has(/\b(folder|file|directory)\b/))
+            || has(/\b(folder|file)\b[^.]*\b(banao|bana do|create|make)\b/))
+            && !has(/\b(in|inside|into)\s+(the\s+|my\s+)?(notepad|wordpad|microsoft word|word|text editor)\b/)
+            && !has(/\b(website|web site|landing page|home ?page)\b/))
+            return R("pc-terminal", 0.95, "create folder/file on this PC: terminal file op, permission first, existing destination never overwritten without separate approval");
+        if ((has(/\bscan\b/) && has(/\b(defender|antivirus|anti-virus|virus|windows security)\b/))
+            || (has(/\b(defender|antivirus|anti-virus|virus protection|windows security)\b/)
+                && has(/\b(status|check|on hai|off hai|enabled|protection|batao|dikhao|hai kya|theek hai)\b/)))
+            return R("pc-terminal", 0.95, "Defender/antivirus on this PC: terminal read-only status (scan permission-gated), never a web lookup");
+        if (has(/\b(windows updates?|updates?)\b/)
+            && has(/\b(status|check|pending|available|hai kya|dikhao|batao|update hai|updates hain|install|update karo|update kar do|lagao)\b/)
+            && !(has(/\bsettings\b/) && has(/\b(kholo|open|dikhao|show)\b/)
+                && !has(/\b(pending|status|check|available|hai kya)\b/))
+            && has(/\b(windows|pc|computer|laptop|update|updates)\b/))
+            return R("pc-terminal", 0.95, "Windows Update on this PC: terminal read-only status (install permission-gated), never a web lookup");
+    }
     // Downloads-folder space + safe-clean advice (batch
     // 3.20.80): "how much space is my Downloads folder using,
     // check online what is safe to clean" is a read-only

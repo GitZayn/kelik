@@ -288,7 +288,9 @@ export function isWebsiteBuildRequest(raw: string): boolean {
 }
 
 const TALK: [RegExp, VoiceIntentKind, string][] = [
-  [/^(hi|hello|hey|good (morning|afternoon|evening))\b/i, "greeting", "Hey! I'm Kelik — what shall we do today?"],
+  // Greeting + action is the action ("good morning, open
+  // youtube"), never a greeting reply that drops the command.
+  [/^(hi|hello|hey|good (morning|afternoon|evening))\b(?![^.]*\b(open|kholo|play|chalao|search|make|create|banao|close|band karo|likho|type|click)\b)/i, "greeting", "Hey! I'm Kelik — what shall we do today?"],
   [/^(stop|cancel|never mind|forget it|be quiet)\b(?!\s+(chrome|edge|firefox|youtube|notepad|calculator|spotify|whatsapp|settings|terminal|paint|word|excel|song|music)\b)/i, "stop", "Okay, stopped. Nothing is running."],
   [/\b(what can you do|help me|how do i use (you|kelik)|what should i say)\b/i, "help", "Speak naturally. For example: open Chrome, search driving lessons, play a song, fill this form, or create a website for my bakery. I work in chat, Kelik Browser, your Chrome, and on your PC through a visible terminal panel. Everyday things run straight away; I only ask first for risky things like deleting, installing or payments."],
   [/\b(what are you doing|status|are you (working|busy))\b/i, "status", "I am listening. Tell me what to do."],
@@ -1362,8 +1364,11 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
   plan = { ...plan, route };
   // Decision routing wins for PC work the old rules sent to
   // chat/search: files/programs/system run via hidden terminal.
+  // It also wins over a website-edit/open-website guess when
+  // the ask is a PC system toggle ("turn on dark mode in
+  // windows" is Windows settings, never a website edit).
   if (route.surface === "pc-terminal"
-      && (["greeting", "question", "unknown", "search-web", "conversation"].includes(plan.kind)
+      && (["greeting", "question", "unknown", "search-web", "conversation", "edit-website", "open-website"].includes(plan.kind)
         || (plan.kind === "windows-search"
           && /\b(battery|powercfg|dxdiag|graphics card|gpu|netsh|wi-?fi|ipconfig)\b/i.test(plan.request || raw)))) {
     plan = { ...plan, kind: "pc-terminal", target: plan.request,
@@ -1371,6 +1376,16 @@ export function parseVoiceIntent(raw: string): VoiceActionPlan {
       summary: isRomanUrdu(plan.request)
         ? "PC par dekh kar batata hun."
         : "Checking your PC for you.",
+      reason: route.reason };
+  }
+  // Window work is a real mouse plan, never "unknown" and
+  // never a web search/open-website guess ("minimize this
+  // window", "snap this window to the left half").
+  if (route.surface === "pc-mouse"
+      && ["greeting", "question", "unknown", "search-web", "conversation", "open-website"].includes(plan.kind)) {
+    plan = { ...plan, kind: "mouse", target: plan.request,
+      scope: "pc.mouse", risk: SCOPE_RISK["pc.mouse"],
+      summary: "Doing that on your PC window with the mouse, and checking it worked.",
       reason: route.reason };
   }
   // Honest summary up front: never promise a PC app this
@@ -1419,6 +1434,43 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
       scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
       summary: "Checking your Downloads folder space for you.",
       reason: "Downloads-folder space check: terminal scans the folder read-only, backend search stays hidden, nothing deleted without permission." };
+  }
+  // Windows file create + Defender/Update status FIRST
+  // (batch 3.20.81 routing hook): pc-terminal owns these ops
+  // (create permission-gated, status read-only, scan/install
+  // gated) — never chat/search/website guesses. How-to and
+  // negated asks fall through; write-in-editor stays below.
+  if (!isNegatedCommand(request) && !isHowToQuestion(request)
+      && !/\b(kya hai|what is|what does)\b/i.test(text)) {
+    const createFile = ((/\b(create|make|new|banao|bana do|bana dein)\b/i.test(text)
+          && /\b(folder|file|directory)\b/i.test(text))
+        || /\b(folder|file)\b[^.]*\b(banao|bana do|create|make)\b/i.test(text))
+      && !/\b(in|inside|into)\s+(the\s+|my\s+)?(notepad|wordpad|microsoft word|word|text editor)\b/i.test(text)
+      && !/\b(website|web site|landing page|home ?page)\b/i.test(text);
+    const defender = (/\bscan\b/i.test(text)
+          && /\b(defender|antivirus|anti-virus|virus|windows security)\b/i.test(text))
+      || (/\b(defender|antivirus|anti-virus|virus protection|windows security)\b/i.test(text)
+          && /\b(status|check|on hai|off hai|enabled|protection|batao|dikhao|hai kya|theek hai)\b/i.test(text));
+    const winUpdate = /\b(windows updates?|updates?)\b/i.test(text)
+      && /\b(status|check|pending|available|hai kya|dikhao|batao|update hai|updates hain|install|update karo|update kar do|lagao)\b/i.test(text)
+      && !(/\bsettings\b/i.test(text) && /\b(kholo|open|dikhao|show)\b/i.test(text)
+        && !/\b(pending|status|check|available|hai kya)\b/i.test(text));
+    if (createFile || defender || winUpdate) {
+      return { kind: "pc-terminal", request, target: request,
+        scope: "terminal.run", risk: SCOPE_RISK["terminal.run"],
+        summary: createFile
+          ? "Creating that on your PC — permission first, and I will verify it exists."
+          : defender
+            ? (/\bscan\b/i.test(text)
+              ? "Running a Windows Defender quick scan — permission first, then I will verify it finished."
+              : "Checking Windows Defender status on your PC (read-only).")
+            : "Checking Windows Update status on your PC (read-only; installing needs permission).",
+        reason: createFile
+          ? "Create folder/file: pc-terminal gated file op, home-contained, existing destination never overwritten without separate approval."
+          : defender
+            ? "Defender/antivirus: pc-terminal read-only status, scan permission-gated, never a web lookup."
+            : "Windows Update: pc-terminal read-only status, install permission-gated, never a web lookup." };
+    }
   }
   // Chrome downloads check FIRST (Zain PC 3.20.78 screenshot:
   // "check what is on downloading in chrome" -> "Let me look
@@ -1500,6 +1552,12 @@ function parseVoiceIntentInner(raw: string): VoiceActionPlan {
         summary: `Writing that in ${appLabel} — I will focus ${appLabel} first, verify it is the focused window, and only then type.`,
         reason: "Write-in-app: named editor is the destination; executor focus-verifies the app window before typing so text can never land in Kelik." };
     }
+  }
+  // Pure greeting stays kind "greeting" even though it is
+  // conversation talk ("good morning kelik"); a greeting with
+  // an action attached is the action, handled below.
+  if (/^good (morning|afternoon|evening|night)( kelik| there)?[.!?]*$/i.test(request)) {
+    return { kind: "greeting", request, summary: "Hey! I'm Kelik — what shall we do today?" };
   }
   if (isConversationTalk(request) && !isExplicitActionCommand(request)) return { kind: "conversation", request, summary: conversationReply(request) };
   // Live Mode first: "live mode chalao" must not fall into

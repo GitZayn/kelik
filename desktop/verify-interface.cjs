@@ -7,7 +7,11 @@ const fs = require("node:fs");
 
 const CHECKERS = {
   url: (c, e) => Boolean(e.url) && (!c.includes || String(e.url).includes(c.includes))
-    && (!c.host || (() => { try { return new URL(e.url).hostname.endsWith(c.host); } catch { return false; } })()),
+    // Exact host or a real subdomain only: evil-youtube.com must
+    // not satisfy host youtube.com (plain endsWith allowed it).
+    && (!c.host || (() => { try { const h = new URL(e.url).hostname.toLowerCase();
+      const want = String(c.host).toLowerCase().replace(/^www\./, "");
+      return h === want || h.endsWith(`.${want}`); } catch { return false; } })()),
   file: (c, e) => {
     const p = c.path || e.file; if (!p) return false;
     try { const s = fs.statSync(p); return s.size > 0 && (!c.minBytes || s.size >= c.minBytes); } catch { return false; }

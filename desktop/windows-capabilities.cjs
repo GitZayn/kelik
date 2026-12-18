@@ -77,12 +77,12 @@ const CAPABILITIES = [
  {
   "category": "Files",
   "operation": "Create/rename/copy/move folders/files",
-  "intentExamples": "folder banao",
-  "method": "fs operations exact path",
+  "intentExamples": "folder banao / copy Downloads/report.pdf to Documents",
+  "method": "fs exact path inside home only; never mapped from search text; no overwrite without separate approval; folder overwrite refused",
   "permission": "gated write",
-  "verification": "exists/read-back",
+  "verification": "destination exists + size/hash/manifest match; move/rename source gone",
   "risk": "medium",
-  "status": "planned"
+  "status": "gated"
  },
  {
   "category": "Files",
@@ -107,12 +107,12 @@ const CAPABILITIES = [
  {
   "category": "Files",
   "operation": "ZIP compress/extract",
-  "intentExamples": "folder zip karo",
-  "method": "Compress-Archive",
+  "intentExamples": "folder zip karo / extract Downloads/a.zip to Documents",
+  "method": "pure Node ZIP (deflate+CRC32), no shell path; extract preflights zip-slip/symlink/caps/collisions before writing",
   "permission": "gated write",
-  "verification": "archive exists",
+  "verification": "archive re-read CRC/inflate; extracted size+CRC per file",
   "risk": "medium",
-  "status": "planned"
+  "status": "gated"
  },
  {
   "category": "Files",
@@ -346,13 +346,23 @@ const CAPABILITIES = [
  },
  {
   "category": "Security",
-  "operation": "Defender status/scan",
+  "operation": "Defender status",
+  "intentExamples": "defender status batao / antivirus on hai kya",
+  "method": "Get-MpComputerStatus read-only (antivirus/real-time/signatures/last scans)",
+  "permission": "none",
+  "verification": "status fields read; nothing changed or scanned",
+  "risk": "low",
+  "status": "implemented"
+ },
+ {
+  "category": "Security",
+  "operation": "Defender quick scan",
   "intentExamples": "virus scan karo",
-  "method": "Defender cmdlets",
-  "permission": "gated scan",
-  "verification": "scan result",
+  "method": "Start-MpScan -ScanType QuickScan after permission, status re-read",
+  "permission": "gated",
+  "verification": "scan completion + last-scan time re-read",
   "risk": "medium",
-  "status": "planned"
+  "status": "gated"
  },
  {
   "category": "Security",
@@ -487,12 +497,12 @@ const CAPABILITIES = [
  {
   "category": "Updates",
   "operation": "Update status/check",
-  "intentExamples": "update hai kya",
-  "method": "Windows Update COM",
-  "permission": "none/gated install",
-  "verification": "pending list",
-  "risk": "medium",
-  "status": "planned"
+  "intentExamples": "update hai kya / windows update status check karo",
+  "method": "Microsoft.Update.Session search IsInstalled=0 read-only + reboot-required",
+  "permission": "none",
+  "verification": "pending count/titles read; nothing installed",
+  "risk": "low",
+  "status": "implemented"
  },
  {
   "category": "Updates",

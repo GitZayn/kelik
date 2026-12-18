@@ -6,7 +6,7 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 // 3.20.63 installers were built from the old tag, before the
 // ad/Jhol/Facebook fixes. 3.20.64 bundles everything from
 // current code; these guards keep the fixes in the bundle.
-describe("3.20.80 bundle guards", () => {
+describe("3.20.81 bundle guards", () => {
   it("ad-skip recovery never scrolls the page", () => {
     const s = read("../desktop/step-browser.cjs");
     expect(s).toContain("opts.noScroll");
@@ -18,8 +18,8 @@ describe("3.20.80 bundle guards", () => {
     expect(s).not.toContain('behavior: "smooth"');
   });
   it("versions bundled together", () => {
-    expect(read("../package.json")).toContain('"version": "3.20.80"');
-    expect(read("../desktop/package.json")).toContain('"version": "3.20.80"');
+    expect(read("../package.json")).toContain('"version": "3.20.81"');
+    expect(read("../desktop/package.json")).toContain('"version": "3.20.81"');
     expect(read("../extension/manifest.json")).toContain('"version": "1.6.14"');
   });
 });

@@ -77,7 +77,7 @@ export function isRomanUrduText(text: string): boolean {
  * common speech-to-text garbles of "how's it going".
  */
 export const SMALL_TALK_RE = /\b(how are you|how'?re you|how you doing|how'?s it going|hows it going|how is it going|how'?s going|how song (?:you'?re |you )?going|how'?s song going|how are things|what'?s up|whats up|wassup|how'?s your day|how was your day)\b/i;
-export const PERSONAL_MEMORY_RE = /\b(what'?s my name|whats my name|what is my name|do you (?:know|remember) my name|tell me my name|mera naam kya hai|what'?s my business|whats my business|what is my business|mera business kya hai|what do you remember(?: about me)?|kya yaad hai)\b/i;
+export const PERSONAL_MEMORY_RE = /\b(what'?s my name|whats my name|what is my name|do you (?:know|remember) my name|tell me my name|mera naam kya hai|what'?s my business|whats my business|what is my business|mera business kya hai|what do you remember(?: about me)?|kya yaad hai|what(?:'s| is|s)? my (?:dog|cat|pet)(?:'s name| called| name)?|what is my (?:dog|cat|pet) called|mere (?:dog|cat|pet) ka naam kya hai|what(?:'s| is|s)? my favou?rite\b[^?]*|mera favou?rite\b[^?]*\bkya hai|forget (?:what i told you about|everything about) my\b|my favou?rite\b[^.]*\bis\b|mera favou?rite\b[^.]*\bhai\b)\b/i;
 
 const JOKES_UR = [
   "Ek aadmi doctor ke paas gaya: 'Doctor sahab, mujhe bhoolne ki bimari hai.' Doctor: 'Kab se hai?' Aadmi: 'Kya kab se hai?' Aur sunaoon?",
@@ -114,6 +114,24 @@ export function conversationReply(text: string, turns?: ChatTurn[]): string {
   if (/\b(kahan se aye|kahan sy aye|kahan se ho|kidhar se aye|where are you from|tumhari umar|how old are you|kahan rehte ho|where do you live|insan ho|are you human|kis ne banaya|who made you)\b/i.test(low)) return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main kisi sheher se nahi aya, main software hun — tumhare PC par desktop app mein rehta hun aur Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I'm software, living in the desktop app on your PC, running on Kelik Mini.";
   if (/^(assalam ?o ?alaikum|assalamualaikum|salam|aoa)\b/i.test(low)) return "Hello! What would you like to do?";
   if (/^(hi|hello|hey)\b/i.test(low) && low.length < 40) return ur ? "Hello yar! Bolo, kya karna hai?" : "Hello! What would you like to do?";
+  const greet = /^good (morning|afternoon|evening|night)\b/i.exec(low);
+  if (greet && !/\b(open|kholo|play|chalao|search|make|create|banao)\b/i.test(low))
+    return `Good ${greet[1]}! What would you like to do?`;
+  if (/\b(rough|bad|tough|hard|long) day\b/i.test(low))
+    return "Sorry you had a rough day. Want to talk about what happened? I'm listening — and rest a bit if you can.";
+  const favStmt = /\bmy favou?rite ([a-z][a-z ]{0,30}?) is ([a-z0-9][^,.!?]*)/i.exec(t)
+    ?? /\bmera favou?rite (colour|color|rang) ([a-z]+) hai\b/i.exec(t);
+  if (favStmt) return `Noted — your favourite ${favStmt[1].trim()} is ${favStmt[2].trim()}.`;
+  const petAsk = /\bwhat(?:'s| is|s)? my (dog|cat|pet)(?:'s name| called| name)?\b/i.exec(low)
+    ?? /\bmere (dog|cat|pet) ka naam kya hai\b/i.exec(low);
+  if (petAsk) {
+    const pet = petAsk[1] as string;
+    const said = [...(turns ?? [])].reverse()
+      .map((turn) => new RegExp(`\\bmy ${pet} is called\\s+([a-z][a-z .'-]{0,40}?)(?:,|\\.|$)`, "i").exec(turn.text)?.[1]?.trim())
+      .find(Boolean);
+    return said ? `Your ${pet} is called ${said}.`
+      : `You have not told me your ${pet}'s name yet. Tell me and I will remember it.`;
+  }
   if (/\b(tum kon ho|tum kaun ho|who are you|tumhara naam)\b/i.test(low)) return ur ? "Main Kelik AI hun, mujhe Zee Developers ne banaya hai. Main Kelik Mini par chalta hun." : "I'm Kelik AI, created by Zee Developers. I run on Kelik Mini.";
   if (/\b(love you|i love you|pyar|pyaar|mohabbat|miss you|yaad aa rahi|dil karta hai tumse baat)/i.test(low)) return ur ? "Ye sun kar dil khush ho gaya yar. Main bhi tumhare sath hun, bolo kya chal raha hai?" : "That means a lot. I'm right here with you — tell me what's on your mind.";
   if (/\b(gussa|naraz|bakwas|bekar|useless|angry|frustrat)/i.test(low)) return ur ? "Sorry yar, meri galti hai. Batao kahan ghalat hua, abhi theek karke dikhata hun." : "You're right, sorry — my mistake. Tell me where it went wrong and I'll put it right now.";
@@ -149,6 +167,10 @@ export function isConversationTalk(text: string): boolean {
   const act = understandMessage(text).act;
   if (act === "example" || act === "correction" || act === "teasing" || act === "venting") return true;
   const low = String(text ?? "").toLowerCase();
+  // Explicit remember command wins over personal-statement
+  // talk: "mera favourite colour green hai, yaad rakho" is a
+  // consent-gated memory save, not small talk.
+  if (/\b(yaad rakho|yaad rakhna|remember that|remember this)\b/i.test(low)) return false;
   if (/\b(kholo|band karo|chalao|search karo|website banao|click|likho)\b/i.test(low)) return false;
   // Action wins over small talk: "hello, open calculator",
   // "thanks, make a website", "hi play pasoori" are commands
@@ -161,6 +183,12 @@ export function isConversationTalk(text: string): boolean {
   // as destination ("mere chrome pe form fill karo"), not talk.
   if (/\bchrome\b/i.test(low) && /\b(play|search|click|fill|bhar|chalao|subscribe|type|form)\b/i.test(low)) return false;
   if (SMALL_TALK_RE.test(low) || PERSONAL_MEMORY_RE.test(low)) return true;
+  // Time-of-day greetings, stated feelings and rough-day talk
+  // are conversation, never a web search / unknown (QA matrix
+  // 3.20.80). Action-with-greeting already returned false above.
+  if (/^good (morning|afternoon|evening|night)\b/i.test(low)) return true;
+  if (/\b(feeling|feel|i am|i'm|im|bohat|bahut)\s+(?:very\s+|really\s+|so\s+)?(tired|sad|low|lonely|bored|happy|stressed|exhausted|sleepy)\b/i.test(low)) return true;
+  if (/\b(rough|bad|tough|hard|long) day\b/i.test(low)) return true;
   return /^(hi|hello|hey|salam|assalam|aoa)\b/i.test(low) || /\b(kahan se aye|kahan sy aye|kahan se ho|tumhari umar|how old are you|kahan rehte ho|insan ho|kis ne banaya|who made you|kese ho|kaise ho|kaisay ho|kya haal|tum kon ho|who are you|shukriya|thank you|thanks|allah hafiz|khuda hafiz|chalta hun|bye|joke sunao|koi joke|hasao|thak gaya|thak gayi|dil udaas|udaas hun|bore ho raha|maza nahi aa raha|neend aa rahi|tension hai|pareshan hun|bohat khush|khush hun|tumhara din|tum kese ho|tum kaise ho|how are you|kya sochte ho|what do you think|baat karni thi|just talk|talk to me|phir kya hua|aur batao|feel sad|feel tired|feel lonely|love you|i love you|pyar hai|mohabbat hai|miss you|yaad aa rahi|anytime|glad that helped|glad it helped|anything else|you're welcome|no problem|my pleasure|happy to help|koi baat nahi|khushi hui madad|i am happy|i'm happy|good news)\b/i.test(low)
     || /شکریہ|اداس|تھک گیا|خوش ہوں|لطیفہ/.test(String(text ?? ""));
 }

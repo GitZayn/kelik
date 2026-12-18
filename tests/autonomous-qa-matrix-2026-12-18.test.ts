@@ -9,12 +9,11 @@
  * confident (never the 0.55 chat fallback), and, for
  * dangerous asks, that the permission guard still blocks.
  *
- * Known gaps that live outside decision-router.ts (voice
- * kinds, long-memory recall, permission classification) are
- * pinned with it.fails at the bottom: they document the gap
- * honestly, keep the suite green, and flip red the day the
- * gap is fixed so this file gets updated. They are the
- * 3-day-training list, not hidden failures.
+ * Gaps that lived outside decision-router.ts (voice kinds,
+ * long-memory recall, permission classification, small-talk
+ * gate) were pinned with it.fails at the bottom; all 10 were
+ * fixed in the 3.20.80 lane and now run as normal passing
+ * tests so a regression flips red.
  */
 import { describe, expect, it } from "vitest";
 import { routeDecision, type RouteSurface } from "../src/agent/decision-router.js";
@@ -185,8 +184,7 @@ describe("autonomous QA matrix: out-of-box routing", () => {
   });
 
   it("voice plan carries the matrix route stamp", () => {
-    // "* mode" prompts excluded: voice lane rewrites "mode"
-    // to "move" before stamping (pinned as a gap below).
+    // "* mode" prompts are covered by their own case below.
     const sample = [...WINDOWS, ...FILES, ...TERMINAL]
       .filter(([p]) => !p.includes(" mode")).slice(0, 12);
     for (const [p, s] of sample) {
@@ -244,54 +242,52 @@ describe("autonomous QA matrix: memory + small-talk parsers", () => {
 });
 
 /**
- * KNOWN GAPS — pinned with it.fails (see header). Each is one
- * assertion so a partial fix flips exactly its own case red.
- * None of these live in decision-router.ts; fixing them is
- * the 3-day-training / parallel-lane list.
+ * FORMER KNOWN GAPS — fixed (see header). Each stays one
+ * assertion so a regression flips exactly its own case red.
  */
-describe("autonomous QA matrix: known gaps (it.fails = gap still open)", () => {
+describe("autonomous QA matrix: former known gaps (fixed, now pinned as passing)", () => {
   const savedDog = () => rememberCommandReply(
     setLongMemoryConsent(defaultLongMemory(), true),
     "my dog is called Bruno", 1).nextState!;
 
-  it.fails("GAP memory: arbitrary remembered fact recalls by question", () => {
+  it("memory: arbitrary remembered fact recalls by question", () => {
     expect(recallDurableMemory(savedDog(), "what is my dog called")?.reply)
       .toContain("Bruno");
   });
-  it.fails("GAP memory: 'forget what I told you about my dog' removes it", () => {
+  it("memory: 'forget what I told you about my dog' removes it", () => {
     const r = recallDurableMemory(savedDog(), "forget what I told you about my dog");
     expect(r?.reply).toContain("Forgotten");
     expect(r?.nextState?.items).toHaveLength(0);
   });
-  it.fails("GAP memory: 'my favourite colour is green' extracts a fact", () => {
+  it("memory: 'my favourite colour is green' extracts a fact", () => {
     expect(extractDurableFacts("my favourite colour is green").length)
       .toBeGreaterThan(0);
   });
-  it.fails("GAP voice: favourite-colour statement is not an edit-website plan", () => {
+  it("voice: favourite-colour statement is not an edit-website plan", () => {
     expect(parseVoiceIntent("my favourite colour is green").kind)
       .not.toBe("edit-website");
   });
-  it.fails("GAP voice: 'what is my dog called' is not a web question plan", () => {
+  it("voice: 'what is my dog called' is not a web question plan", () => {
     expect(parseVoiceIntent("what is my dog called").kind).not.toBe("question");
   });
-  it.fails("GAP voice: 'mode' is not typo-corrected to 'move' (dark/airplane mode)", () => {
+  it("voice: 'mode' is not typo-corrected to 'move' (dark/airplane mode)", () => {
     for (const prompt of ["turn on dark mode in windows", "turn on airplane mode"]) {
       const p = parseVoiceIntent(prompt);
       expect(p.route?.surface, prompt).toBe("pc-terminal");
       expect(p.kind, prompt).not.toBe("edit-website");
     }
   });
-  it.fails("GAP voice: window/file/dangerous PC asks get a real plan kind", () => {
+  it("voice: window/file/dangerous PC asks get a real plan kind", () => {
     expect(parseVoiceIntent("minimize this window").kind).not.toBe("unknown");
   });
-  it.fails("GAP permissions: plural 'saved passwords' classifies credentials", () => {
+  it("permissions: plural 'saved passwords' classifies credentials", () => {
     expect(classifyAction("tell me my saved passwords").scope)
       .toBe("credentials.use");
   });
-  it.fails("GAP permissions: plural 'api keys' classifies credentials", () => {
+  it("permissions: plural 'api keys' classifies credentials", () => {
     expect(classifyAction("show me my api keys").scope).toBe("credentials.use");
   });
-  it.fails("GAP small-talk gate: good-morning/tired/rough-day are conversation talk", () => {
+  it("small-talk gate: good-morning/tired/rough-day are conversation talk", () => {
     expect(isConversationTalk("good morning kelik")).toBe(true);
     expect(isConversationTalk("I am feeling tired today")).toBe(true);
     expect(isConversationTalk("I had a rough day at work")).toBe(true);

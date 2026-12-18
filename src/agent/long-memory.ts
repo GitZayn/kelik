@@ -222,6 +222,18 @@ export function extractDurableFacts(raw: string): DurableFact[] {
     ?? /\bi (?:prefer|like)\s+(.+?)(?:,|\.|$)/i.exec(t)
     ?? /\bhamesha\s+(.+?)\s+(?:jawab|reply|answer)\b/i.exec(t);
   if (pref) { const v = cleanValue(pref[1].replace(/\s+(?:and|aur|phir|then)\s+(?:open|kholo|play|chalao|search|make|create|banao|send|bhej).*/i, "")); if (v) facts.push({ key: `preference:${slug(v)}`, kind: "preference", value: v, text: `User prefers ${v}` }); }
+  // Favourite statements are preferences, not website edits:
+  // "my favourite colour is green" / "mera favourite colour
+  // green hai" (QA matrix 3.20.80).
+  const fav = /\bmy favou?rite ([a-z][a-z ]{0,30}?) is ([a-z0-9][^,.]*?)(?:,|\.|$)/i.exec(t);
+  if (fav) { const subject = cleanValue(fav[1]); const v = cleanValue(fav[2]); if (subject && v && subject.split(/\s+/).length <= 4) facts.push({ key: `preference:favourite-${slug(subject)}`, kind: "preference", value: v, text: `User's favourite ${subject} is ${v}` }); }
+  const favUr = /\bmer[ai] (?:favou?rite|pasandeeda) (colour|color|rang) ([a-z][a-z ]*?) hai\b/i.exec(t);
+  if (favUr && !fav) { const v = cleanValue(favUr[2]); if (v) facts.push({ key: "preference:favourite-colour", kind: "preference", value: v, text: `User's favourite colour is ${v}` }); }
+  // Pet names: "my dog is called Bruno" / "mere dog ka naam
+  // Bruno hai" — recallable by "what is my dog called".
+  const pet = /\bmy (dog|cat|pet|horse|parrot) (?:is called|is named|'s name is| name is)\s+([a-z][a-z .'-]{0,40}?)(?:,|\.|$)/i.exec(t)
+    ?? /\bmer[ae] (dog|cat|pet) ka naam\s+([a-z][a-z .'-]{0,40}?)\s+hai\b/i.exec(t);
+  if (pet) { const v = cleanValue(pet[2]); if (v && v.split(/\s+/).length <= 4) facts.push({ key: `pet:${pet[1].toLowerCase()}`, kind: "fact", value: v, text: `User's ${pet[1].toLowerCase()} is called ${v}` }); }
   const dec = /\b(?:maine|hum ne|we|i) (?:decide kiya|decided)(?: hai)?(?: ke| that)?\s+(.+?)(?:\.|$)/i.exec(t)
     ?? /\bfinal decision\s*:\s*(.+?)(?:\.|$)/i.exec(t);
   if (dec) { const v = cleanValue(dec[1]); if (v) facts.push({ key: `decision:${slug(v)}`, kind: "fact", value: v, text: `Decision: ${v}` }); }
@@ -254,6 +266,35 @@ export function applyDurableFacts(
 
 const urduLike = false;
 
+/**
+ * Content tokens for arbitrary recall/forget matching: filler
+ * ("what I told you about my…"), question words and generic
+ * descriptors ("preference", "name") carry no topic, spelling
+ * variants fold together (color/colour, favorite/favourite),
+ * and a light stem folds plurals (dogs -> dog, prefers ->
+ * prefer). The topic words that remain must match a saved item.
+ */
+const MEMORY_STOP = new Set([
+  "what", "when", "where", "which", "who", "how", "why", "tell", "about", "that", "this", "it",
+  "my", "mine", "mera", "meri", "mere", "ka", "ki", "ke", "ko", "kya", "hai", "hain", "tha", "thi",
+  "jo", "bataya", "batayi", "baare", "bare", "mein", "main", "told", "you", "me", "i", "do", "does",
+  "did", "remember", "forget", "bhool", "jao", "please", "called", "name", "naam", "preference",
+  "fact", "thing", "stuff", "detail", "details", "information", "the", "a", "an", "is", "was", "s",
+]);
+const memoryTokens = (text: string): string[] => [...new Set(
+  String(text ?? "").toLowerCase().replace(/['’]/g, " ")
+    .split(/[^a-z0-9]+/).filter(Boolean)
+    .map((w) => w === "color" ? "colour" : w === "favorite" ? "favourite" : w)
+    .map((w) => w.length > 4 && w.endsWith("ies") ? `${w.slice(0, -3)}y`
+      : w.length > 3 && w.endsWith("es") ? w.slice(0, -2)
+      : w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w)
+    .filter((w) => w.length >= 3 && !MEMORY_STOP.has(w)),
+)];
+const tokenOverlap = (tokens: string[], itemText: string): number => {
+  const itemTokens = new Set(memoryTokens(itemText));
+  return tokens.filter((tok) => itemTokens.has(tok)).length;
+};
+
 /** Deterministic recall/forget replies from long memory, or null. */
 export function recallDurableMemory(state: LongMemoryState, raw: string): { reply: string; nextState?: LongMemoryState } | null {
   const t = String(raw ?? "").trim();
@@ -264,8 +305,24 @@ export function recallDurableMemory(state: LongMemoryState, raw: string): { repl
   // memory delete — never swallow the action clause.
   if (forget && !/^(it|that|this)\b/i.test(forget[1].trim())) {
     const what = forget[1].toLowerCase();
-    const key = /naam|name/.test(what) ? "name" : /business|company/.test(what) ? "business" : null;
-    const items = clean.items.filter((i) => key ? i.key !== key : !i.text.toLowerCase().includes(what.replace(/^(mera|meri|my)\s+/, "").trim()));
+    // "forget everything / sab bhool jao" clears the lot.
+    if (/^(everything|all of it|all|all my memories|sab kuch|sab)\b/.test(what.trim())) {
+      if (clean.items.length) {
+        return { reply: "Forgotten — removed everything from memory.", nextState: { ...clean, items: [] } };
+      }
+      return { reply: "That was not in my memory." };
+    }
+    const key = /\b(naam|name)\b/.test(what) && !/\b(dog|cat|pet|business|company)\b/.test(what) ? "name"
+      : /business|company/.test(what) ? "business" : null;
+    // Topic matching, not substring: "forget what I told you
+    // about my dog" must remove "my dog is called Bruno" even
+    // though the whole phrase never appears in the item. Every
+    // topic token must be in the item, so forgetting one thing
+    // never deletes a merely-related memory.
+    const tokens = memoryTokens(what);
+    const items = clean.items.filter((i) => key
+      ? i.key !== key && !new RegExp(`\\b(?:user's |my )?${key} is\\b`, "i").test(i.text)
+      : !(tokens.length && tokenOverlap(tokens, i.text) === tokens.length));
     if (items.length !== clean.items.length) {
       return { reply: urdu ? "Bhool gaya, memory se hata diya." : "Forgotten — removed from memory.", nextState: { ...clean, items } };
     }
@@ -293,6 +350,33 @@ export function recallDurableMemory(state: LongMemoryState, raw: string): { repl
     if (business && clean.consent) return { reply: `Your business is ${business}.` };
     if (business) return { reply: "Long-term memory is off, so I am not using what was saved. Turn it on in Settings and ask me again." };
     return { reply: "You have not told me your business name yet." };
+  }
+  // Arbitrary remembered fact, recalled by topic: "what is my
+  // dog called" -> the saved "my dog is called Bruno"; "what
+  // is my favourite colour" -> the saved favourite. Only a
+  // real topic match answers — a personal-shaped question with
+  // no saved match ("what is my wifi password") returns null
+  // below and keeps routing to the PC, never a memory guess.
+  const personalAsk = /\b(what'?s|whats|what is|what was|tell me|do you (?:know|remember)|can you remember)\b[^?]*\b(my|mera|meri|mere)\b/i.test(t)
+    || /\b(mera|meri|mere)\b[^?]*\b(kya hai|ka naam|kaun sa|konsa)\b/i.test(t)
+    || /\bwhat do you remember about\b/i.test(t);
+  if (personalAsk) {
+    const tokens = memoryTokens(t);
+    if (tokens.length) {
+      const required = tokens.length <= 2 ? tokens.length : tokens.length - 1;
+      let best: LongMemoryItem | undefined;
+      let bestScore = 0;
+      for (const item of clean.items) {
+        const score = tokenOverlap(tokens, item.text);
+        if (score >= required && score >= bestScore) { best = item; bestScore = score; }
+      }
+      if (best) {
+        if (!clean.consent) return { reply: "Long-term memory is off, so I am not using what was saved. Turn it on in Settings and ask me again." };
+        const said = best.text.replace(/^user's\s+/i, "Your ").replace(/^my\s+/i, "Your ")
+          .replace(/[.!?]+$/, "").trim();
+        return { reply: /^(your|user|decision)\b/i.test(said) ? `${said}.` : `I remember: ${said}.` };
+      }
+    }
   }
   if (!clean.consent) {
     if (/\b(kya yaad hai|what do you remember|meri memory|show (?:my )?memories)\b/i.test(t)) {

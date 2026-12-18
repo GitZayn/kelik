@@ -136,6 +136,16 @@ function learnedHintOp(hint, request) {
   // kar raha kaam") — only 6 ops were mapped, so a searched
   // method for anything else changed nothing and never ran.
   const h = `${String(request || "")} ${String(hint || "")}`;
+  // File create/rename/copy/move/ZIP, Defender scan and
+  // update install are mutating: NEVER mapped from search
+  // text, even when a page names the exact cmdlet. Those
+  // run only on the user's own order, permission-gated.
+  if (/compress-archive|expand-archive|copy-item|move-item|rename-item|new-item|start-mpscan|install.*windows update|windows update.*install/i.test(h))
+    return null;
+  if (/get-mpcomputerstatus|defender (status|protection)|antivirus (status|enabled)|real-?time protection/i.test(h))
+    return "defender-status";
+  if (/microsoft\.update\.session|pending windows updates?|windows update (status|pending|available)/i.test(h))
+    return "windows-update-status";
   if (/netsh\s+wlan|wlan show interfaces|wi-?fi[^.]{0,60}\b(signal|channel)\b|\b(signal|channel)\b[^.]{0,60}wi-?fi/i.test(h))
     return "wifi-info";
   if (/dxdiag|win32_videocontroller|video controller|graphics card.*driver|driver.*graphics/i.test(h))
@@ -1065,6 +1075,859 @@ function startupAppsMessage(apps) {
 const STARTUP_APPS_SCRIPT =
   "Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | ForEach-Object { \"STARTUP|$($_.Name)|$($_.Location)\" } | Select-Object -First 60";
 
+
+/** File create/rename/copy/move + ZIP (P2 item 9, value
+ * order): the user's OWN order only — these mutating ops are
+ * NEVER mapped from backend-search text (learnedHintOp
+ * refuses them), every write is permission-gated
+ * (dangerous), an existing destination is never overwritten
+ * on the ordinary approval (overwrite needs the separate
+ * host flag deps.overwriteApproved, and a folder destination
+ * is never overwritten at all), source and destination must
+ * stay inside the user's home folder (no AppData/hidden/
+ * credential folders, no symlink escape), and every result
+ * is verified on disk (destination exists with matching
+ * size/hash/manifest; move/rename source gone) before it is
+ * claimed done. ZIP is pure Node (zlib deflate + CRC32): no
+ * shell/PowerShell string ever carries a user path, and
+ * extraction preflights every entry (zip-slip, absolute
+ * paths, symlink entries, size/ratio caps, collisions)
+ * before writing a single byte. */
+const zlib = require("zlib");
+const USER_FOLDERS = ["Downloads", "Documents", "Desktop", "Pictures"];
+const FILE_OP_ACTIONS = ["create", "rename", "copy", "move", "zip-create", "zip-extract"];
+const FILE_OP_LABELS = {
+  create: "Create a file/folder", rename: "Rename a file/folder",
+  copy: "Copy a file/folder", move: "Move a file/folder",
+  "zip-create": "Create a ZIP archive", "zip-extract": "Extract a ZIP archive",
+};
+function cleanOpToken(s) {
+  let v = String(s || "").trim()
+    .replace(/^['"“”‘’]+|['"“”‘’]+$/g, "")
+    .replace(/^(the|a|an|ye|yeh|is|us)\s+/i, "")
+    .replace(/\s+(please|karo|kar do|kardo|kar dein|banao|bana do|bana dein)$/i, "")
+    .replace(/[?.!,]+$/, "").trim();
+  return v;
+}
+function quotedTokens(text) {
+  const out = [];
+  for (const m of String(text || "").matchAll(/'([^']{1,200})'|"([^"]{1,200})"|“([^”]{1,200})”/g))
+    out.push((m[1] || m[2] || m[3]).trim());
+  return out.filter(Boolean);
+}
+function pathTokens(text) {
+  const re = /[A-Za-z]:\\[^\s'"]+|~\/[^\s'"]+|(?:Downloads|Documents|Desktop|Pictures)[\\/][^\s'"]+|[\w.-]+(?:[\\/][\w.-]+)+|[\w-]+\.[A-Za-z0-9]{1,10}\b/g;
+  return [...String(text || "").matchAll(re)]
+    .map((m) => m[0].replace(/[?.!,]+$/, ""))
+    .filter((v) => !/^(e\.g|i\.e)$/i.test(v));
+}
+function knownFolderMention(text) {
+  const m = /\b(Downloads|Documents|Desktop|Pictures)\b/i.exec(String(text || ""));
+  return m ? USER_FOLDERS.find((f) => f.toLowerCase() === m[1].toLowerCase()) : null;
+}
+/** Parse a file-operation ORDER (English + Roman Urdu).
+ * Advice/how-to questions are not orders and return null.
+ * Incomplete orders return complete:false with what is
+ * missing, so the run asks for the exact name/path and
+ * changes nothing instead of guessing a location. */
+function parseFileOpRequest(request) {
+  const raw = String(request || "").trim();
+  const t = raw.toLowerCase();
+  if (!raw) return null;
+  if (/\b(how (do|can|to)|kaise|kese|kya hai|what is|what does)\b/.test(t)) return null;
+  const negated = /\b(mat|don't|do not|never|nahi karna|nhi karna)\b[^.]*\b(banao|create|copy|move|rename|zip|extract|unzip)\b/.test(t)
+    || /\b(banao|create|copy|move|rename|zip|extract)\b[^.]*\b(mat|nahi|nhi)\b/.test(t);
+  // A file context is required: "copy this text", "move
+  // mouse", "zip code" and "extract text from a PDF" are
+  // not file operations and must not be hijacked.
+  const fileContext = /\b(file|files|folder|document|documents|photo|photos|tasveer|downloads|documents|desktop|pictures)\b/.test(t)
+    || /[\w-]+\.[A-Za-z0-9]{1,10}\b/.test(t) || /[\\/]/.test(t)
+    || quotedTokens(raw).length > 0;
+  let action = null;
+  if ((/\b(unzip|extract)\b/.test(t) && (/\.zip\b/.test(t) || /\bzip\b/.test(t)))
+      || (/\bzip\b/.test(t) && /\b(kholo|nikalo|open karo|extract karo)\b/.test(t)))
+    action = "zip-extract";
+  else if (/\b(zip|compress)\b/.test(t) && fileContext
+      && /\b(karo|kar do|kardo|banao|create|compress|please)\b|^zip\b/.test(t))
+    action = "zip-create";
+  else if (/\b(rename|naam badal|name change|naam change)\b/.test(t) && fileContext) action = "rename";
+  else if (/\b(copy|nakal)\b/.test(t) && fileContext
+      && !/\b(copy this text|copy text|text copy)\b/.test(t)) action = "copy";
+  else if (/\b(move|shift)\b/.test(t) && fileContext
+      && !/\b(mouse|cursor|window|tab)\b/.test(t))
+    action = "move";
+  else if ((/\b(create|make|banao|bana do|bana dein|new)\b/.test(t)
+      && /\b(folder|file|directory)\b/.test(t))
+      || /\b(folder|file)\b[^.]*\b(banao|bana do|create|make)\b/.test(t))
+    action = "create";
+  if (!action) return null;
+  if (negated) return { action, negated: true, complete: false, missing: "negated" };
+  const quoted = quotedTokens(raw);
+  const paths = pathTokens(raw);
+  const folder = knownFolderMention(raw);
+  const parsed = { action, kind: null, source: null, destination: null,
+    folder, complete: false, missing: null };
+  if (action === "create") {
+    parsed.kind = /\bfile\b/.test(t) ? "file" : "folder";
+    let name = quoted[0] || null;
+    const patterns = [
+      /\b(?:create|make|new)\s+(?:a\s+)?(?:folder|file|directory)\s+(?:named\s+|called\s+)?(.+?)(?:\s+(?:on|in|into|par|mein|main)\s+(?:the\s+)?(?:desktop|downloads|documents|pictures)\b|\s+please)?$/i,
+      /\b(?:desktop|downloads|documents|pictures)\s+(?:par|pe|mein|main|on|in)\s+(.+?)\s+(?:folder|file)\s+(?:banao|bana do|create|make)\b/i,
+      /^(.+?)\s+(?:naam ka|naam ki|named)\s+(?:folder|file)\b/i,
+      /\b(?:folder|file)\s+(?:banao|bana do|create|make)\s+(.+?)(?:\s+(?:on|in|par|mein)\s+(?:desktop|downloads|documents|pictures)\b)?$/i,
+      /\b(?:create|make)\s+(.+?)\s+(?:folder|file)\b/i,
+    ];
+    if (!name) for (const re of patterns) {
+      const m = re.exec(raw);
+      if (m && cleanOpToken(m[1])) { name = cleanOpToken(m[1]); break; }
+    }
+    if (!name && paths.length) name = paths[0];
+    // A capture that is only the kind/verb/folder word is no name.
+    if (name && /^(folder|file|directory|desktop|downloads|documents|pictures|new|ek|aik)$/i.test(name))
+      name = null;
+    if (name && /\.[A-Za-z0-9]{1,10}$/.test(name) && !/\bfolder\b/.test(t))
+      parsed.kind = "file";
+    parsed.source = name;
+    parsed.complete = Boolean(name);
+    parsed.missing = name ? null : "name";
+    return parsed;
+  }
+  // Source / destination for rename/copy/move/zip.
+  let dest = null;
+  const urdu = /^(.+?)\s+ko\s+(.+?)\s+(?:mein|main|par|pe)\s+(?:copy|move|shift|zip|extract|unzip)\b/i.exec(raw);
+  const toTail = /\bto\s+(.+?)(?:\s+please)?$/i.exec(raw);
+  if (urdu) dest = cleanOpToken(urdu[2]);
+  else if (toTail && action !== "zip-create") dest = cleanOpToken(toTail[1]);
+  else if (action === "zip-create") {
+    const zipTo = /\b(?:to|as)\s+(\S+\.zip)\b/i.exec(raw);
+    if (zipTo) dest = zipTo[1];
+  }
+  if (!dest && (action === "copy" || action === "move" || action === "zip-extract")) {
+    // "... Documents mein copy karo" / "copy ... into Documents":
+    // the LAST known-folder mention that is not the source path
+    // prefix is the destination folder.
+    const mentions = [...raw.matchAll(/\b(Downloads|Documents|Desktop|Pictures)\b/gi)]
+      .map((m) => ({ name: USER_FOLDERS.find((f) => f.toLowerCase() === m[1].toLowerCase()),
+        index: m.index }));
+    const srcPath = paths[0] || "";
+    const candidates = mentions.filter((m) =>
+      !(srcPath.toLowerCase().startsWith(m.name.toLowerCase()) && m.index < raw.toLowerCase().indexOf(srcPath.toLowerCase()) + 2));
+    if (candidates.length) dest = candidates[candidates.length - 1].name;
+  }
+  let source = null;
+  if (urdu) {
+    const srcPhrase = cleanOpToken(urdu[1]
+      .replace(/^(please\s+)?(copy|move|shift|rename|zip|extract|unzip)\s+/i, ""));
+    source = quoted[0] || pathTokens(srcPhrase)[0] || srcPhrase;
+  }
+  if (!source) source = quoted[0] || paths.find((p) => p !== dest) || null;
+  if (!source) {
+    const verb = /\b(?:rename|copy|move|shift|zip|compress|extract|unzip)\s+(?:the\s+)?(?:file\s+|folder\s+)?(.+?)(?:\s+to\s+|\s+ko\s+|\s+(?:mein|main|par)\b|$)/i.exec(raw);
+    if (verb) source = cleanOpToken(verb[1]);
+  }
+  if (source && /^(file|folder|it|this|ye|yeh|is file|is folder)$/i.test(source))
+    source = null;
+  if (dest && /^(file|folder|it|this)$/i.test(dest)) dest = null;
+  if (action === "rename" && quoted.length >= 2) {
+    source = quoted[0]; dest = quoted[1];
+  }
+  parsed.source = source;
+  parsed.destination = dest;
+  parsed.complete = Boolean(source)
+    && (action === "zip-create" || action === "zip-extract" || Boolean(dest));
+  parsed.missing = !source ? "source" : (!parsed.complete ? "destination" : null);
+  return parsed;
+}
+const DENIED_SEGMENTS = new Set(["appdata", ".ssh", ".gnupg", ".aws",
+  ".azure", ".kube", ".docker", ".config"]);
+function containedInHome(p, home) {
+  const root = path.resolve(home);
+  const target = path.resolve(p);
+  const rel = path.relative(root, target);
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+    return false;
+  for (const seg of rel.split(path.sep)) {
+    if (seg.startsWith(".") || DENIED_SEGMENTS.has(seg.toLowerCase())) return false;
+  }
+  return true;
+}
+/** Realpath containment: a symlink/junction inside home that
+ * points outside must not smuggle a write out of home. */
+function realContainedInHome(p, home) {
+  try {
+    const root = fs.realpathSync(home);
+    const target = fs.realpathSync(p);
+    const rel = path.relative(root, target);
+    return Boolean(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`)
+      && !path.isAbsolute(rel);
+  } catch { return false; }
+}
+function validEntryName(name) {
+  const n = String(name || "");
+  return n.length > 0 && n.length <= 255 && !/[<>:"|?*\u0000-\u001f]/.test(n)
+    && n !== "." && n !== ".." && !/[. ]$/.test(n)
+    && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(n);
+}
+function isPathLike(token) {
+  const s = String(token || "");
+  return /[\\/]/.test(s) || s.startsWith("~") || /^[A-Za-z]:/.test(s)
+    || USER_FOLDERS.some((f) => f.toLowerCase() === s.toLowerCase());
+}
+/** Resolve a user token to an absolute path inside home, or
+ * an error string. Relative paths are home-relative; bare
+ * names resolve against baseDir when given. */
+function resolveUserPath(token, home, baseDir) {
+  let s = cleanOpToken(token);
+  if (!s) return { error: "no path was given" };
+  if (/^%USERPROFILE%/i.test(s)) s = path.join(home, s.slice(13).replace(/^[\\/]/, ""));
+  else if (s === "~" || s.startsWith("~/") || s.startsWith("~\\"))
+    s = path.join(home, s.slice(2));
+  else if (USER_FOLDERS.some((f) => f.toLowerCase() === s.toLowerCase()))
+    s = path.join(home, USER_FOLDERS.find((f) => f.toLowerCase() === s.toLowerCase()));
+  else if (/^[A-Za-z]:[\\/]/.test(s)) {
+    // Windows absolute path: only meaningful on Windows, and
+    // containment below still applies against the real home.
+    if (path.sep !== "\\") return { error: `“${s}” is outside your home folder, so I won't touch it` };
+  } else if (!path.isAbsolute(s)) {
+    s = /[\\/]/.test(s) ? path.join(home, s) : path.join(baseDir || home, s);
+  }
+  const resolved = path.resolve(s);
+  if (!containedInHome(resolved, home))
+    return { error: `“${token}” is outside your home folder (or in a protected folder), so I won't touch it` };
+  for (const seg of path.relative(path.resolve(home), resolved).split(path.sep))
+    if (!validEntryName(seg))
+      return { error: `“${seg}” is not a valid file/folder name on Windows` };
+  return { path: resolved };
+}
+/** Existing source: explicit path, or a bare name searched
+ * at the top level of the four user folders (unique match
+ * only — ambiguity asks, never guesses). Symlinks refused. */
+function resolveSourcePath(token, home) {
+  if (isPathLike(token)) {
+    const r = resolveUserPath(token, home);
+    if (r.error) return r;
+    let st = null;
+    try { st = fs.lstatSync(r.path); } catch { return { error: `I could not find “${token}”` }; }
+    if (st.isSymbolicLink()) return { error: `“${token}” is a shortcut/link, so I won't follow it` };
+    if (!realContainedInHome(r.path, home))
+      return { error: `“${token}” points outside your home folder, so I won't touch it` };
+    return { path: r.path, stat: st };
+  }
+  const name = cleanOpToken(token);
+  if (!validEntryName(name)) return { error: `“${name}” is not a valid file/folder name` };
+  const hits = [];
+  for (const folder of USER_FOLDERS) {
+    const candidate = path.join(home, folder, name);
+    try {
+      const st = fs.lstatSync(candidate);
+      if (!st.isSymbolicLink()) hits.push({ path: candidate, stat: st, folder });
+    } catch { /* not here */ }
+  }
+  if (!hits.length)
+    return { error: `I could not find “${name}” in Downloads, Documents, Desktop or Pictures — give me its exact path` };
+  if (hits.length > 1)
+    return { error: `“${name}” exists in ${hits.map((h) => h.folder).join(" and ")} — tell me which one (exact path)` };
+  return hits[0];
+}
+/** Destination parent must exist and really be inside home. */
+function checkDestParent(dest, home) {
+  const parent = path.dirname(dest);
+  let st = null;
+  try { st = fs.statSync(parent); } catch { return `the folder ${parent} does not exist` ; }
+  if (!st.isDirectory()) return `${parent} is not a folder`;
+  if (!realContainedInHome(parent, home) && path.resolve(parent) !== path.resolve(home))
+    return "the destination folder points outside your home folder";
+  return null;
+}
+function walkManifest(root, caps) {
+  const files = [], dirRels = [];
+  let bytes = 0, dirs = 0;
+  const walk = (dir, rel) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+    catch (e) { throw new Error(`could not read ${dir}: ${e.message}`); }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink())
+        throw new Error(`“${childRel}” is a shortcut/link, so I won't copy/move/zip it`);
+      if (e.isDirectory()) { dirs++; dirRels.push(childRel); walk(full, childRel); continue; }
+      if (!e.isFile()) throw new Error(`“${childRel}” is not a regular file`);
+      const st = fs.statSync(full);
+      files.push({ full, rel: childRel, size: st.size,
+        ...(caps.hash ? { hash: hashFileSync(full) } : {}) });
+      bytes += st.size;
+      if (files.length > caps.maxFiles || bytes > caps.maxBytes)
+        throw new Error(`that is too large for one Kelik operation (over ${caps.maxFiles} files or ${humanBytes(caps.maxBytes)}) — split it into smaller parts`);
+    }
+  };
+  const st = fs.lstatSync(root);
+  if (st.isDirectory()) walk(root, "");
+  else if (st.isFile()) { files.push({ full: root, rel: path.basename(root), size: st.size,
+    ...(caps.hash ? { hash: hashFileSync(root) } : {}) }); bytes = st.size; }
+  else throw new Error("that is not a regular file or folder");
+  return { files, bytes, dirs, dirRels, isDirectory: st.isDirectory() };
+}
+function manifestMatches(root, expected) {
+  try {
+    const actual = walkManifest(root, { maxFiles: 100000, maxBytes: Number.MAX_SAFE_INTEGER });
+    if (actual.files.length !== expected.files.length || actual.bytes !== expected.bytes)
+      return false;
+    const byRel = new Map(actual.files.map((f) => [f.rel, f]));
+    return expected.files.every((f) => {
+      const a = byRel.get(f.rel);
+      return a && a.size === f.size
+        && hashFileSync(a.full) === (f.hash || hashFileSync(f.full));
+    });
+  } catch { return false; }
+}
+
+/* --- ZIP (pure Node): store/deflate write, verified read --- */
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c;
+  }
+  return table;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++)
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const ZIP_CAPS = { maxEntries: 5000, maxTotalBytes: 512 * 1024 * 1024,
+  maxEntryBytes: 256 * 1024 * 1024 };
+/** entries: [{name, data:Buffer, directory?}] -> ZIP Buffer.
+ * No ZIP64: oversize is refused plainly, never truncated. */
+function buildZipBuffer(entries) {
+  if (entries.length > ZIP_CAPS.maxEntries)
+    throw new Error(`too many files for one ZIP (over ${ZIP_CAPS.maxEntries})`);
+  const locals = [], centrals = [];
+  let offset = 0, total = 0;
+  for (const entry of entries) {
+    const name = String(entry.name).replace(/\\/g, "/");
+    const data = entry.directory ? Buffer.alloc(0) : entry.data;
+    total += data.length;
+    if (data.length > ZIP_CAPS.maxEntryBytes || total > ZIP_CAPS.maxTotalBytes)
+      throw new Error(`that is too large for one Kelik ZIP (limit ${humanBytes(ZIP_CAPS.maxTotalBytes)})`);
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(data);
+    const deflated = entry.directory || data.length === 0
+      ? data : zlib.deflateRawSync(data, { level: 6 });
+    const method = deflated.length < data.length ? 8 : 0;
+    const stored = method === 8 ? deflated : data;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(stored.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, stored);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(stored.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(entry.directory ? 0x10 : 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + stored.length;
+    if (offset > 0xffffffff) throw new Error("that ZIP would be over 4 GB — split it into smaller parts");
+  }
+  const centralSize = centrals.reduce((s, b) => s + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]);
+}
+/** Parse + fully verify a ZIP buffer (central directory,
+ * local headers, inflate, CRC, caps, zip-slip names,
+ * symlink/encrypted entries). Returns entries with data;
+ * throws with a plain reason and extracts nothing. */
+function readZipBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22)
+    throw new Error("that file is not a ZIP archive");
+  let eocd = -1;
+  const floor = Math.max(0, buf.length - 22 - 65536);
+  for (let i = buf.length - 22; i >= floor; i--)
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("that file is not a ZIP archive (no end-of-archive record)");
+  const count = buf.readUInt16LE(eocd + 10);
+  const centralSize = buf.readUInt32LE(eocd + 12);
+  const centralOffset = buf.readUInt32LE(eocd + 16);
+  if (count > ZIP_CAPS.maxEntries)
+    throw new Error(`that ZIP has too many entries (over ${ZIP_CAPS.maxEntries}), so I won't extract it`);
+  if (centralOffset + centralSize > buf.length)
+    throw new Error("that ZIP archive is damaged (directory out of bounds)");
+  const entries = [];
+  let pos = centralOffset, total = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50)
+      throw new Error("that ZIP archive is damaged (bad directory entry)");
+    const flags = buf.readUInt16LE(pos + 8);
+    const method = buf.readUInt16LE(pos + 10);
+    const crc = buf.readUInt32LE(pos + 16);
+    const compressedSize = buf.readUInt32LE(pos + 20);
+    const size = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const externalAttrs = buf.readUInt32LE(pos + 38);
+    const localOffset = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+    pos += 46 + nameLen + extraLen + commentLen;
+    if (flags & 0x1) throw new Error("that ZIP is password-protected, so I can't extract it");
+    if (method !== 0 && method !== 8)
+      throw new Error(`that ZIP uses a compression method (${method}) I can't extract safely`);
+    const unixMode = externalAttrs >>> 16;
+    if ((unixMode & 0o170000) === 0o120000)
+      throw new Error(`that ZIP contains a link (“${name}”), so I won't extract it`);
+    const normalized = name.replace(/\\/g, "/");
+    const segments = normalized.split("/").filter((s) => s !== "" && s !== ".");
+    if (!segments.length || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)
+        || segments.some((s) => s === ".." || !validEntryName(s)))
+      throw new Error(`that ZIP contains an unsafe path (“${name}”), so I won't extract any of it`);
+    const directory = normalized.endsWith("/");
+    total += size;
+    if (size > ZIP_CAPS.maxEntryBytes || total > ZIP_CAPS.maxTotalBytes)
+      throw new Error(`that ZIP expands to over ${humanBytes(ZIP_CAPS.maxTotalBytes)}, so I won't extract it`);
+    if (compressedSize > 0 && size > 10 * 1024 * 1024 && size / compressedSize > 200)
+      throw new Error("that ZIP expands suspiciously (possible zip bomb), so I won't extract it");
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50)
+      throw new Error("that ZIP archive is damaged (bad local header)");
+    const localNameLen = buf.readUInt16LE(localOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compressedSize > buf.length)
+      throw new Error("that ZIP archive is damaged (entry out of bounds)");
+    const compressed = buf.subarray(dataStart, dataStart + compressedSize);
+    let data;
+    try {
+      data = directory ? Buffer.alloc(0)
+        : method === 8 ? zlib.inflateRawSync(compressed, { maxOutputLength: ZIP_CAPS.maxEntryBytes })
+        : Buffer.from(compressed);
+    } catch { throw new Error(`that ZIP entry (“${name}”) could not be decompressed — the archive may be damaged`); }
+    if (data.length !== size || crc32(data) !== crc)
+      throw new Error(`that ZIP entry (“${name}”) failed its integrity check — the archive may be damaged`);
+    entries.push({ name: segments.join("/"), directory, size, data });
+  }
+  return entries;
+}
+function fileOpResult(ok, message, evidence, extra = {}) {
+  return { ok, message, ...extra,
+    verification: { verified: ok, evidence } };
+}
+function collisionResult(dest) {
+  return { ok: false, needsOverwriteApproval: true,
+    message: `${dest} already exists, so I changed nothing — overwriting needs separate approval for that exact file. Give me a different name, or approve overwriting ${path.basename(dest)}.`,
+    verification: { verified: true,
+      evidence: `destination exists; nothing overwritten or changed (${dest})` } };
+}
+/** Write via a temp sibling + rename, so a failed copy/ZIP
+ * never leaves a half-written destination. */
+function writeFileAtomic(dest, writeFn, overwrite) {
+  const tmp = path.join(path.dirname(dest),
+    `.kelik-tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+  try {
+    writeFn(tmp);
+    if (!overwrite) {
+      // link+unlink is atomic no-overwrite: it fails if the
+      // destination appeared since the earlier check.
+      try { fs.linkSync(tmp, dest); }
+      catch (e) {
+        try { fs.unlinkSync(tmp); } catch { /* cleanup */ }
+        if (e.code === "EEXIST") return false;
+        throw e;
+      }
+      try { fs.unlinkSync(tmp); } catch { /* cleanup */ }
+      return true;
+    }
+    fs.renameSync(tmp, dest);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* temp cleanup best effort */ }
+    throw e;
+  }
+}
+function copyTreeVerified(source, dest, manifest) {
+  fs.mkdirSync(dest, { recursive: false });
+  const dirs = new Set([...(manifest.dirRels || []),
+    ...manifest.files.map((f) => path.dirname(f.rel)).filter((d) => d !== ".")]);
+  for (const d of [...dirs].sort())
+    fs.mkdirSync(path.join(dest, d), { recursive: true });
+  for (const f of manifest.files)
+    fs.copyFileSync(f.full, path.join(dest, f.rel), fs.constants.COPYFILE_EXCL);
+}
+
+/** Execute one approved file operation. Approval itself is
+ * enforced by the caller (dangerous gate); this function
+ * still refuses overwrite without deps.overwriteApproved,
+ * containment escapes, and unverifiable results. */
+function executeFileOp(parsed, home, deps = {}) {
+  const overwrite = deps.overwriteApproved === true;
+  const action = parsed.action;
+  try {
+    if (action === "create") {
+      const kind = parsed.kind === "file" ? "file" : "folder";
+      let dest;
+      if (isPathLike(parsed.source)) {
+        const r = resolveUserPath(parsed.source, home);
+        if (r.error) return fileOpResult(false, r.error, "create refused before any change");
+        dest = r.path;
+      } else {
+        if (!validEntryName(parsed.source))
+          return fileOpResult(false, `“${parsed.source}” is not a valid ${kind} name on Windows. Nothing was created.`,
+            "invalid name refused");
+        const folder = parsed.folder || "Desktop";
+        const parent = path.join(home, folder);
+        try { fs.mkdirSync(parent, { recursive: true }); } catch { /* checked below */ }
+        dest = path.join(parent, parsed.source);
+        if (!containedInHome(dest, home))
+          return fileOpResult(false, "That location is outside your home folder, so I won't create anything there.",
+            "containment refused");
+      }
+      const parentError = checkDestParent(dest, home);
+      if (parentError) return fileOpResult(false, `I could not create it: ${parentError}. Nothing was created.`,
+        "destination parent check failed");
+      if (fs.existsSync(dest))
+        return fileOpResult(false,
+          `${dest} already exists, so I created nothing and overwrote nothing.`,
+          `destination already exists; nothing changed (${dest})`);
+      if (kind === "folder") fs.mkdirSync(dest, { recursive: false });
+      else fs.writeFileSync(dest, "", { flag: "wx" });
+      const st = fs.statSync(dest);
+      const verified = kind === "folder" ? st.isDirectory() : st.isFile() && st.size === 0;
+      return fileOpResult(verified,
+        verified ? `Created ${kind}: ${dest}${kind === "file" ? " (empty file)" : ""} — verified on disk.`
+          : `I tried to create ${dest} but could not verify it, so I am not claiming it done.`,
+        `created ${kind} at ${dest}; exists verified`,
+        { fileOp: { action, destination: dest } });
+    }
+    const src = resolveSourcePath(parsed.source, home);
+    if (src.error) return fileOpResult(false, `${src.error}. Nothing was changed.`,
+      "source check failed; nothing changed");
+    const source = src.path;
+    const sourceIsDir = src.stat.isDirectory();
+    if (action === "zip-extract" && !/\.zip$/i.test(source))
+      return fileOpResult(false, `${source} is not a .zip file, so I extracted nothing.`,
+        "non-zip source refused");
+    // Destination resolution per action.
+    let dest = null;
+    if (action === "zip-create" && !parsed.destination) {
+      dest = `${source}.zip`;
+    } else if (action === "zip-extract" && !parsed.destination) {
+      dest = path.join(path.dirname(source),
+        path.basename(source).replace(/\.zip$/i, ""));
+    } else {
+      const token = parsed.destination;
+      if (USER_FOLDERS.some((f) => f.toLowerCase() === String(token).toLowerCase())) {
+        const folderPath = path.join(home,
+          USER_FOLDERS.find((f) => f.toLowerCase() === String(token).toLowerCase()));
+        try { fs.mkdirSync(folderPath, { recursive: true }); } catch { /* checked below */ }
+        dest = action === "zip-extract" ? folderPath
+          : path.join(folderPath, action === "zip-create"
+            ? `${path.basename(source)}.zip` : path.basename(source));
+      } else if (isPathLike(token)) {
+        const r = resolveUserPath(token, home);
+        if (r.error) return fileOpResult(false, r.error, "destination refused before any change");
+        dest = r.path;
+        let destStat = null;
+        try { destStat = fs.lstatSync(dest); } catch { /* new path */ }
+        if (destStat && destStat.isDirectory() && action !== "zip-extract")
+          dest = path.join(dest, action === "zip-create"
+            ? `${path.basename(source)}.zip` : path.basename(source));
+      } else {
+        if (!validEntryName(token))
+          return fileOpResult(false, `“${token}” is not a valid file/folder name on Windows. Nothing was changed.`,
+            "invalid destination name refused");
+        dest = path.join(path.dirname(source), token);
+        let destStat = null;
+        try { destStat = fs.lstatSync(dest); } catch { /* new path */ }
+        if (destStat && destStat.isDirectory()
+            && (action === "copy" || action === "move"))
+          dest = path.join(dest, path.basename(source));
+      }
+      if (action === "zip-create" && !/\.zip$/i.test(dest)) dest = `${dest}.zip`;
+    }
+    if (!containedInHome(dest, home))
+      return fileOpResult(false, "That destination is outside your home folder, so I changed nothing.",
+        "destination containment refused");
+    if (path.resolve(dest) === path.resolve(source))
+      return fileOpResult(false, "Source and destination are the same, so I changed nothing.",
+        "same source/destination refused");
+    if (sourceIsDir && (dest === source || dest.startsWith(source + path.sep))
+        && action !== "zip-create")
+      return fileOpResult(false, "That destination is inside the source folder itself, so I changed nothing.",
+        "destination inside source refused");
+    const parentError = checkDestParent(dest, home);
+    if (parentError && !(action === "zip-extract" && !fs.existsSync(dest)
+        && !checkDestParent(path.join(dest, "x"), home)))
+      return fileOpResult(false, `I could not do it: ${parentError}. Nothing was changed.`,
+        "destination parent check failed");
+    let destStat = null;
+    try { destStat = fs.lstatSync(dest); } catch { /* does not exist */ }
+    if (destStat && destStat.isSymbolicLink())
+      return fileOpResult(false, `${dest} is a shortcut/link, so I won't overwrite it. Nothing was changed.`,
+        "symlink destination refused");
+    const destExists = Boolean(destStat);
+    if (destExists && action !== "zip-extract") {
+      if (!overwrite) return collisionResult(dest);
+      if (destStat.isDirectory() || sourceIsDir)
+        return fileOpResult(false,
+          `${dest} already exists as a folder — I never overwrite a folder. Rename it or choose another name; nothing was changed.`,
+          "folder overwrite refused even with approval");
+    }
+    if (action === "rename" || action === "move") {
+      if (destExists && overwrite) fs.unlinkSync(dest);
+      try {
+        fs.renameSync(source, dest);
+      } catch (e) {
+        if (e.code !== "EXDEV") throw e;
+        // Cross-drive move: copy, verify hash-for-hash, only
+        // then remove the source; verify it is gone.
+        const manifest = walkManifest(source,
+          { maxFiles: 10000, maxBytes: 2 * 1024 * 1024 * 1024, hash: true });
+        if (sourceIsDir) copyTreeVerified(source, dest, manifest);
+        else writeFileAtomic(dest,
+          (tmp) => fs.copyFileSync(source, tmp), overwrite);
+        if (!manifestMatches(dest, manifest))
+          return fileOpResult(false,
+            `The copy at ${dest} did not verify, so I left the original at ${source} untouched. Check ${dest} before using it.`,
+            "cross-drive move copy failed verification; source kept");
+        if (sourceIsDir) fs.rmSync(source, { recursive: true, force: false });
+        else fs.unlinkSync(source);
+      }
+      const verified = fs.existsSync(dest) && !fs.existsSync(source);
+      return fileOpResult(verified,
+        verified ? `${action === "rename" ? "Renamed" : "Moved"}: ${source} → ${dest} — verified (destination exists, original gone).`
+          : `I tried to ${action} ${source} but could not verify the result, so I am not claiming it done.`,
+        `${action} ${source} -> ${dest}; destination exists=${fs.existsSync(dest)}, source gone=${!fs.existsSync(source)}`,
+        { fileOp: { action, source, destination: dest } });
+    }
+    if (action === "copy") {
+      const manifest = walkManifest(source,
+        { maxFiles: 10000, maxBytes: 2 * 1024 * 1024 * 1024, hash: true });
+      if (sourceIsDir) {
+        copyTreeVerified(source, dest, manifest);
+      } else {
+        const written = writeFileAtomic(dest,
+          (tmp) => fs.copyFileSync(source, tmp), overwrite);
+        if (!written) return collisionResult(dest);
+      }
+      const verified = manifestMatches(dest, manifest) && fs.existsSync(source);
+      return fileOpResult(verified,
+        verified ? `Copied: ${source} → ${dest} (${manifest.files.length} file(s), ${humanBytes(manifest.bytes)}) — verified identical, original untouched.`
+          : `The copy at ${dest} did not verify identical, so I am not claiming it done. The original is untouched.`,
+        `copy ${source} -> ${dest}; ${manifest.files.length} files, ${manifest.bytes} bytes, hash manifest verified=${verified}`,
+        { fileOp: { action, source, destination: dest } });
+    }
+    if (action === "zip-create") {
+      const manifest = walkManifest(source,
+        { maxFiles: ZIP_CAPS.maxEntries, maxBytes: ZIP_CAPS.maxTotalBytes });
+      const prefix = sourceIsDir ? `${path.basename(source)}/` : "";
+      const entries = [];
+      if (sourceIsDir) {
+        entries.push({ name: prefix, directory: true });
+        for (const d of manifest.dirRels || [])
+          entries.push({ name: `${prefix}${d}/`, directory: true });
+      }
+      for (const f of manifest.files)
+        entries.push({ name: sourceIsDir ? prefix + f.rel : f.rel,
+          data: fs.readFileSync(f.full) });
+      const buffer = buildZipBuffer(entries);
+      // Verify our own archive before it lands at dest.
+      const check = readZipBuffer(buffer);
+      const written = writeFileAtomic(dest,
+        (tmp) => fs.writeFileSync(tmp, buffer, { flag: "wx" }), overwrite);
+      if (!written) return collisionResult(dest);
+      const onDisk = readZipBuffer(fs.readFileSync(dest));
+      const verified = onDisk.length === check.length
+        && onDisk.reduce((s, e) => s + e.size, 0) === manifest.bytes;
+      return fileOpResult(verified,
+        verified ? `Created ZIP: ${dest} (${manifest.files.length} file(s), ${humanBytes(manifest.bytes)} → ${humanBytes(buffer.length)}) — archive verified, original untouched.`
+          : `The ZIP at ${dest} did not verify, so I am not claiming it done.`,
+        `zip-create ${source} -> ${dest}; ${check.length} entries, CRC/inflate verified on disk=${verified}`,
+        { fileOp: { action, source, destination: dest } });
+    }
+    if (action === "zip-extract") {
+      const entries = readZipBuffer(fs.readFileSync(source));
+      const destIsNew = !destExists;
+      if (destExists && !destStat.isDirectory())
+        return fileOpResult(false, `${dest} exists and is not a folder, so I extracted nothing.`,
+          "extract destination is not a folder");
+      // Preflight EVERY entry before writing anything:
+      // containment + collisions (no partial extraction).
+      const planned = entries.map((entry) => ({
+        entry, target: path.join(dest, ...entry.name.split("/")),
+      }));
+      for (const { entry, target } of planned) {
+        if (!containedInHome(target, home)
+            && path.resolve(target) !== path.resolve(dest))
+          throw new Error(`that ZIP contains an unsafe path (“${entry.name}”), so I extracted nothing`);
+        let st = null;
+        try { st = fs.lstatSync(target); } catch { /* new */ }
+        if (st && st.isSymbolicLink())
+          return fileOpResult(false, `${target} is a shortcut/link, so I extracted nothing.`,
+            "symlink extract target refused; nothing extracted");
+        if (st && !entry.directory && !overwrite)
+          return { ...collisionResult(target),
+            message: `${target} already exists, so I extracted nothing (no partial extraction, nothing overwritten). Approve overwriting, or extract to a different folder.` };
+        if (st && entry.directory && !st.isDirectory())
+          return fileOpResult(false, `${target} exists and is not a folder, so I extracted nothing.`,
+            "extract directory collision; nothing extracted");
+        if (st && !entry.directory && st.isDirectory())
+          return fileOpResult(false, `${target} exists as a folder, so I extracted nothing.`,
+            "extract file/folder collision; nothing extracted");
+      }
+      if (destIsNew) fs.mkdirSync(dest, { recursive: false });
+      let files = 0, bytes = 0;
+      for (const { entry, target } of planned) {
+        if (entry.directory) { fs.mkdirSync(target, { recursive: true }); continue; }
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, entry.data,
+          { flag: overwrite ? "w" : "wx" });
+        files++; bytes += entry.size;
+      }
+      const verified = planned.every(({ entry, target }) => {
+        try {
+          const st = fs.statSync(target);
+          return entry.directory ? st.isDirectory()
+            : st.isFile() && st.size === entry.size
+              && crc32(fs.readFileSync(target)) === crc32(entry.data);
+        } catch { return false; }
+      });
+      return fileOpResult(verified,
+        verified ? `Extracted ${source} → ${dest} (${files} file(s), ${humanBytes(bytes)}) — every file verified, the ZIP is untouched.`
+          : `Extraction to ${dest} did not fully verify, so I am not claiming it done.`,
+        `zip-extract ${source} -> ${dest}; ${files} files, ${bytes} bytes, size+CRC verified=${verified}`,
+        { fileOp: { action, source, destination: dest } });
+    }
+    return fileOpResult(false, "That file operation is not supported. Nothing was changed.",
+      "unsupported file action");
+  } catch (e) {
+    return fileOpResult(false,
+      `That file operation did not complete: ${String(e.message || e)}. I am not claiming it done — check the destination before using it.`,
+      `file op failed: ${String(e.message || e)}`);
+  }
+}
+
+/** Defender status (read-only) + gated quick scan, and
+ * Windows Update status (read-only pending list). Fixed
+ * scripts only; user/search text never enters them. Scan
+ * and update-install are dangerous/gated; status checks
+ * run without permission and change nothing. */
+const DEFENDER_STATUS_SCRIPT =
+  "$s=Get-MpComputerStatus -ErrorAction Stop; " +
+  "Write-Output ('ANTIVIRUS='+$s.AntivirusEnabled); " +
+  "Write-Output ('REALTIME='+$s.RealTimeProtectionEnabled); " +
+  "Write-Output ('SERVICE='+$s.AMServiceEnabled); " +
+  "Write-Output ('SIGNATURE_UPDATED='+$s.AntivirusSignatureLastUpdated); " +
+  "Write-Output ('SIGNATURE_VERSION='+$s.AntivirusSignatureVersion); " +
+  "Write-Output ('QUICK_SCAN_END='+$s.QuickScanEndTime); " +
+  "Write-Output ('FULL_SCAN_END='+$s.FullScanEndTime)";
+const DEFENDER_SCAN_SCRIPT =
+  "Start-MpScan -ScanType QuickScan -ErrorAction Stop; 'SCAN done'";
+const WINDOWS_UPDATE_STATUS_SCRIPT =
+  "$session=New-Object -ComObject Microsoft.Update.Session; " +
+  "$searcher=$session.CreateUpdateSearcher(); " +
+  "$result=$searcher.Search('IsInstalled=0 and IsHidden=0'); " +
+  "Write-Output ('PENDING='+$result.Updates.Count); " +
+  "$result.Updates | Select-Object -First 10 | ForEach-Object { Write-Output ('TITLE='+$_.Title) }; " +
+  "$info=New-Object -ComObject Microsoft.Update.SystemInfo; " +
+  "Write-Output ('REBOOT_REQUIRED='+$info.RebootRequired)";
+function parseKeyValueLines(stdout) {
+  const out = {};
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    const i = line.indexOf("=");
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+function parseDefenderStatus(stdout) {
+  const kv = parseKeyValueLines(stdout);
+  if (!("ANTIVIRUS" in kv) && !("REALTIME" in kv)) return null;
+  const bool = (v) => /^(true|1)$/i.test(String(v || ""));
+  return { antivirus: bool(kv.ANTIVIRUS), realtime: bool(kv.REALTIME),
+    service: bool(kv.SERVICE),
+    signatureUpdated: kv.SIGNATURE_UPDATED || "",
+    signatureVersion: kv.SIGNATURE_VERSION || "",
+    quickScanEnd: kv.QUICK_SCAN_END || "",
+    fullScanEnd: kv.FULL_SCAN_END || "" };
+}
+function defenderStatusMessage(status) {
+  const lines = [
+    `Windows Defender antivirus: ${status.antivirus ? "on" : "OFF"}`,
+    `Real-time protection: ${status.realtime ? "on" : "OFF"}`,
+  ];
+  if (status.signatureUpdated)
+    lines.push(`Virus definitions updated: ${status.signatureUpdated}${status.signatureVersion ? ` (version ${status.signatureVersion})` : ""}`);
+  if (status.quickScanEnd) lines.push(`Last quick scan finished: ${status.quickScanEnd}`);
+  if (status.fullScanEnd) lines.push(`Last full scan finished: ${status.fullScanEnd}`);
+  if (!status.antivirus || !status.realtime)
+    lines.push("Protection is not fully on — open Windows Security to turn it back on. I changed nothing.");
+  else lines.push("Protection is on. This was a read-only check; nothing was changed or scanned.");
+  return lines.join("\n");
+}
+function parseWindowsUpdateStatus(stdout) {
+  const kv = parseKeyValueLines(stdout);
+  if (!("PENDING" in kv) || !/^\d+$/.test(kv.PENDING)) return null;
+  const titles = String(stdout || "").split(/\r?\n/)
+    .filter((l) => l.startsWith("TITLE="))
+    .map((l) => l.slice(6).trim()).filter(Boolean).slice(0, 10);
+  return { pending: Number(kv.PENDING), titles,
+    rebootRequired: /^(true|1)$/i.test(kv.REBOOT_REQUIRED || "") };
+}
+function windowsUpdateStatusMessage(status) {
+  if (!status.pending)
+    return `Windows Update: no pending updates found — this PC is up to date as of this check.${status.rebootRequired ? " A restart is still required to finish an earlier update." : ""} Read-only check; nothing was installed.`;
+  const lines = [`Windows Update: ${status.pending} update(s) pending:`];
+  status.titles.forEach((title, i) => lines.push(`${i + 1}. ${title}`));
+  if (status.pending > status.titles.length)
+    lines.push(`…and ${status.pending - status.titles.length} more.`);
+  if (status.rebootRequired) lines.push("A restart is required to finish an earlier update.");
+  lines.push("Read-only check; nothing was installed. Installing updates needs your permission first.");
+  return lines.join("\n");
+}
+function isDefenderRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(how|kaise|kese|kya hai|what is)\b/.test(t)) return null;
+  const named = /\b(defender|antivirus|anti-virus|virus protection|windows security)\b/.test(t);
+  if (/\b(scan)\b/.test(t) && (named || /\bvirus\b/.test(t)))
+    return "defender-scan";
+  if (named && /\b(status|check|on hai|off hai|enabled|protection|batao|dikhao|hai kya|theek hai)\b/.test(t))
+    return "defender-status";
+  return null;
+}
+function isWindowsUpdateRequest(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(how|kaise|kese|kya hai|what is)\b/.test(t)) return null;
+  if (!/\b(windows update|windows updates|updates?)\b/.test(t)) return null;
+  if (/\bsettings\b/.test(t) && /\b(kholo|open|dikhao|show)\b/.test(t)
+      && !/\b(pending|status|check|available|hai kya)\b/.test(t)) return null;
+  if (/\b(install|update karo|update kar do|lagao)\b/.test(t)
+      && !/\b(check|status|pending|available|hai kya|dikhao|batao)\b/.test(t))
+    return "windows-update-install";
+  if (/\b(status|check|pending|available|hai kya|dikhao|batao|update hai|updates hain)\b/.test(t)
+      && /\b(windows|pc|computer|laptop|update|updates)\b/.test(t))
+    return "windows-update-status";
+  return null;
+}
+
+
 /** Classify a PC request into a safe operation. */
 function classifyPcTask(request) {
   const t = String(request || "").toLowerCase();
@@ -1112,6 +1975,51 @@ function classifyPcTask(request) {
       return { op: "startup-disable", dangerous: true, label: "Turn off a startup app" };
     return { op: "startup-apps", label: "Check startup apps and safe-to-turn-off advice" };
   }
+  // Defender / Windows Update: status is read-only, scan
+  // and install are dangerous/gated (P2 item 9).
+  const defenderOp = isDefenderRequest(t);
+  if (defenderOp === "defender-scan")
+    return { op: "defender-scan", dangerous: true, label: "Run a Windows Defender quick scan" };
+  if (defenderOp === "defender-status")
+    return { op: "defender-status", label: "Check Windows Defender status" };
+  const updateOp = isWindowsUpdateRequest(t);
+  if (updateOp === "windows-update-install")
+    return { op: "windows-update-install", dangerous: true, label: "Install Windows updates" };
+  if (updateOp === "windows-update-status")
+    return { op: "windows-update-status", label: "Check Windows Update status" };
+  // Diagnostic complaints are read-only checks, never the
+  // mutating verb they happen to mention (out-of-box
+  // 2026-12-18: "apps open very slowly after sleep, speed
+  // that up" became open-app; "my files take forever to
+  // copy to USB, find the reason" became a complete file
+  // copy with a garbage source). An explicit order with a
+  // real named source+destination still runs below.
+  if (/\b(apps?|programs?) open (very )?slowly\b/.test(t)
+      || /\b(open|opening|launch|start) (very )?slowly\b/.test(t)
+      || /\bwhich (app|program) is (eating|using) (all )?(my )?(memory|ram|cpu)\b/.test(t)
+      || /\b(eating|using) all my (memory|ram|cpu)\b/.test(t))
+    return { op: "top-processes", label: "Show top processes" };
+  const descriptiveFileComplaint =
+    /\b(take|takes|taking) forever\b/.test(t)
+    || /\b(find the reason|why is it|why does it|so slow|very slow|too slow)\b/.test(t);
+  // File create/rename/copy/move + ZIP: user's own order
+  // only, every write permission-gated. An incomplete order
+  // (no name/source/destination) is NOT gated — the run
+  // asks for the exact path and changes nothing, instead of
+  // showing a permission card for a guessed location.
+  const fileOp = parseFileOpRequest(request);
+  // A complaint about copying is not an order to copy: leave
+  // it unknown so hidden backend search learns the method
+  // instead of executing a guessed copy.
+  if (fileOp && descriptiveFileComplaint
+      && !/\b(copy|move|rename) [a-z0-9._-]+\.[a-z0-9]{2,5}\b/.test(t))
+    return { op: "unknown", label: "PC task" };
+  if (fileOp && fileOp.negated)
+    return { op: "refuse", reason: "You said not to do that file operation, so I changed nothing." };
+  if (fileOp)
+    return { op: `file-${fileOp.action}`, fileOp,
+      dangerous: fileOp.complete,
+      label: `${FILE_OP_LABELS[fileOp.action]}${fileOp.source ? `: ${fileOp.source}` : ""}${fileOp.destination ? ` → ${fileOp.destination}` : ""}` };
   if (/\b(delete|hatao|remove|erase)\b/.test(t) && /\b(files?|folders?|photos?|tasveer|documents?)\b/.test(t))
     return { op: "delete-file", dangerous: true, label: "Delete a file (Recycle Bin/trash, restorable)" };
   if (/\b(install|uninstall)\b/.test(t)) return { op: "install", dangerous: true, label: "Install/uninstall a program" };
@@ -1722,7 +2630,9 @@ async function runPcTask(request, deps = {}) {
         "wifi-info": "Check Wi-Fi signal and channel",
         "ip-info": "Check this PC's IP address",
         "battery-health": "Check battery health",
-        "hardware-info": "Check Windows 11 readiness" }[learnedHintOp(deps.recoveryHint, request)] : null;
+        "hardware-info": "Check Windows 11 readiness",
+        "defender-status": "Check Windows Defender status",
+        "windows-update-status": "Check Windows Update status" }[learnedHintOp(deps.recoveryHint, request)] : null;
   const label = learnedLabel || task0.label || "PC task";
   emit({ id, type: "start", label, command: label });
   if (typeof deps.onEvent === "function") { /* host may mirror */ }
@@ -1751,7 +2661,18 @@ async function runPcTaskInner(request, deps = {}) {
         "wifi-info": "Check Wi-Fi signal and channel",
         "ip-info": "Check this PC's IP address",
         "battery-health": "Check battery health",
-        "hardware-info": "Check PC hardware readiness" }[learnedOp] || "PC task" };
+        "hardware-info": "Check PC hardware readiness",
+        "defender-status": "Check Windows Defender status",
+        "windows-update-status": "Check Windows Update status" }[learnedOp] || "PC task" };
+  // Host may pass an exact structured file operation
+  // (deps.fileOp, host-only like deps.approved — a plan or
+  // page text cannot set it). It is still dangerous/gated
+  // and containment/overwrite rules still apply in full.
+  if (deps.fileOp && FILE_OP_ACTIONS.includes(deps.fileOp.action)
+      && task.op !== "refuse")
+    task = { op: `file-${deps.fileOp.action}`,
+      fileOp: { complete: Boolean(deps.fileOp.source), ...deps.fileOp },
+      dangerous: true, label: FILE_OP_LABELS[deps.fileOp.action] };
   const urdu = false;
   const say = (en, ur) => en;
   if (task.op === "refuse") return { ok: false, message: task.reason, verification: { verified: true, evidence: "refused before any command ran" } };
@@ -1765,6 +2686,89 @@ async function runPcTaskInner(request, deps = {}) {
   let result;
   try {
     switch (task.op) {
+      case "file-create":
+      case "file-rename":
+      case "file-copy":
+      case "file-move":
+      case "file-zip-create":
+      case "file-zip-extract": {
+        const parsed = task.fileOp || parseFileOpRequest(request);
+        if (!parsed || !parsed.complete) {
+          const missing = !parsed ? "the exact file/folder"
+            : parsed.missing === "name" ? "the exact name"
+            : parsed.missing === "destination" ? "the exact destination"
+            : "the exact source file/folder";
+          result = { ok: false, askUser: true,
+            message: `Tell me ${missing} (for example: "create folder Projects on Desktop", "copy Downloads/report.pdf to Documents", "zip Downloads/Projects") and I will do it after your permission. Nothing was changed.`,
+            verification: { verified: true,
+              evidence: "incomplete file order; asked for exact path, nothing changed" } };
+          break;
+        }
+        result = executeFileOp(parsed, home, deps);
+        break;
+      }
+      case "defender-status": {
+        if (platform !== "win32") {
+          result = { ok: false, noRetry: true,
+            message: "Windows Defender status is Windows-only in Kelik right now.",
+            verification: { verified: false, evidence: "non-Windows platform" } };
+          break;
+        }
+        const r = await psLines(DEFENDER_STATUS_SCRIPT, 30000);
+        const status = parseDefenderStatus(r.stdout);
+        result = status
+          ? { ok: true, message: defenderStatusMessage(status), defender: status,
+              verification: { verified: true,
+                evidence: `read-only Get-MpComputerStatus; antivirus=${status.antivirus} realtime=${status.realtime} signatureUpdated=${status.signatureUpdated || "unread"}; nothing changed or scanned` } }
+          : { ok: false, noRetry: true,
+              message: "I could not read Windows Defender status on this PC (another antivirus may be managing protection), so I won't guess whether protection is on.",
+              verification: { verified: false, evidence: "Get-MpComputerStatus gave no usable fields" } };
+        break;
+      }
+      case "defender-scan": {
+        // Approved rerun only (dangerous gate above).
+        if (platform !== "win32") {
+          result = { ok: false, noRetry: true,
+            message: "Windows Defender scan is Windows-only in Kelik right now.",
+            verification: { verified: false, evidence: "non-Windows platform" } };
+          break;
+        }
+        const before = parseDefenderStatus((await psLines(DEFENDER_STATUS_SCRIPT, 30000)).stdout);
+        const scan = await psLines(DEFENDER_SCAN_SCRIPT, 240000);
+        const after = parseDefenderStatus((await psLines(DEFENDER_STATUS_SCRIPT, 30000)).stdout);
+        const verified = /SCAN done/.test(scan.stdout) && Boolean(after);
+        result = { ok: verified, partial: !verified && Boolean(after),
+          message: verified
+            ? `Windows Defender quick scan finished — verified.${after.quickScanEnd ? ` Last quick scan: ${after.quickScanEnd}.` : ""} ${defenderStatusMessage(after).split("\n")[0]}.`
+            : "The Defender quick scan did not confirm finishing, so I am not claiming it done. Check Windows Security for the scan state.",
+          defender: after,
+          verification: { verified,
+            evidence: `approved Start-MpScan QuickScan; scanOutput=${/SCAN done/.test(scan.stdout)} quickScanEnd before=${before ? before.quickScanEnd || "unread" : "unread"} after=${after ? after.quickScanEnd || "unread" : "unread"}` } };
+        break;
+      }
+      case "windows-update-status": {
+        if (platform !== "win32") {
+          result = { ok: false, noRetry: true,
+            message: "Windows Update status is Windows-only in Kelik right now.",
+            verification: { verified: false, evidence: "non-Windows platform" } };
+          break;
+        }
+        const r = await psLines(WINDOWS_UPDATE_STATUS_SCRIPT, 90000);
+        const status = parseWindowsUpdateStatus(r.stdout);
+        result = status
+          ? { ok: true, message: windowsUpdateStatusMessage(status), windowsUpdate: status,
+              verification: { verified: true,
+                evidence: `read-only Microsoft.Update.Session search (IsInstalled=0); pending=${status.pending} rebootRequired=${status.rebootRequired}; nothing installed` } }
+          : { ok: false, noRetry: true,
+              message: "I could not read Windows Update status on this PC, so I won't guess whether updates are pending.",
+              verification: { verified: false, evidence: "Microsoft.Update.Session search gave no usable result" } };
+        break;
+      }
+      case "windows-update-install":
+        result = { ok: false, handoff: task.op,
+          message: "Permission noted — installing Windows updates still needs the exact update confirmed in Windows Update settings before it runs, so I installed nothing.",
+          verification: { verified: false, evidence: "gated update install not auto-executed; nothing installed" } };
+        break;
       case "downloads-space": {
         const found = downloadsSpace(home, deps.now);
         if (!found.exists) {
@@ -2343,4 +3347,4 @@ async function runPcTaskInner(request, deps = {}) {
   return { ...result, op: task.op, log: commandLog().slice(-5) };
 }
 
-module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage, isStartupAppsRequest, startupAdviceFor, parseStartupLines, startupAppsMessage, STARTUP_APPS_SCRIPT, isDownloadsSpaceRequest, downloadsCategoryFor, downloadsSpace, downloadsSpaceMessage };
+module.exports = { brightnessActionFrom, settingsPageFrom, classifyPcTask, runPcTask, commandLog, appNameFrom, humanBytes, terminalEvents, onTerminalEvent, largestFiles, fileLimitFrom, isGpuRequest, isWifiRequest, isIpRequest, isBatteryRequest, parseBatteryReport, batteryMessage, learnedHintOp, volumeActionFrom, parseDxdiagReport, gpuMessage, parseNetshInterfaces, wifiMessage, wantsOnlinePart, onlineQueryFor, crowdedText, isOldestFilesRequest, wantsArchiveAdvice, oldestFiles, oldestMessage, archiveAdviceFor, hardwareInfo, hardwareMessage, parseHardwareLines, HW_SCRIPTS, isUnusedAppsRequest, unusedMonthsFrom, parseUnusedAppsLines, classifyUnusedApps, unusedAppsMessage, UNUSED_APPS_SCRIPTS, isDuplicateFilesRequest, duplicateDeleteOrder, duplicateFiles, duplicateMessage, isStartupAppsRequest, startupAdviceFor, parseStartupLines, startupAppsMessage, STARTUP_APPS_SCRIPT, isDownloadsSpaceRequest, downloadsCategoryFor, downloadsSpace, downloadsSpaceMessage, parseFileOpRequest, executeFileOp, resolveUserPath, resolveSourcePath, containedInHome, buildZipBuffer, readZipBuffer, crc32, FILE_OP_ACTIONS, isDefenderRequest, isWindowsUpdateRequest, parseDefenderStatus, defenderStatusMessage, parseWindowsUpdateStatus, windowsUpdateStatusMessage, DEFENDER_STATUS_SCRIPT, DEFENDER_SCAN_SCRIPT, WINDOWS_UPDATE_STATUS_SCRIPT };

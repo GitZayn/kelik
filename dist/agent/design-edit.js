@@ -69,6 +69,21 @@ export function parseDesignEditCommand(rawIn) {
         || /\b(make|design)\s+(a|an|the)?\s*(dark|light|blue|green|red|modern|new)?\s*(website|site|page)\s+(for|ki|ke liye)\b/.test(t);
     if (creating && !/\b(badlo|change|add|hero)\b/.test(t))
         return null;
+    // Personal statements are memory, not edits: "my favourite
+    // colour is green" states a preference — only a change verb
+    // or website context makes a colour line an edit (QA 3.20.80).
+    if (/\bfavou?rite\b/.test(t)
+        && !/\b(change|badlo|karo|kar do|make|set|website|site|design|theme|button|background)\b/.test(t))
+        return null;
+    // System modes are PC settings, not website mode: "turn on
+    // dark mode in windows", "airplane mode on karo" — unless a
+    // website/site is named as the thing to change.
+    if (/\b(airplane|flight|silent|do not disturb) mode\b/.test(t))
+        return null;
+    if (/\b(dark|light) mode\b/.test(t)
+        && /\b(windows|pc|computer|system|laptop|phone|turn on|turn off|switch on|switch off)\b/.test(t)
+        && !/\b(website|site|page|design|theme)\b/.test(t))
+        return null;
     // Undo — "undo karo", "wapas kar do", "undo that change".
     if (/\b(undo|wapas kar do|wapas karo|pehle jaisa kar do)\b/.test(t)
         && !/\blight\b/.test(t))
