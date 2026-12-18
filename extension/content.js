@@ -397,7 +397,7 @@
         return r.width > 0 && r.height > 0 && !isHiddenStyle(el, window);
       };
       var skipBtn = document.querySelector(
-        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']");
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[class*='skip-ad'], [class*='ytp-ad-skip'] button, .videoAdUiSkipButton, button[aria-label='Skip ad' i], button[aria-label='Skip Ads' i]");
       var skipVisible = visEl(skipBtn)
         && !(skipBtn.disabled || skipBtn.getAttribute("aria-disabled") === "true");
       var adText = "";
@@ -595,14 +595,14 @@
     }
   }, 1000);
 
-  function glideTo(x, y, label) {
+  function glideTo(x, y, label, durationMs) {
     return new Promise((resolve) => {
       ensureCursor();
       if (cursorTag) cursorTag.textContent = label ? `Kelik: ${label}` : "Kelik";
       const from = { ...cursorPos };
       const start = Date.now();
       const dist = Math.hypot(x - from.x, y - from.y);
-      const duration = 1100;
+      const duration = durationMs || 1100;
       // Timer, not rAF: Chrome pauses rAF when its window is
       // behind the Kelik app, which froze the mouse mid-glide.
       const step = () => {
@@ -667,7 +667,7 @@
     // "Skip ad" never matched it, ad never skipped).
     if (/^skip( ad| ads)?$/.test(want)) {
       const btn = [...document.querySelectorAll(
-        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, button[class*='skip-ad']")]
+        ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[class*='skip-ad'], [class*='ytp-ad-skip'] button, .videoAdUiSkipButton, button[aria-label='Skip ad' i], button[aria-label='Skip Ads' i]")]
         .filter(visible)
         .find((b) => !b.disabled && b.getAttribute("aria-disabled") !== "true"
           && !/^skip in/i.test(String(b.innerText || "").trim()));
@@ -949,12 +949,300 @@
       cursorVisible: Boolean(cursorHost && document.documentElement.contains(cursorHost)) };
   }
 
+
+  // --- YouTube ad skip (Zain PC: "ad abhi bhi skip nhi kar
+  // paa raha"). Root causes fixed here: (1) one instant try —
+  // saying "skip" during the countdown found no enabled
+  // button and gave up; now we WAIT for the button (poll).
+  // (2) synthetic el.click() can be ignored by the player;
+  // the background worker sends a TRUSTED CDP mouse click at
+  // the coords reported here, with synthetic + keyboard
+  // (focus + Enter/Space) as varied fallbacks. (3) success
+  // is verified from the player state (ad-showing gone),
+  // never from the click alone. Only YouTube's own Skip
+  // button is clicked — no adblock bypass, no seeking.
+  const SKIP_SELECTORS = ".ytp-skip-ad-button, .ytp-ad-skip-button, "
+    + ".ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, "
+    + ".ytp-ad-skip-button-container button, button[class*='skip-ad'], "
+    + "[class*='ytp-ad-skip'] button, .videoAdUiSkipButton, "
+    + "button[aria-label='Skip ad' i], button[aria-label='Skip Ads' i], "
+    + "[role='button'][aria-label='Skip ad' i]";
+  function skipAdState() {
+    const player = document.querySelector("#movie_player, .html5-video-player");
+    const pcls = player ? String(player.className || "") : "";
+    const adShowing = /\bad-(showing|interrupting)\b/.test(pcls);
+    const cands = [...document.querySelectorAll(SKIP_SELECTORS)];
+    // Text/aria scan inside the player as a last selector net.
+    if (player) {
+      for (const el of player.querySelectorAll("button, [role='button']")) {
+        const t = norm(el.getAttribute("aria-label") || el.innerText || "");
+        if (/^skip( ad| ads)?$/.test(t) && !cands.includes(el)) cands.push(el);
+      }
+    }
+    const usable = cands.filter((b) => visible(b)
+      && !b.disabled && b.getAttribute("aria-disabled") !== "true"
+      && !/^skip in/i.test(String(b.innerText || "").trim()));
+    // Real button first, then smallest box — never the wrapper.
+    usable.sort((a, b) => {
+      const rank = (e) => (e.tagName === "BUTTON" ? 0 : 1);
+      const area = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+      return rank(a) - rank(b) || area(a) - area(b);
+    });
+    const btn = usable[0] || null;
+    let countdown = null;
+    const cdEls = document.querySelectorAll(
+      ".ytp-ad-preview-text, .ytp-ad-text, .ytp-ad-duration-remaining, .ytp-skip-ad-button, .ytp-ad-skip-button");
+    for (const el of cdEls) {
+      const m = String(el.innerText || el.textContent || "")
+        .match(/(?:skip (?:ads? )?in|video will begin in|ad ends in) (\d{1,2})/i);
+      if (m) { countdown = Number(m[1]); break; }
+    }
+    const vid = document.querySelector("video");
+    return { adShowing, btn, countdown,
+      overlayClose: [...document.querySelectorAll(
+        ".ytp-ad-overlay-close-button, .ytp-ad-overlay-close-container button")]
+        .find((b) => visible(b)) || null,
+      videoPaused: vid ? Boolean(vid.paused) : null,
+      videoTime: vid && isFinite(vid.currentTime) ? vid.currentTime : null };
+  }
+  async function skipAdLocate(cmd) {
+    const waitMs = Math.max(0, Math.min(45000, Number(cmd.waitMs) || 0));
+    const deadline = Date.now() + waitMs;
+    let sawAd = false;
+    for (;;) {
+      if (window.__kelikStop || window.__kelikUserControl) {
+        window.__kelikStop = false;
+        return { ok: false, stopped: true, adShowing: sawAd };
+      }
+      const st = skipAdState();
+      if (st.adShowing || st.btn || st.countdown != null) sawAd = true;
+      if (st.btn && st.countdown == null) {
+        const r = st.btn.getBoundingClientRect();
+        await glideTo(r.left + r.width / 2 - 4, r.top + r.height / 2 - 4, "Skip ad", 350);
+        const r2 = st.btn.getBoundingClientRect(); // player may shift
+        return { ok: true, found: true, adShowing: true,
+          x: Math.round(r2.left + r2.width / 2), y: Math.round(r2.top + r2.height / 2),
+          label: String(st.btn.innerText || st.btn.getAttribute("aria-label") || "Skip").trim().slice(0, 40) };
+      }
+      if (sawAd && !st.adShowing && !st.btn && st.countdown == null)
+        return { ok: true, found: false, adShowing: false, ended: true,
+          videoPaused: st.videoPaused, videoTime: st.videoTime };
+      if (Date.now() >= deadline)
+        return { ok: false, found: false, adShowing: sawAd,
+          countdown: st.countdown, noAd: !sawAd,
+          videoPaused: st.videoPaused, videoTime: st.videoTime,
+          error: sawAd ? "Ad is showing but no Skip button appeared yet."
+            : "No ad is showing on this page." };
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  async function skipAdClickSynthetic() {
+    const st = skipAdState();
+    const btn = st.btn || st.overlayClose;
+    if (!btn) return { ok: false, found: false, adShowing: st.adShowing };
+    const r = btn.getBoundingClientRect();
+    await glideTo(r.left + r.width / 2 - 4, r.top + r.height / 2 - 4, "Skip ad", 350);
+    try { btn.focus && btn.focus(); } catch {}
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    const target = hit && (btn.contains(hit) || hit === btn) ? hit : btn;
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      try { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true,
+        clientX: cx, clientY: cy, view: window })); } catch {}
+    }
+    try { target.click && target.click(); } catch {}
+    if (target !== btn) { try { btn.click(); } catch {} }
+    await new Promise((r2) => setTimeout(r2, 900));
+    const after = skipAdState();
+    return { ok: !after.adShowing, clicked: true, verified: !after.adShowing,
+      adShowing: after.adShowing, method: "synthetic" };
+  }
+  function skipAdFocus() {
+    const st = skipAdState();
+    if (!st.btn) return { ok: false, found: false, adShowing: st.adShowing };
+    try { st.btn.focus(); } catch {}
+    return { ok: document.activeElement === st.btn, found: true,
+      focused: document.activeElement === st.btn, adShowing: st.adShowing };
+  }
+
+  // --- Continuous reels watch (Zain PC TikTok: "show me reels
+  // until i stop you scroll after one video ends"). The desktop
+  // loop (desktop/reels-watch.cjs) drives these commands: read
+  // the active video, open the feed from a grid, advance only
+  // when a video ends, verify a different video is playing.
+  // Mirrors the Kelik Browser page helpers in reels-watch.cjs.
+  function reelsState() {
+    const hash = (s) => { let h = 0; s = String(s || "");
+      for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+      return String(h); };
+    const vids = [];
+    for (const v of document.querySelectorAll("video")) {
+      const r = v.getBoundingClientRect();
+      if (r.width < 80 || r.height < 80) continue;
+      if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) continue;
+      const visH = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+      const visW = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+      if (visH < r.height * 0.4 || visW < r.width * 0.4) continue;
+      vids.push({ v, r, area: visW * visH,
+        centreDist: Math.abs((r.top + r.height / 2) - innerHeight / 2) });
+    }
+    vids.sort((a, b) => {
+      const pa = a.v.paused ? 0 : 1, pb = b.v.paused ? 0 : 1;
+      if (pa !== pb) return pb - pa;
+      if (Math.abs(a.area - b.area) > innerWidth * innerHeight * 0.05) return b.area - a.area;
+      return a.centreDist - b.centreDist;
+    });
+    const path = location.pathname || "/";
+    const feedPath = /\/(foryou|following|video|reels?|shorts|explore\/video)\b/i.test(path)
+      || (path === "/" && /tiktok|instagram/.test(location.hostname));
+    if (!vids.length) return { found: false, url: location.href,
+      title: document.title, videoCount: 0, feed: Boolean(feedPath) };
+    const { v, r } = vids[0];
+    const big = r.height >= innerHeight * 0.55 && r.width >= innerWidth * 0.3;
+    const link = v.closest ? v.closest("a[href]") : null;
+    return { found: true, url: location.href, title: document.title,
+      videoCount: vids.length, grid: Boolean(!big && vids.length > 2),
+      feed: Boolean(feedPath || big),
+      key: hash(String(v.currentSrc || v.src || "").split("?")[0]) + ":"
+        + hash(link ? link.href : "") + ":" + Math.round(v.duration || 0),
+      currentTime: Number(v.currentTime || 0),
+      duration: Number.isFinite(v.duration) ? Number(v.duration) : 0,
+      paused: Boolean(v.paused), ended: Boolean(v.ended), loop: Boolean(v.loop),
+      x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+      width: Math.round(r.width), height: Math.round(r.height) };
+  }
+  async function reelsOpenFirst() {
+    const state = reelsState();
+    if (state.found && state.feed && !state.grid)
+      return { ok: true, alreadyFeed: true, state };
+    let target = null;
+    for (const el of document.querySelectorAll(
+      "a[href*='/video/'], a[href*='/reel/'], a[href*='/shorts/'], [data-e2e='recommend-list-item-container'], [data-e2e='explore-item']")) {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 60 && r.height >= 60 && r.bottom > 0 && r.top < innerHeight) { target = el; break; }
+    }
+    if (!target) {
+      for (const v of document.querySelectorAll("video")) {
+        const r = v.getBoundingClientRect();
+        if (r.width >= 80 && r.height >= 80 && r.bottom > 0 && r.top < innerHeight) {
+          target = (v.closest && v.closest("a[href]")) || v.parentElement || v;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      for (const el of document.querySelectorAll("a, button, [role='button']")) {
+        const label = String(el.getAttribute("aria-label") || el.innerText || "").trim();
+        if (/^(for you|reels|shorts)$/i.test(label)) { target = el; break; }
+      }
+    }
+    if (!target) return { ok: false, error: "no video card or feed entry found", state };
+    target.scrollIntoView({ block: "center", inline: "center" });
+    await new Promise((res) => setTimeout(res, 300));
+    const rect = target.getBoundingClientRect();
+    await glideTo(rect.left + rect.width / 2 - 4, rect.top + rect.height / 2 - 4, "open reel", 500);
+    try { target.focus && target.focus(); } catch {}
+    target.click();
+    await new Promise((res) => setTimeout(res, 1200));
+    const after = reelsState();
+    return { ok: Boolean(after.found), clicked: true, state: after };
+  }
+  async function reelsNext(attempt) {
+    const before = reelsState();
+    const cx = before.found ? before.x : Math.round(innerWidth / 2);
+    const cy = before.found ? before.y : Math.round(innerHeight / 2);
+    await glideTo(cx - 4, cy - 4, "next reel", 400);
+    let route = ["next-button", "arrow-down", "feed-scroll", "wheel"][Math.min(attempt || 0, 3)];
+    let acted = false;
+    if (route === "next-button") {
+      for (const btn of document.querySelectorAll(
+        "button[aria-label='Next video' i], button[aria-label='Next' i], [data-e2e='arrow-right'], [data-e2e='browse-next'], button[class*='next' i][aria-label]")) {
+        const r = btn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && !btn.disabled) {
+          try { btn.focus && btn.focus(); } catch {}
+          btn.click();
+          acted = true;
+          break;
+        }
+      }
+      if (!acted) route = "arrow-down";
+    }
+    if (route === "arrow-down") {
+      const el = document.elementFromPoint(cx, cy) || document.body;
+      const opts = { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40,
+        bubbles: true, cancelable: true };
+      el.dispatchEvent(new KeyboardEvent("keydown", opts));
+      document.dispatchEvent(new KeyboardEvent("keydown", opts));
+      document.dispatchEvent(new KeyboardEvent("keyup", opts));
+      acted = true;
+    } else if (route === "feed-scroll") {
+      let scroller = null;
+      for (const v of document.querySelectorAll("video")) {
+        let el = v.parentElement;
+        while (el && el !== document.body) {
+          if (el.scrollHeight - el.clientHeight > 80
+            && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) { scroller = el; break; }
+          el = el.parentElement;
+        }
+        if (scroller) break;
+      }
+      if (scroller) scroller.scrollBy(0, scroller.clientHeight);
+      else window.scrollBy(0, innerHeight);
+      acted = true;
+    } else if (route === "wheel") {
+      const el = document.elementFromPoint(cx, cy) || document.body;
+      el.dispatchEvent(new WheelEvent("wheel",
+        { deltaY: Math.round(innerHeight * 0.9), bubbles: true, cancelable: true,
+          clientX: cx, clientY: cy }));
+      window.scrollBy(0, innerHeight);
+      acted = true;
+    }
+    await new Promise((res) => setTimeout(res, 900));
+    let after = reelsState();
+    if (after.found && after.paused && !after.ended) {
+      await reelsPlay();
+      after = reelsState();
+    }
+    return { ok: acted, route, beforeKey: before.key || "", afterKey: after.key || "",
+      changed: Boolean(before.key && after.key && before.key !== after.key), state: after };
+  }
+  async function reelsPlay() {
+    const state = reelsState();
+    if (!state.found) return { ok: false, error: "no video", state };
+    if (!state.paused && !state.ended) return { ok: true, alreadyPlaying: true, state };
+    for (const v of document.querySelectorAll("video")) {
+      const r = v.getBoundingClientRect();
+      if (Math.abs((r.left + r.width / 2) - state.x) < 4
+        && Math.abs((r.top + r.height / 2) - state.y) < 4) {
+        try { await v.play(); } catch {}
+        break;
+      }
+    }
+    await new Promise((res) => setTimeout(res, 350));
+    const after = reelsState();
+    return { ok: Boolean(after.found && !after.paused), state: after };
+  }
+
   async function handleInner(cmd) {
     if (cmd.type === "stop-task") {
       window.__kelikStop = true;
       return { ok: true, stopped: true };
     }
     switch (cmd.type) {
+      case "skip-ad-locate":
+        return skipAdLocate(cmd);
+      case "skip-ad-click":
+        return skipAdClickSynthetic();
+      case "skip-ad-focus":
+        return skipAdFocus();
+      case "reels-state":
+        return { ok: true, state: reelsState() };
+      case "reels-open":
+        return reelsOpenFirst();
+      case "reels-next":
+        return reelsNext(cmd.attempt);
+      case "reels-play":
+        return reelsPlay();
       case "media-control": {
         const v = document.querySelector("video");
         if (!v) return { ok: false, verified: false, found: false,

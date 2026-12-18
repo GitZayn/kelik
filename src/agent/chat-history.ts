@@ -48,7 +48,7 @@ export class ChatHistoryStore {
   private save(): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = this.file + ".tmp";
-    writeFileSync(tmp, JSON.stringify({ chats: this.chats }, null, 2));
+    writeFileSync(tmp, JSON.stringify({ chats: this.chats }, null, 2), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
 

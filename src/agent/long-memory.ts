@@ -252,13 +252,13 @@ export function applyDurableFacts(
   return { state: { ...state, consent: true, retentionDays: normalizeRetentionDays(state.retentionDays), items: items.slice(-500) }, facts, changed: true };
 }
 
-const urduLike = (t: string) => /\b(mera|meri|mujhe|kya|hai|yaad|bhool|naam)\b/i.test(t);
+const urduLike = false;
 
 /** Deterministic recall/forget replies from long memory, or null. */
 export function recallDurableMemory(state: LongMemoryState, raw: string): { reply: string; nextState?: LongMemoryState } | null {
   const t = String(raw ?? "").trim();
   const clean = normalizeLongMemory(state);
-  const urdu = urduLike(t);
+  const urdu = false;
   const forget = /\b(?:bhool jao|forget)(?:\s+ke|\s+that)?\s+(.+)$/i.exec(t) ?? /\b(.+?)\s+bhool jao$/i.exec(t);
   // "forget it, open YouTube" is a dismissal + action, not a
   // memory delete — never swallow the action clause.
@@ -271,17 +271,34 @@ export function recallDurableMemory(state: LongMemoryState, raw: string): { repl
     }
     return { reply: urdu ? "Ye meri memory mein tha hi nahi." : "That was not in my memory." };
   }
-  if (!clean.consent) return null;
+  // Personal recall NEVER falls through to web search / skill
+  // saving (Zain PC 3.20.76: "whats my name?" — no apostrophe —
+  // missed the old what(?:'s| is) pattern, and consent-off
+  // returned null, so Kelik searched the web and saved a skill).
+  // No-apostrophe spellings count; consent off still answers
+  // honestly instead of returning null.
   const byKey = (k: string) => clean.items.find((i) => i.key === k);
-  if (/\b(mera naam kya hai|what(?:'s| is) my name|do you know my name)\b/i.test(t)) {
-    const n = byKey("name");
-    return { reply: n ? (urdu ? `Tumhara naam ${n.text.replace(/^User's name is /, "")} hai.` : `Your name is ${n.text.replace(/^User's name is /, "")}.`)
-      : (urdu ? "Tum ne abhi apna naam bataya nahi. Bata do, yaad rakh lunga." : "You have not told me your name yet. Tell me and I will remember it.") };
+  const valueOf = (k: string, label: string) => {
+    const item = byKey(k) ?? clean.items.find((i) => new RegExp(`^(?:User's ${label} is|my ${label} is)\\s+`, "i").test(i.text));
+    return item ? item.text.replace(new RegExp(`^(?:User's ${label} is|my ${label} is)\\s+`, "i"), "").replace(/[.!?]+$/, "").trim() : "";
+  };
+  if (/\b(mera naam kya hai|what'?s my name|whats my name|what is my name|do you (?:know|remember) my name|tell me my name)\b/i.test(t)) {
+    const name = valueOf("name", "name");
+    if (name && clean.consent) return { reply: `Your name is ${name}.` };
+    if (name) return { reply: "Long-term memory is off, so I am not using what was saved. Turn it on in Settings and ask me again." };
+    return { reply: "You have not told me your name yet. Tell me and I will remember it." };
   }
-  if (/\b(mera business kya hai|what(?:'s| is) my business|meri company kya hai)\b/i.test(t)) {
-    const b = byKey("business");
-    return { reply: b ? (urdu ? `Tumhara business ${b.text.replace(/^User's business is /, "")} hai.` : `Your business is ${b.text.replace(/^User's business is /, "")}.`)
-      : (urdu ? "Tum ne business ka naam bataya nahi." : "You have not told me your business name yet.") };
+  if (/\b(mera business kya hai|what'?s my business|whats my business|what is my business|meri company kya hai)\b/i.test(t)) {
+    const business = valueOf("business", "business");
+    if (business && clean.consent) return { reply: `Your business is ${business}.` };
+    if (business) return { reply: "Long-term memory is off, so I am not using what was saved. Turn it on in Settings and ask me again." };
+    return { reply: "You have not told me your business name yet." };
+  }
+  if (!clean.consent) {
+    if (/\b(kya yaad hai|what do you remember|meri memory|show (?:my )?memories)\b/i.test(t)) {
+      return { reply: "Long-term memory is off, so I am not using anything saved. Turn it on in Settings to see it." };
+    }
+    return null;
   }
   if (/\b(kya yaad hai|what do you remember|meri memory|show (?:my )?memories)\b/i.test(t)) {
     if (!clean.items.length) return { reply: urdu ? "Abhi kuch yaad nahi hai." : "I do not remember anything yet." };

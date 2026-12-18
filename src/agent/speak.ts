@@ -273,8 +273,7 @@ export async function listVoices(options: SpeakOptions = {}): Promise<VoiceInfo[
 /** Default Azure neural voice for a language. */
 export function azureVoiceFor(language = "en-GB", chosen?: string): string {
   if (chosen && /^[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural$/.test(chosen.trim())) return chosen.trim();
-  if (/^ur/i.test(language)) return "ur-PK-UzmaNeural";
-  if (/^en-US/i.test(language)) return "en-US-AriaNeural";
+    if (/^en-US/i.test(language)) return "en-US-AriaNeural";
   if (/^hi/i.test(language)) return "hi-IN-SwaraNeural";
   return "en-GB-SoniaNeural";
 }

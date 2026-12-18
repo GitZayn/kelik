@@ -481,7 +481,7 @@ export function repeatedFailureAdvice(
   const count = history.filter((h) => normalizeLearned(h.heard) === key
     && h.ok === false && h.understood === kind).length;
   if (count !== 2) return null;
-  const urdu = /\b(karo|kholo|mein|likho|bhar|chalao)\b/i.test(heard);
+  const urdu = false;
   const byKind: Record<string, [string, string]> = {
     mouse: [
       `That click did not work twice, so I won't repeat it blindly. Which website is it on? Say "open YouTube" (or the site name) and then "click" again — or pair the Chrome extension in Settings so I can click in your own Chrome.`,

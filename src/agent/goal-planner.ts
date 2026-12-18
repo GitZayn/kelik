@@ -191,7 +191,7 @@ function unknownsFor(domain: GoalDomain, t: string, urdu: boolean): string[] {
 export function decomposeGoal(goal: string): GoalPlan {
   const text = String(goal ?? "").trim();
   const lower = text.toLowerCase();
-  const urdu = isRomanUrduGoal(text);
+  const urdu = false;
   const domain = detectDomain(lower);
   // "plan banao" is the ask itself, not a plan step.
   const clauses = splitClauses(text)
@@ -408,7 +408,7 @@ export function goalProgress(plan: GoalPlan): GoalProgress {
 
 /** Short human summary of the plan, English or Roman Urdu. */
 export function describePlan(plan: GoalPlan): string {
-  const urdu = isRomanUrduGoal(plan.goal);
+  const urdu = false;
   const lines = plan.subTasks.map((s, i) => {
     const mark = s.status === "done" ? "✓" : s.status === "blocked" ? "✗" : s.status === "ready" ? "→" : "·";
     return `${mark} ${i + 1}. ${s.title}`;

@@ -63,6 +63,14 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
       && has(/\b(banao|bana|create|build|make|hon|ho)\b/))
     return R("website-build", 0.9, "business website brief with pages/sections");
 
+  // Duplicate files on THIS PC + safe-delete advice (Zain PC
+  // 3.20.76: "duplicate files dhoondo, internet par dekho konsi
+  // delete karna safe hai" died generic): pc-terminal read-only
+  // hash scan, backend search hidden, never deletes on advice.
+  if (has(/\b(duplicate|duplicates|do do copies|ek jaisi files|same files|identical files)\b/)
+      && has(/\b(file|files|document|documents|tasveer|photo|photos|downloads|desktop|pictures|pc|computer)\b/)
+      && !has(/\b(google|youtube|website|browser|chrome)\b/))
+    return R("pc-terminal", 0.94, "duplicate files on this PC: terminal hash-scans read-only, backend search stays hidden, nothing deleted without permission");
   // PC terminal: files, programs, system, disk, settings.
   if (has(/\b(file|files|folder|document|documents|downloads|desktop par|tasveer|tasveeren|photos?|pictures?)\b/)
       && has(/\b(dhundo|dhund|find|search|list|dikhao|show|delete|hatao|kitni|kitne|size|purani|old|largest|biggest|sab se bari|sabse bari|konsi|kaun si|which)\b/)
@@ -109,11 +117,25 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
   if (has(/\b(konse|kaun se|which|running|chal rahe|chal rahay)\b.*\b(program|programs|apps?|process)\b/)
       || has(/\b(program|app)\b.*\b(band karo|close|kill|chal raha hai|running)\b/))
     return R("pc-terminal", 0.9, "programs on this PC");
+  // Write/compose in a named editor (Zain PC 3.20.76 poem in
+  // Notepad typed into Kelik): PC mouse/keyboard work in that
+  // app window, focus-verified — never chat/brain typing.
+  if (has(/\b(write|compose|create|type)\b/) && has(/\b(in|inside|into)\s+(the\s+|my\s+)?(notepad|wordpad|microsoft word|word|text editor)\b/))
+    return R("pc-mouse", 0.94, "write in a named editor app: focus that window, verify, then type there");
   if (has(/\b(notepad|calculator|paint|word|excel|powerpoint|settings|file explorer|task manager|control panel|terminal|powershell|cmd)\b/)
       && has(/\b(kholo|open|launch|start|band karo|close|chalao)\b/))
     return R("pc-terminal", 0.92, "installed PC app/settings: terminal launches it");
   if (has(/\b(install|uninstall)\b.*\b(app|program|software)\b/) || has(/\b(software|app|program)\b.*\b(install|uninstall)\b/))
     return R("pc-terminal", 0.9, "install/uninstall is PC terminal work (permission first)");
+  // Unused apps on THIS PC + online speed advice (Zain PC
+  // 3.20.76 out-of-box prompt gave up): pc-terminal read-only
+  // check, backend search hidden, never a close/uninstall.
+  if (has(/\b(apps?|programs?|software)\b/)
+      && (has(/\b(unused|not used|never used|use nahi|use nhi|istemaal nahi|chalai nahi|chalaya nahi|kholi nahi|last used)\b/)
+        || (has(/\b(mahine|mahina|months?|saal|years?)\b/)
+          && has(/\b(use|istemaal|chalai|chalaya|kholi|khola|open)\b/)
+          && has(/\b(nahi|nhi|not|never)\b/))))
+    return R("pc-terminal", 0.94, "unused apps on this PC: terminal reads installed apps + last-used evidence, backend search stays hidden, nothing disabled");
   if (has(/\b(brightness|roshni|screenshot|screen shot|installed apps|startup apps|printer|bluetooth devices|network adapters?|recycle bin|windows version|top processes|volume|awaz kam|awaz zyada)\b/)
       || (has(/\b(settings)\b/) && has(/\b(wifi|wi-fi|bluetooth|display|sound|apps|update|battery|privacy)\b/)))
     return R("pc-terminal", 0.93, "Windows capability intent: safe PC action/check, dangerous gated in pc-terminal");
@@ -156,6 +178,16 @@ export function routeDecision(raw: string, context: { chromeConnected?: boolean;
     return R(context.currentTab ? "chrome" : "kelik-browser", 0.85,
       "subscribe click on the open video page, never a search");
 
+  // Continuous reels watch (Zain PC: "show me reels until i
+  // stop you scroll after one video ends" on TikTok became a
+  // generic click): browser feed loop, Chrome only when named.
+  if (has(/\b(reels?|shorts|tik ?tok|videos?)\b/)
+      && (has(/\b(until|till|jab tak|keep|continue|continuously|lagatar)\b/)
+        || has(/\bafter (one|each|every|the) (video|reel|short)\b/)
+        || has(/\b(video|reel) (ends|khatam)\b/))
+      && has(/\b(show|watch|play|scroll\w*|chalao|dikhao|dekho|lagao|next|agla)\b/))
+    return R(has(/\bchrome\b/) ? "chrome" : "kelik-browser", 0.94,
+      "continuous reels watch loop: advance only when a video ends, until Stop");
   // Kelik Browser: public web, search, video, song, sites.
   if (has(/\b(youtube|song|gaana|gana|music|video|pasoori|chalao|lagao|play karo|sunao)\b/)
       && has(/\b(chalao|lagao|play|sunao|kholo|open|search|dhundo|badlo|change|next|dusra|agla)\b/))

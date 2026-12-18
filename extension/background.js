@@ -124,12 +124,57 @@ function notePress(tabId, x, y, holdMs = 10000) {
   const timer = setTimeout(() => { releasePress(tabId).catch(() => {}); }, holdMs);
   pressedTabs.set(tabId, { x, y, timer });
 }
+// Zain rule (2026-12-18): ONE "Kelik" tab group in Chrome,
+// reused for every task — never a new group per task/tab.
+// The canonical group id persists across MV3 worker sleep;
+// duplicate "Kelik" groups left by the old create-every-time
+// behaviour are merged into it (Kelik tabs only, user tabs
+// and user groups are never touched).
+let kelikGroupId = null;
+async function findKelikGroup(windowId) {
+  if (!chrome.tabGroups) return null;
+  const groups = await chrome.tabGroups.query({ title: "Kelik" }).catch(() => []);
+  if (!groups.length) return null;
+  if (kelikGroupId == null) {
+    const stored = await chrome.storage.local.get(["kelikGroupId"]).catch(() => ({}));
+    if (stored && stored.kelikGroupId != null) kelikGroupId = stored.kelikGroupId;
+  }
+  const inWindow = windowId != null ? groups.filter((g) => g.windowId === windowId) : groups;
+  const pool = inWindow.length ? inWindow : groups;
+  return pool.find((g) => g.id === kelikGroupId) || pool[0];
+}
 async function groupKelikTab(tab) {
   try {
-    if (!chrome.tabs.group || !chrome.tabGroups) return;
-    const groupId = await chrome.tabs.group({ tabIds: [tab.id] });
-    await chrome.tabGroups.update(groupId, { title: "Kelik", color: "orange", collapsed: false });
+    if (!chrome.tabs.group || !chrome.tabGroups || !tab || tab.id == null) return;
+    const existing = await findKelikGroup(tab.windowId);
+    if (existing && existing.windowId === tab.windowId) {
+      // Reuse the one group; merge any duplicate Kelik groups
+      // in this window into it so only one remains.
+      const dupes = (await chrome.tabGroups.query({ title: "Kelik" }).catch(() => []))
+        .filter((g) => g.windowId === tab.windowId && g.id !== existing.id);
+      for (const dupe of dupes) {
+        const dupeTabs = await chrome.tabs.query({ groupId: dupe.id }).catch(() => []);
+        if (dupeTabs.length)
+          await chrome.tabs.group({ groupId: existing.id, tabIds: dupeTabs.map((t) => t.id) }).catch(() => {});
+      }
+      if (tab.groupId !== existing.id)
+        await chrome.tabs.group({ groupId: existing.id, tabIds: [tab.id] });
+      kelikGroupId = existing.id;
+    } else {
+      kelikGroupId = await chrome.tabs.group({ tabIds: [tab.id] });
+      await chrome.tabGroups.update(kelikGroupId, { title: "Kelik", color: "orange", collapsed: false });
+    }
+    await chrome.storage.local.set({ kelikGroupId }).catch(() => {});
   } catch { /* grouping best-effort */ }
+}
+// New Kelik tabs open in the window that already holds the
+// one Kelik group, so tasks never spawn a second group in
+// another window.
+async function kelikGroupWindowId() {
+  try {
+    const group = await findKelikGroup(null);
+    return group ? group.windowId : null;
+  } catch { return null; }
 }
 async function kelikTab(createUrl) {
   if (kelikTabId != null) {
@@ -143,7 +188,8 @@ async function kelikTab(createUrl) {
     if (t) { kelikTabId = t.id; return t; }
   }
   if (!createUrl) return null;
-  const tab = await chrome.tabs.create({ url: createUrl, active: true });
+  const groupWindowId = await kelikGroupWindowId();
+  const tab = await chrome.tabs.create({ url: createUrl, active: true, ...(groupWindowId != null ? { windowId: groupWindowId } : {}) });
   kelikTabId = tab.id;
   await chrome.storage.local.set({ kelikTabId }).catch(() => {});
   await groupKelikTab(tab);
@@ -164,7 +210,8 @@ async function focusChromeWindow(windowId) {
   } catch { /* focus is best-effort; size is never touched */ }
 }
 async function freshTaskTab(command, url) {
-  const tab = await chrome.tabs.create({ url: url || "about:blank", active: true });
+  const groupWindowId = await kelikGroupWindowId();
+  const tab = await chrome.tabs.create({ url: url || "about:blank", active: true, ...(groupWindowId != null ? { windowId: groupWindowId } : {}) });
   if (command && typeof command.taskId === "number") bindTaskTab(command.taskId, tab.id);
   kelikTabId = tab.id;
   await chrome.storage.local.set({ kelikTabId }).catch(() => {});
@@ -517,6 +564,118 @@ async function runInTab(command) {
     return { ok: true, closed: true, title,
       message: `Closed the ${host} tab (“${title}”) only — Chrome and your other tabs are untouched.` };
   }
+
+  if (command.type === "skip-ad") {
+    // YouTube ad skip in the user's Chrome (Zain PC: still not
+    // skipping). Content script WAITS out the countdown and
+    // reports the real Skip button coords (multiple selectors);
+    // here a TRUSTED CDP mouse click lands on it (synthetic
+    // el.click() can be ignored by the player), then synthetic
+    // click, then keyboard (focus + Enter, then Space) as
+    // varied fallbacks. Every attempt is verified from the
+    // player state (ad-showing gone) before claiming skipped;
+    // a second ad in the pod gets its own round. Only
+    // YouTube's own Skip button — no adblock bypass/seeking.
+    const all = await chrome.tabs.query({}).catch(() => []);
+    const isYt = (t) => { try { return /(^|\.)youtube\.com$/.test(new URL(t.url || "").hostname); } catch { return false; } };
+    const boundId = typeof command.taskId === "number" ? taskTabs.get(command.taskId) : null;
+    const pick = all.find((t) => t.id === boundId && isYt(t))
+      || all.find((t) => isYt(t) && t.audible)
+      || all.find((t) => isYt(t) && t.active)
+      || all.find((t) => isYt(t)) || null;
+    if (!pick) return { ok: false, verified: false, noAd: true,
+      message: "No YouTube tab is open in Chrome, so there was no ad to skip.",
+      evidence: "no youtube.com tab found" };
+    await chrome.tabs.update(pick.id, { active: true }).catch(() => {});
+    await focusChromeWindow(pick.windowId);
+    const send = async (cmd) => {
+      try { return await chrome.tabs.sendMessage(pick.id, { kelikCommand: true, command: cmd }); }
+      catch { return null; }
+    };
+    let loc = await send({ type: "skip-ad-locate", waitMs: 20000 });
+    if (!loc) { // content script not injected yet (old tab)
+      try {
+        await chrome.scripting.executeScript(
+          { target: { tabId: pick.id, allFrames: true }, files: ["content.js"] });
+        loc = await send({ type: "skip-ad-locate", waitMs: 20000 });
+      } catch {}
+    }
+    if (!loc) return { ok: false, verified: false,
+      message: "I could not reach the YouTube page in Chrome to skip the ad. Reload the extension and the page, then ask again.",
+      evidence: "content script unreachable on youtube tab" };
+    if (loc.noAd) return { ok: false, verified: false, noAd: true,
+      message: "No ad was showing on the YouTube tab.",
+      evidence: "player state: no ad-showing, no Skip button, no countdown" };
+    if (loc.ended) return { ok: true, verified: true, skipped: false, ended: true,
+      message: "The ad ended on its own — your video is back.",
+      evidence: "ad-showing cleared while waiting for Skip" };
+    if (loc.stopped) return { ok: false, verified: false, cancelled: true,
+      message: "Stopped — the ad was not skipped.", evidence: "user stop during countdown wait" };
+    const attempts = [];
+    let adsSkipped = 0;
+    const cdp = async (method, params) => {
+      try { await chrome.debugger.attach({ tabId: pick.id }, "1.3"); } catch { /* already attached */ }
+      return chrome.debugger.sendCommand({ tabId: pick.id }, method, params);
+    };
+    const verifyGone = async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      const st = await send({ type: "skip-ad-locate", waitMs: 0 });
+      return st && (st.ended || st.noAd) ? st : null;
+    };
+    for (let adRound = 0; adRound < 3 && loc && loc.found; adRound += 1) {
+      let gone = null;
+      // 1) Trusted CDP mouse click at the button centre.
+      try {
+        await cdp("Input.dispatchMouseEvent",
+          { type: "mouseMoved", x: loc.x, y: loc.y, button: "none", clickCount: 0 });
+        await new Promise((r) => setTimeout(r, 120));
+        await cdp("Input.dispatchMouseEvent",
+          { type: "mousePressed", x: loc.x, y: loc.y, button: "left", clickCount: 1 });
+        notePress(pick.id, loc.x, loc.y, 10000);
+        await cdp("Input.dispatchMouseEvent",
+          { type: "mouseReleased", x: loc.x, y: loc.y, button: "left", clickCount: 1 });
+        const held = pressedTabs.get(pick.id);
+        if (held && held.timer) clearTimeout(held.timer);
+        pressedTabs.delete(pick.id);
+        attempts.push("trusted-mouse");
+        gone = await verifyGone();
+      } catch (e) { attempts.push("trusted-mouse-failed"); await releasePress(pick.id).catch(() => {}); }
+      // 2) Synthetic pointer sequence + click in the page.
+      if (!gone) {
+        const r = await send({ type: "skip-ad-click" });
+        attempts.push("synthetic");
+        if (r && r.verified) gone = r; else gone = await verifyGone();
+      }
+      // 3) Keyboard: focus the Skip button, trusted Enter/Space.
+      for (const key of ["Enter", " "]) {
+        if (gone) break;
+        const f = await send({ type: "skip-ad-focus" });
+        if (!f || !f.found) break;
+        try {
+          const code = key === "Enter" ? "Enter" : "Space";
+          const vk = key === "Enter" ? 13 : 32;
+          await cdp("Input.dispatchKeyEvent",
+            { type: "rawKeyDown", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+          await cdp("Input.dispatchKeyEvent",
+            { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+          attempts.push(key === "Enter" ? "keyboard-enter" : "keyboard-space");
+        } catch { attempts.push("keyboard-failed"); break; }
+        gone = await verifyGone();
+      }
+      if (!gone) return { ok: false, verified: false, attempts,
+        message: "I clicked YouTube's Skip button three ways (real mouse, page click, keyboard) but the ad is still showing, so I am not claiming it skipped. The ad will end on its own — or tap Skip yourself.",
+        evidence: `ad still showing after attempts: ${attempts.join(", ")}` };
+      adsSkipped += 1;
+      // Second ad in the pod? Wait briefly for its Skip/countdown.
+      loc = await send({ type: "skip-ad-locate", waitMs: 6000 });
+      if (!loc || loc.noAd || loc.ended) break;
+      if (!loc.found) break; // countdown longer than wait: desktop loop keeps watching
+    }
+    return { ok: true, verified: true, skipped: adsSkipped > 0, adsSkipped, attempts,
+      message: adsSkipped > 1 ? `Skipped ${adsSkipped} ads — your video is back.`
+        : "Ad skipped — your video is back.",
+      evidence: `ad-showing cleared after attempts: ${attempts.join(", ")}` };
+  }
   if (command.type === "media-control") {
     // Mute/unmute/pause the playing tab (Zain PC 2026-12-18).
     // Prefer the named host's audible tab, then any audible tab,
@@ -661,6 +820,17 @@ async function runInTab(command) {
     return { ok: true, reloaded: true };
   }
   if (command.type === "open-url") {
+    // http/https ONLY: a command must never navigate a tab to
+    // file:, javascript:, data:, chrome:, extension or any other
+    // scheme. Parse (not prefix-match) so whitespace/control-char
+    // smuggling is normalised before the protocol check, and use
+    // the normalised URL from here on.
+    let parsedUrl = null;
+    try { parsedUrl = new URL(String(command.url || "")); } catch {}
+    if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
+      return { ok: false, error: "Kelik only opens http/https websites in Chrome." };
+    }
+    command = { ...command, url: parsedUrl.href };
     // Own Kelik tab (grouped, highlighted); user tabs untouched.
     // Fresh task = FRESH tab: the previous task's tab is left
     // exactly as it was, never navigated/redone.
@@ -685,7 +855,8 @@ async function runInTab(command) {
       // hai): focus Chrome window on every open.
       await focusChromeWindow(tab.windowId);
     } else {
-      await chrome.tabs.create({ url: command.url, active: true });
+      const fallbackTab = await chrome.tabs.create({ url: command.url, active: true });
+      await groupKelikTab(fallbackTab);
     }
     // Wait for load, make sure the content script is in the
     // tab (tabs opened before install/reload have none), then

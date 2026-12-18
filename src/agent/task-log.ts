@@ -104,7 +104,11 @@ export function sanitizeSteps(raw: unknown): TaskStepLog[] {
     const action = cleanField(o.action ?? o.step ?? o.name ?? "step", 40) || "step";
     const ok = o.ok !== false && o.verified !== false && o.done !== false;
     const detailRaw = o.detail ?? o.evidence ?? o.message ?? o.target ?? "";
-    const detail = detailRaw ? redactErrorText(detailRaw, 140) : "";
+    // Quoted spans are usually typed text, a search query or a
+    // subject line — private text never rides in a task report.
+    const detail = detailRaw
+      ? redactErrorText(String(detailRaw).replace(/"[^"]{2,}"/g, '"[text]"').replace(/'[^']{2,}'/g, "'[text]'"), 140)
+      : "";
     out.push({ action, ok, ...(detail ? { detail } : {}) });
   }
   return out;

@@ -75,8 +75,10 @@ export function maskLearningChatText(raw: string): string {
   // (I forgot my password) stays untouched.
   const label =
     "(password|passwd|pwd|passcode|one[- ]time code|verification code|otp|pin code|cvv|api[_ -]?key|secret|token)";
+  // With a separator, mask to end of sentence: passphrases
+  // are multi-word ("password is correct horse battery").
   text = text.replace(
-    new RegExp(`\\b${label}\\s*(?:is|hai|:|=)\\s*\\S+`, "gi"),
+    new RegExp(`\\b${label}\\s*(?:is|hai|:|=)\\s*[^.!?\\n,;]+`, "gi"),
     (_m, name: string) => `${name} [masked]`,
   );
   text = text.replace(
@@ -169,7 +171,15 @@ export function learningChatsUrl(
   settingsUrl = "",
 ): string {
   const pick = env.KELIK_ACCOUNTS_URL || settingsUrl || LEARNING_CHATS_DEFAULT_URL;
-  return pick.replace(/\/$/, "");
+  // HTTPS only (loopback http for local dev): masked chats +
+  // session token must never travel in clear text.
+  try {
+    const u = new URL(pick);
+    const loop = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+    if (u.protocol === "https:" || (u.protocol === "http:" && loop))
+      return pick.replace(/\/$/, "");
+  } catch { /* fall through */ }
+  return LEARNING_CHATS_DEFAULT_URL;
 }
 
 type FetchImpl = typeof fetch;

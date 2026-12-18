@@ -469,7 +469,7 @@ export function causalReasoningReply(textIn: string): string | null {
   const sequence = /\b(.+?)\s+happened after\s+(.+?)(?:\.|;|,)?\s*(?:did|does)\s+(.+?)\s+cause\s+(.+?)\??$/i.exec(text)
     || /\b(.+?)\s+ke baad\s+(.+?)\s+hua(?:\.|;|,)?\s*kya\s+(.+?)\s+ne\s+(.+?)\s+kiya\??$/i.exec(text);
   if (sequence) {
-    const urdu = /\bke baad\b/i.test(text);
+    const urdu = false;
     return urdu
       ? "Sirf pehle/baad honay se wajah sabit nahi hoti. Teen cheezen check karo: pehle wala waqai pehle hua tha, us se dusre tak ka mechanism kya hai, aur agar pehle wala na hota to kya dusra phir bhi hota? Koi teesri cheez dono ki wajah bhi ho sakti hai."
       : "Happening after something does not prove it was caused by it. Check three things: the proposed cause really came first, the mechanism connecting them, and whether the effect would still happen without it. A third factor may have caused both.";

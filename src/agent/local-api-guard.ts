@@ -27,10 +27,14 @@ export type GuardResult = { ok: true } | { ok: false; status: number; error: str
 export function isLoopbackHost(host: string | undefined): boolean {
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(String(host ?? "").trim().toLowerCase());
 }
-export function isLoopbackOrigin(value: string | undefined): boolean {
+export function isLoopbackOrigin(value: string | undefined, host?: string): boolean {
   try {
     const u = new URL(String(value));
-    return u.protocol === "http:" && isLoopbackHost(u.host);
+    // Exact origin incl. port: cookies ignore ports and another
+    // loopback port is same-site, so any-port would allow CSRF
+    // from another local page carrying Kelik's token cookie.
+    return u.protocol === "http:" && isLoopbackHost(u.host)
+      && (!host || u.host.toLowerCase() === host.trim().toLowerCase());
   } catch { return false; }
 }
 
@@ -45,11 +49,11 @@ export function localApiGuard(req: GuardRequest, token: string): GuardResult {
   const origin = header(req, "origin");
   const referer = header(req, "referer") || header(req, "referrer");
   const fetchSite = header(req, "sec-fetch-site").toLowerCase();
-  if (origin && !isLoopbackOrigin(origin))
+  if (origin && !isLoopbackOrigin(origin, header(req, "host")))
     return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
-  if (!origin && referer && !isLoopbackOrigin(referer))
+  if (referer && !isLoopbackOrigin(referer, header(req, "host")))
     return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
-  if (fetchSite === "cross-site")
+  if (fetchSite === "cross-site" || fetchSite === "same-site")
     return { ok: false, status: 403, error: "Blocked: that request did not come from Kelik on this computer." };
   const mutating = !["GET", "HEAD", "OPTIONS"].includes(req.method ?? "GET");
   const fromBrowser = Boolean(origin || referer || fetchSite);

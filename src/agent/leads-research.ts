@@ -97,7 +97,7 @@ export function parseLeadsCommand(raw: string): LeadsRequest | null {
   trade = trade.replace(/\b(mein|ke|ki|ka|for|with|whose|that|please|karo|batao)\b/g, " ").replace(/\s+/g, " ").trim();
   if (!trade) trade = "local businesses";
 
-  return { trade, area, count, lane, language: RU_MARKERS.test(t) ? "roman-urdu" : "en" };
+  return { trade, area, count, lane, language: "en" };
 }
 
 /** The visible plan Kelik states before searching. */

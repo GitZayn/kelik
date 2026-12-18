@@ -62,7 +62,6 @@ export function settingsHtml(version = ""): string {
   <select id="voiceLanguage">
     <option value="en-US">English (US)</option>
     <option value="en-GB">English (UK)</option>
-    <option value="ur-PK">Urdu (Pakistan)</option>
   </select>
   <label for="voiceRate">Speaking speed</label>
   <input id="voiceRate" type="range" min="0.5" max="2" step="0.1">
@@ -80,7 +79,7 @@ export function settingsHtml(version = ""): string {
   <label for="azureRegion">Azure region (only for Azure voice)</label>
   <input id="azureRegion" placeholder="e.g. uksouth" autocomplete="off">
   <label for="azureVoice">Azure voice (blank = best for your language)</label>
-  <input id="azureVoice" placeholder="e.g. en-GB-SoniaNeural or ur-PK-UzmaNeural" autocomplete="off">
+  <input id="azureVoice" placeholder="e.g. en-GB-SoniaNeural" autocomplete="off">
   <label for="azureKey">Azure Speech key (secure entry — typed by you)</label>
   <input id="azureKey" type="password" autocomplete="off" placeholder="Type or paste your Azure Speech key here">
   <p class="hint" id="azureKeyHint">Optional. Azure neural voices sound the most human. Your key is saved only on this computer, shown back only masked (••••last4), never sent to Kelik and never in a backup. Leave blank to keep the saved key.</p>
@@ -94,7 +93,7 @@ export function settingsHtml(version = ""): string {
     <option value="balanced">Balanced — recommended (about 69 MB download)</option>
     <option value="accurate">Accurate — best words, slowest (about 199 MB download)</option>
   </select>
-  <p class="hint">Hearing runs offline on this PC. Fast suits slower computers; Accurate hears Roman Urdu best. Changing this downloads that model once.</p>
+  <p class="hint">Hearing runs offline on this PC. Fast suits slower computers; Accurate hears best. Changing this downloads that model once.</p>
   <label class="check"><input id="microphone" type="checkbox"> Microphone on</label>
   <p class="hint">Listening starts only when you tap the call button. No wake word is needed — just speak.</p>
   <p class="hint">On Windows, Kelik hears with Whisper offline on this PC (first run downloads about 69 MB once). If Kelik cannot hear you, use Test my microphone on the voice page and check Windows Settings → Privacy and security → Microphone → allow desktop apps.</p>
@@ -123,7 +122,7 @@ export function settingsHtml(version = ""): string {
 
 <section><h2>Updates</h2>
   <p class="hint" id="updateStatus" role="status">Checking for updates…</p>
-  <p class="hint">Kelik checks for a new version by itself and downloads it in the background. When it is ready, one tap here updates Kelik — no browser, no manual download. Your settings, login and learning stay exactly as they are.</p>
+  <p class="hint">Kelik checks for a new version by itself and downloads it in the background. Updates are required: you get a notice and 24 hours, then Kelik installs it by itself — or tap Update now to do it sooner. No browser, no manual download. Your settings, login and learning stay exactly as they are.</p>
   <div class="row"><button type="button" id="updateCheckBtn" class="alt">Check for updates</button><button type="button" id="updateInstallBtn" style="display:none">Update now</button></div>
 </section>
 
@@ -140,7 +139,7 @@ export function settingsHtml(version = ""): string {
 
 <section><h2>Language</h2>
   <label for="language">Kelik language</label>
-  <select id="language"><option value="en">English</option><option value="ur">Urdu</option></select>
+  <select id="language"><option value="en">English</option></select>
 </section>
 
 <section><h2>Theme</h2>
@@ -259,9 +258,9 @@ export function settingsHtml(version = ""): string {
 </section>
 
 <section><h2>Privacy</h2>
-  <label class="check"><input id="telemetry" type="checkbox"> Send anonymous usage data (off by default)</label>
-  <label class="check"><input id="screenCapture" type="checkbox"> Allow screen capture when Kelik asks</label>
-  <label class="check"><input id="saveHistory" type="checkbox"> Save voice history on this computer</label>
+  <label class="check"><input id="telemetry" type="checkbox" disabled> Send anonymous usage data (Kelik sends none — update/model version checks only)</label>
+  <label class="check"><input id="screenCapture" type="checkbox" disabled> Screen capture: Kelik asks each time, or uses the screenshot only for the task/model you chose</label>
+  <label class="check"><input id="saveHistory" type="checkbox"> Save chat history on this computer (off = new chats are not written to disk)</label>
   <p class="hint">Your keys stay on this computer. Your Kelik account login is separate from your website Studio logins.</p>
 </section>
 
@@ -425,9 +424,9 @@ loadKelikKeys();
 function showUpdate(u){
   var out=el("updateStatus"),btn=el("updateInstallBtn");if(!u){out.textContent="Could not check for updates just now.";return}
   btn.style.display="none";
-  if(u.status==="ready"){out.textContent="Kelik "+u.latestVersion+" is downloaded and ready. Tap Update now — Kelik will close, update itself and open again. Your settings, login and learning stay.";btn.textContent="Update now to "+u.latestVersion;btn.style.display=""}
+  if(u.status==="ready"){out.textContent=(u.notice||("Kelik "+u.latestVersion+" is downloaded and ready."));btn.textContent="Update now to "+u.latestVersion;btn.style.display=""}
   else if(u.status==="downloading"){out.textContent="Downloading Kelik "+u.latestVersion+" in the background… "+(u.progress||0)+"%"}
-  else if(u.status==="available"){out.textContent="Kelik "+u.latestVersion+" is available — downloading it in the background for you."}
+  else if(u.status==="available"||u.status==="no-installer"){out.textContent=u.notice||("Kelik "+u.latestVersion+" is available — downloading it in the background for you.")}
   else if(u.status==="up-to-date"){out.textContent="Kelik is up to date (version "+u.currentVersion+")."}
   else if(u.status==="installing"){out.textContent="Updating now — Kelik will open again by itself."}
   else{out.textContent=u.error||"Checking for updates…"}
@@ -460,12 +459,12 @@ el("screenLearningEnabled").addEventListener("change",function(){save(el("screen
 el("deleteScreenNotes").addEventListener("click",function(){if(S&&S.screenLearning)S.screenLearning.notes=[];save("All screen notes deleted from this computer.")});
 el("clearHistory").addEventListener("click",function(){if(S)S.history=[];save("History cleared.")});
 el("exportBtn").addEventListener("click",function(){
-  var backup=collect();delete backup.model.apiKey;delete backup.secretWords;if(backup.voice)delete backup.voice.azureKey;if(backup.learning){backup.learning.shareChats=false;backup.learning.robotSync=false}Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
+  var backup=collect();delete backup.model.apiKey;delete backup.secretWords;if(backup.voice)delete backup.voice.azureKey;if(backup.learning){backup.learning.shareChats=false;backup.learning.shareSignals=false;backup.learning.robotSync=false}Object.values(backup.connectors||{}).forEach(function(c){delete c.accessToken;delete c.refreshToken});var blob=new Blob([JSON.stringify({kelikSettingsBackup:1,settings:backup},null,2)],{type:"application/json"});
   var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="kelik-settings-backup.json";a.click();});
 el("importBtn").addEventListener("click",function(){el("importFile").click()});
 el("importFile").addEventListener("change",function(){
   var f=el("importFile").files[0];if(!f)return;
-  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;delete restored.secretWords;if(restored.learning){restored.learning.shareChats=false;restored.learning.robotSync=false}fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
+  f.text().then(function(t){var parsed=JSON.parse(t);var restored=parsed.settings||parsed;delete restored.secretWords;if(restored.learning){restored.learning.shareChats=false;restored.learning.shareSignals=false;restored.learning.robotSync=false}fill(restored);save("Settings restored from backup. Chat sharing stays off until you turn it on yourself.")})
   .catch(function(){el("saved").textContent="That backup file could not be read."});});
 
 function loadShareChatsStatus(){

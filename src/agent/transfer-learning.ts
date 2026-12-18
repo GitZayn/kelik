@@ -578,7 +578,7 @@ export function transferForProblem(
 
 export function describeTransferPlan(plan: TransferPlan, lang: "en" | "roman-urdu" = "en"): string {
   const p = plan.suggestion.principle;
-  if (lang === "roman-urdu") {
+  if (false) {
     return [
       `${p.sourceDomain} se seekha hua usool "${p.name}" yahan lag sakta hai (${plan.suggestion.targetDomain} masla, structure: ${p.pattern}).`,
       `Usool: ${p.principle}`,
