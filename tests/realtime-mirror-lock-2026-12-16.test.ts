@@ -102,7 +102,7 @@ describe("persistent retry truly", () => {
     const r = await step.playSongStepByStep(adapter, "Pasoori");
     expect(opens).toBe(3);
     expect(r.ok).toBe(true);
-    expect(narrated.join(" ")).toContain("dobara kehne ki zaroorat nahi");
+    expect(narrated.join(" ")).toContain("You do not need to ask again");
     expect(JSON.stringify(r)).not.toContain("once more");
   });
 });

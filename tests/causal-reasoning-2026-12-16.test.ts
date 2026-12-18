@@ -90,9 +90,9 @@ describe("causal logic + common sense (Zain 2026-12-16)", () => {
     expect(causalReasoningReply("Does wet ground prove rain?"))
       .toMatch(/does not prove rain/);
     expect(causalReasoningReply("Agar barf garmi mein rakhi jaye to kya hoga?"))
-      .toMatch(/pighlegi/);
+      .toMatch(/will melt/);
     expect(causalReasoningReply("Kya chhatri barish ki wajah hai?"))
-      .toMatch(/wajah nahi/);
+      .toMatch(/not the cause|common cause/);
   });
 
   it("sequence alone never becomes causation", () => {

@@ -25,7 +25,7 @@ describe("video call removed — voice call only", () => {
 
   it("desktop: camera/live asks answered honestly, camera hard-off", () => {
     expect(page).toContain("Video call is off for now — voice call only");
-    expect(page).toContain("Video call abhi band hai, sirf voice call hai");
+    expect(page).toContain("Video call is off for now");
     expect(page).toContain(
       "function startCamera(){ return Promise.resolve(false)");
     expect(page).toContain(

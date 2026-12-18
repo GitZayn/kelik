@@ -111,7 +111,7 @@ describe("file summaries (local)", () => {
     ]);
     expect(extractPdfText(pdf)).toContain("Kelik launch plan");
     expect(summarizePdf("plan.pdf", pdf)).toContain("PDF");
-    expect(summarizePdf("scan.pdf", Buffer.from("%PDF-1.4 no streams"))).toContain("text nahi nikla");
+    expect(summarizePdf("scan.pdf", Buffer.from("%PDF-1.4 no streams"))).toContain("no text came out");
   });
 });
 
