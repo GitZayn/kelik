@@ -10,6 +10,39 @@
  * routes; an external model, when configured, already answers
  * through the agent path before this is reached.
  */
+/** Server-side compared search (Zain 2026-12-18: sab add
+ * karo, answers compare kar k decision; highest percentage
+ * agreement wins). Exa + Tavily + Brave + Serper run on
+ * Kelik's server with server-env keys only — the user
+ * connects nothing, no MCP needed. Null when the server
+ * has no provider configured/answering (caller falls back
+ * to the free routes below, honestly). */
+export async function serverCompareSearch(q, fetchImpl) {
+    const f = fetchImpl || globalThis.fetch;
+    try {
+        const res = await Promise.race([
+            f(`https://kelik.zee-developers.co.uk/api/search?q=${encodeURIComponent(q)}`, { headers: { accept: "application/json" } }),
+            new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15_000)),
+        ]);
+        if (!res.ok)
+            return null;
+        const data = await res.json();
+        const d = data.decision;
+        if (!d || !d.snippet)
+            return null;
+        return {
+            ok: true,
+            answer: `${d.snippet.replace(/\s+/g, " ").slice(0, 520)} `
+                + `(Source: ${d.source} — ${d.url}; ${d.agreement}% agreement: `
+                + `${d.providersAgreed.join(", ")})`,
+            sourceName: d.source, sourceUrl: d.url,
+            agreement: d.agreement, providersAgreed: d.providersAgreed,
+        };
+    }
+    catch {
+        return null;
+    }
+}
 /** Is this a clear knowledge question (not a PC command)? */
 export function isKnowledgeQuestion(raw) {
     const t = String(raw ?? "").trim().toLowerCase().replace(/^(hey |hi )?(kelik[, ]*)/, "");
@@ -238,6 +271,13 @@ export async function answerFromWeb(query, options = {}) {
     const timeAnswer = localTimeAnswer(query);
     if (timeAnswer)
         return { ok: true, answer: timeAnswer };
+    if (options.compareSearch) {
+        const compared = await serverCompareSearch(q, options.fetchImpl);
+        if (compared)
+            return compared;
+        // No provider configured/answered on the server yet:
+        // fall through to MCP/free routes, never fake a decision.
+    }
     if (options.mcpSearch) {
         try {
             const exa = await options.mcpSearch(q);

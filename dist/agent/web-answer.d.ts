@@ -15,7 +15,19 @@ export interface WebAnswer {
     answer: string;
     sourceName?: string;
     sourceUrl?: string;
+    /** Highest agreement % across Exa/Tavily/Brave/Serper
+     * when the server compared their answers. */
+    agreement?: number;
+    providersAgreed?: string[];
 }
+/** Server-side compared search (Zain 2026-12-18: sab add
+ * karo, answers compare kar k decision; highest percentage
+ * agreement wins). Exa + Tavily + Brave + Serper run on
+ * Kelik's server with server-env keys only — the user
+ * connects nothing, no MCP needed. Null when the server
+ * has no provider configured/answering (caller falls back
+ * to the free routes below, honestly). */
+export declare function serverCompareSearch(q: string, fetchImpl?: FetchImpl): Promise<WebAnswer | null>;
 type FetchImpl = (url: string, init?: {
     headers?: Record<string, string>;
 }) => Promise<{
@@ -66,6 +78,9 @@ export declare function answerFromWeb(query: string, options?: {
      * returns an answer it wins over every other web route;
      * null = not configured, normal routes below. */
     mcpSearch?: (q: string) => Promise<WebAnswer | null>;
+    /** Compared Exa/Tavily/Brave/Serper server search first
+     * (highest agreement %); no user connection needed. */
+    compareSearch?: boolean;
 }): Promise<WebAnswer>;
 export declare function entityAnswer(message: string, historyText?: string): string | null;
 export {};
