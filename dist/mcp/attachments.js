@@ -51,6 +51,86 @@ function safeName(raw) {
         return null;
     return base;
 }
+/**
+ * Whole-file SVG active-content check. The old gate scanned only
+ * the first 4096 bytes for <script/onload, so a script (or an
+ * onerror / javascript: href / foreignObject) placed after a long
+ * comment or path shipped straight into the site and ZIP. SVG is
+ * an XML document that can carry script, so the WHOLE file is
+ * decoded and rejected if it carries any active content — no
+ * partial sanitising that could leave a bypass behind. Plain
+ * artwork (paths, gradients, <style> with ordinary CSS, fragment
+ * hrefs, embedded raster data: images) still passes.
+ */
+export function svgIsSafe(b) {
+    let text;
+    try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(b);
+    }
+    catch {
+        return false;
+    }
+    // Root must be <svg> (after BOM / XML declaration / comments):
+    // an HTML polyglot that merely contains an <svg> is refused.
+    const root = text
+        .replace(/^\uFEFF/, "")
+        .replace(/^\s*<\?xml[\s\S]*?\?>/i, "")
+        .replace(/^(\s*<!--[\s\S]*?-->)+/, "")
+        .trimStart();
+    if (!/^<svg[\s>]/i.test(root))
+        return false;
+    const lower = text.toLowerCase();
+    // Entity-decoded copy catches href="&#106;avascript:..." and
+    // friends; a whitespace/control-stripped copy catches
+    // "java\tscript:" scheme smuggling.
+    const decoded = lower
+        .replace(/&#x([0-9a-f]+);?/g, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_m, dec) => String.fromCodePoint(parseInt(dec, 10)))
+        .replace(/&colon;/g, ":")
+        .replace(/&tab;|&newline;/g, "");
+    const squashed = decoded.replace(/[\u0000-\u0020]+/g, "");
+    for (const haystack of [lower, decoded]) {
+        // Script-bearing / embedding elements and SMIL animation
+        // (animate/set can retarget href and fire handlers).
+        if (/<\s*(script|foreignobject|iframe|object|embed|form|input|button|handler|listener|animate|animatetransform|animatemotion|set|mpath|base|meta|link|audio|video|source)\b/.test(haystack))
+            return false;
+        // XXE / entity expansion, and non-XML processing instructions
+        // (e.g. <?xml-stylesheet href=...>).
+        if (/<!doctype|<!entity/.test(haystack))
+            return false;
+        if (/<\?(?!xml[\s?])/.test(haystack))
+            return false;
+        // Any on* event-handler attribute, anywhere in the file.
+        if (/[\s/]on[a-z]+\s*=/.test(haystack))
+            return false;
+        // CSS active content.
+        if (/@import|expression\s*\(|-moz-binding|behavior\s*:/.test(haystack))
+            return false;
+        // href / xlink:href / src / action: fragment references and
+        // embedded raster images only — no javascript:, data:text,
+        // http(s):, file: or other external/active targets.
+        for (const m of haystack.matchAll(/\b(?:xlink:href|href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+            const value = (m[1] ?? m[2] ?? m[3] ?? "").replace(/[\u0000-\u0020]+/g, "");
+            if (value.startsWith("#"))
+                continue;
+            if (/^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/.test(value))
+                continue;
+            return false;
+        }
+        // CSS url(): fragment paint servers / embedded rasters only.
+        for (const m of haystack.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/g)) {
+            const value = (m[1] ?? m[2] ?? m[3] ?? "").trim().replace(/[\u0000-\u0020]+/g, "");
+            if (value.startsWith("#"))
+                continue;
+            if (/^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/.test(value))
+                continue;
+            return false;
+        }
+    }
+    if (/javascript:|vbscript:|data:text\/html|data:image\/svg/.test(squashed))
+        return false;
+    return true;
+}
 function magicOk(mimeType, b) {
     const starts = (...bytes) => bytes.every((v, i) => b[i] === v);
     switch (mimeType) {
@@ -67,10 +147,8 @@ function magicOk(mimeType, b) {
             return starts(0x00, 0x00, 0x01, 0x00);
         case "application/pdf":
             return starts(0x25, 0x50, 0x44, 0x46); // %PDF
-        case "image/svg+xml": {
-            const text = new TextDecoder().decode(b.slice(0, 4096)).toLowerCase();
-            return text.includes("<svg") && !text.includes("<script") && !text.includes("onload=");
-        }
+        case "image/svg+xml":
+            return svgIsSafe(b);
         default:
             return true; // text/font formats: extension + mime check is the gate
     }
@@ -133,7 +211,12 @@ export function acceptAttachments(input) {
             return { ok: false, error: `attachments total over ${MAX_ATTACHMENTS_TOTAL_BYTES / 1024 / 1024} MB — send fewer or smaller images` };
         }
         if (!magicOk(mimeType, bytes)) {
-            return { ok: false, error: `attachments[${i}] "${name}": the bytes do not look like ${mimeType} — Kelik embeds only real files of the claimed type` };
+            return {
+                ok: false,
+                error: mimeType === "image/svg+xml"
+                    ? `attachments[${i}] "${name}": SVG rejected — Kelik accepts only plain, script-free SVG artwork (no script, event handlers, foreignObject, animation, external or javascript: references anywhere in the file); export a clean SVG or send PNG/JPG instead`
+                    : `attachments[${i}] "${name}": the bytes do not look like ${mimeType} — Kelik embeds only real files of the claimed type`,
+            };
         }
         const role = e.role === "logo" ? "logo" : e.role === "file" || !isImage ? "file" : "photo";
         const folder = isImage ? "images" : "attachments";

@@ -44,6 +44,18 @@ export declare const MAX_ATTACHMENTS = 12;
 export declare const MAX_ATTACHMENT_BYTES: number;
 export declare const MAX_ATTACHMENTS_TOTAL_BYTES: number;
 /**
+ * Whole-file SVG active-content check. The old gate scanned only
+ * the first 4096 bytes for <script/onload, so a script (or an
+ * onerror / javascript: href / foreignObject) placed after a long
+ * comment or path shipped straight into the site and ZIP. SVG is
+ * an XML document that can carry script, so the WHOLE file is
+ * decoded and rejected if it carries any active content — no
+ * partial sanitising that could leave a bypass behind. Plain
+ * artwork (paths, gradients, <style> with ordinary CSS, fragment
+ * hrefs, embedded raster data: images) still passes.
+ */
+export declare function svgIsSafe(b: Uint8Array): boolean;
+/**
  * Validate agent-supplied attachments. Returns accepted files or a
  * plain-English problem — never a partial silent drop.
  */
